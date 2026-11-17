@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
 import type { Debris } from './debris';
-import { ROCKS, type BeddedRock } from './details';
+import { ROCKS, rockGeometry, type BeddedRock } from './details';
 import type { BedGround } from './imprints';
 import type { Terrain } from './terrain';
 import type { TerrainField } from './terrainField';
@@ -135,10 +135,16 @@ export class Boulders {
         continue;
       }
 
-      // In the snow the hollow goes down to the earth under it; bare ground is rock or grass.
+      // In the snow the hollow goes down to the earth under it; bare ground is rock, sand or grass.
       // The environment its placement read (see RockLayout), so the ground kind matches.
       const env = this.field.environment.atNode(rock.x, rock.z);
-      const bedGround: BedGround = rock.snowy ? 'soil' : this.field.biome.isRock(rock.x, rock.z, env) ? 'rock' : 'grass';
+      const bedGround: BedGround = rock.snowy
+        ? 'soil'
+        : this.field.biome.isRock(rock.x, rock.z, env)
+          ? 'rock'
+          : this.field.biome.sandCover(rock.x, rock.z, UP, env) > 0.5
+            ? 'sand'
+            : 'grass';
       left.push({ bed, ground: bedGround });
       this.onLoose(new THREE.Vector3(rock.x, this.field.height(rock.x, rock.z), rock.z), velocity, rock.radius, bedGround);
     }
@@ -154,7 +160,7 @@ export class Boulders {
     this.terrain.details.release(bed);
     // A hair up, off the imprint's sampled faces: the ground gets its imprint before the next step
     // (see afterStep), so a boulder starts in its own hollow.
-    const mesh = new THREE.Mesh((rock.snowy ? bed.shape.snowy : bed.shape.geometry).clone(), this.terrain.details.rockMaterial);
+    const mesh = new THREE.Mesh(rockGeometry(bed.shape, rock).clone(), this.terrain.details.rockMaterial);
     mesh.position.set(rock.x, rock.y + 0.03, rock.z);
     mesh.quaternion.setFromAxisAngle(UP, rock.yaw);
     mesh.scale.set(rock.sx, rock.sy, rock.sz);

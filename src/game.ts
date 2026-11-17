@@ -203,7 +203,7 @@ export class Game {
       this.clods,
     );
     this.boulders = new Boulders(this.world, this.stage.scene, this.field, this.terrain, this.debris, (at, velocity, radius, ground) => {
-      this.juice.uproot(at, velocity, radius, ground === 'rock');
+      this.juice.uproot(at, velocity, radius, ground);
       this.clods.burst(at, velocity, radius, ground);
     }, this.audio);
 
@@ -466,14 +466,16 @@ export class Game {
 
   /**
    * Dev: where the car is, as the URL params that spawn there (?start= metres downhill, ?x= across),
-   * with the biome and whether it's an open or wooded stretch or a great forest.
+   * with the biome and, where trees grow, whether it's an open or wooded stretch or a great forest.
    */
   private describeWhere(): string {
     const { x, z } = this.car.position;
     const biome = this.field.biome;
     const name = [...BIOMES].reverse().find((b) => b.from <= biome.distance(z))?.name ?? BIOMES[0].name;
+    const where = `start=${Math.round(-z)} x=${Math.round(x)} · ${name}`;
+    if (biome.treesLeft(z) <= 0) return where;
     const woods = biome.greatForest(x, z) > 0.5 ? 'great forest' : biome.woodedStretch(x, z) > 0.5 ? 'wooded' : 'open';
-    return `start=${Math.round(-z)} x=${Math.round(x)} · ${name} · ${woods}`;
+    return `${where} · ${woods}`;
   }
 
   /** How far the camera is from the nearest car smoke (m), or null with none (see Snowfall.smokeAt). */

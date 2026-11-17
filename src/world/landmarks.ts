@@ -259,6 +259,7 @@ export class LandmarkLayout {
       yaw: r(30 + i) * Math.PI * 2,
       shape: Math.floor(r(40 + i) * ROCK_SHAPES),
       snowy,
+      sandstone: f.biome.dryness(z) > 0.5,
     });
     let at = { x, y: y - 0.15 * V.flat * base * UNIT_HEIGHT, z };
     for (let i = 0; i < count; i++) {

@@ -96,9 +96,10 @@ export class Clods {
   /**
    * Throws out clods from round a boulder's bed at `at` (the bed's middle on the ground),
    * `radius` m, the boulder moving off at `velocity`: turf among them if it lay in grass, stone
-   * chips instead if it lay in rock.
+   * chips instead if it lay in rock. Sand holds no clods: it only puffs (see Juice.uproot).
    */
   burst(at: THREE.Vector3, velocity: THREE.Vector3, radius: number, ground: BedGround): void {
+    if (ground === 'sand') return;
     const C = CLODS;
     const count = Math.round(C.count + C.countPerRadius * radius);
     for (let i = 0; i < count; i++) {

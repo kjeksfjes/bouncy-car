@@ -129,6 +129,14 @@ const BIOME = {
 export const DESERT_WIND = new THREE.Vector2(1, -1).normalize();
 
 /**
+ * The desert's sand: tones drifting slowly between paler and redder (noise at `toneScale` m, so a
+ * whole stretch of dunes shares its tone). Its wind ripples: see sandRipples.
+ */
+export const SAND = {
+  toneScale: 260,
+};
+
+/**
  * Bare ground (no snow): rock or grass, decided by the landforms, not by single faces, so cliffs
  * read as cliffs and hills as hills. Some country is rocky: there the upper flanks and ridge tops
  * are rock above a wobbling line, the lower flanks and floors green. Anywhere, drop walls and very
@@ -233,8 +241,13 @@ export const GROUND = {
   grassParched: new THREE.Color('#9ea05c'),
   /** Steppe grass, yellowed and thin. */
   grassSteppe: new THREE.Color('#b8a868'),
-  /** Desert sand (its tones and ripples: bc-077.5). */
-  sand: new THREE.Color('#d9a35f'),
+  /** Desert sand: a paler and a redder ochre the tone drifts between (see SAND). */
+  sandPale: new THREE.Color('#e2b06e'),
+  sandRed: new THREE.Color('#cf8a4c'),
+  /** Sandstone, the desert's rock: in tones the faces pick from, and on steep faces. */
+  sandstone: new THREE.Color('#b26b49'),
+  sandstoneDark: new THREE.Color('#8c4f37'),
+  sandstoneFace: new THREE.Color('#a45f43'),
   /** Bare rock, in tones the faces pick from. */
   stone: new THREE.Color('#827d75'),
   stoneDark: new THREE.Color('#6c6862'),
@@ -278,6 +291,9 @@ export function emptyMix(): GroundMix {
 }
 
 const _bare = new THREE.Color();
+const _sand = new THREE.Color();
+const _sandstone = new THREE.Color();
+const _rockFace = new THREE.Color();
 
 /** A jump in the biome progression (see Biome.shift): from this far downhill, ramping in over `length`. */
 interface Shift {
@@ -396,6 +412,7 @@ export class Biome {
   private readonly great: NoiseFunction2D;
   private readonly lanes: NoiseFunction2D;
   private readonly snowfall: NoiseFunction2D;
+  private readonly sandTone: NoiseFunction2D;
   private readonly shifts: Shift[] = [];
 
   constructor(
@@ -413,6 +430,7 @@ export class Biome {
     this.great = makeNoise(seed + 35);
     this.lanes = makeNoise(seed + 36);
     this.snowfall = makeNoise(seed + 37);
+    this.sandTone = makeNoise(seed + 38);
   }
 
   /**
@@ -502,6 +520,22 @@ export class Biome {
     const hollow = B.sandHollow * Math.max(0, -env.curvature) - B.sandRidge * Math.max(0, env.curvature);
     // A narrow edge, as with the snow patches: each face reads as sand or grass.
     return smoothstep(-B.patchEdge, B.patchEdge, spread + B.patchWeight * patch + B.sandLee * lee + hollow);
+  }
+
+  /**
+   * How much of a terrain face here takes wind ripples (0..1): its sand, not its rock (the shader
+   * fades them on steep faces itself, see sandRipples).
+   */
+  ripples(x: number, z: number, normal: THREE.Vector3, env: EnvSample): number {
+    const sand = this.sandCover(x, z, normal, env);
+    if (sand <= 0 || this.isRock(x, z, env)) return 0;
+    return sand * (1 - this.rockFace(normal, env, 0));
+  }
+
+  /** Sand's colour at (x, z): its slowly drifting tone (see SAND). */
+  private sandColour(x: number, z: number, out: THREE.Color): THREE.Color {
+    const t = 0.5 + 0.5 * this.sandTone(x / SAND.toneScale, z / SAND.toneScale);
+    return out.copy(GROUND.sandPale).lerp(GROUND.sandRed, t);
   }
 
   /** How far into the grassland's tree layout (0 above the thaw, 1 below it). */
@@ -636,7 +670,10 @@ export class Biome {
     }
     if (snow < 1) {
       if (this.isRock(x, z, env)) {
-        _bare.copy(GROUND.stone).lerp(GROUND.stoneDark, 0.5 + 0.5 * this.rockTone(x / C.toneScale, z / C.toneScale));
+        // Grey rock, turning to sandstone toward the desert.
+        const tone = 0.5 + 0.5 * this.rockTone(x / C.toneScale, z / C.toneScale);
+        _bare.copy(GROUND.stone).lerp(GROUND.stoneDark, tone);
+        _bare.lerp(_sandstone.copy(GROUND.sandstone).lerp(GROUND.sandstoneDark, tone), this.dryness(z));
       } else {
         const green = smoothstep(B.thawStart, B.thawEnd + B.greenAt, this.distance(z));
         _bare.copy(GROUND.grassDry).lerp(GROUND.grass, green);
@@ -647,12 +684,12 @@ export class Biome {
         // Toward the desert the grass yellows, and sand takes over.
         _bare.lerp(GROUND.grassSteppe, this.dryness(z));
         const sand = this.sandCover(x, z, normal, env);
-        if (sand > 0) _bare.lerp(GROUND.sand, sand);
+        if (sand > 0) _bare.lerp(this.sandColour(x, z, _sand), sand);
       }
       if (snow > 0) out.lerp(_bare, 1 - snow);
       else out.copy(_bare);
     }
-    return out.lerp(GROUND.rock, this.rockFace(normal, env, snow));
+    return out.lerp(_rockFace.copy(GROUND.rock).lerp(GROUND.sandstoneFace, this.dryness(z)), this.rockFace(normal, env, snow));
   }
 
   /**

@@ -103,6 +103,8 @@ export interface Rock {
   yaw: number;
   shape: number;
   snowy: boolean;
+  /** Sandstone-coloured, in the desert. */
+  sandstone: boolean;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -225,6 +227,7 @@ export class RockLayout {
       yaw: hash2(cellX, cellZ, seed + 47) * Math.PI * 2,
       shape: Math.floor(hash2(cellX, cellZ, seed + 48) * ROCK_SHAPES),
       snowy: f.biome.snowCover(x, z, UP, env) > 0.5,
+      sandstone: f.biome.dryness(z) > 0.5,
     };
   }
 }
@@ -278,23 +281,30 @@ function buildRockShapes(): RockShape[] {
     const hull = new Float32Array(pos.array as Float32Array);
     const flat = merged.toNonIndexed();
     flat.computeVertexNormals();
-    const paint = (snowy: boolean) => {
+    const paint = (coat: 'bare' | 'snowy' | 'sandstone') => {
       const g = flat.clone();
       const n = g.getAttribute('normal');
       const colours = new Float32Array(n.count * 3);
       const c = new THREE.Color();
       for (let f = 0; f < n.count; f += 3) {
         const ny = n.getY(f);
-        if (snowy && ny > 0.55) c.copy(GROUND.snow);
-        else c.copy(GROUND.stone).lerp(GROUND.stoneDark, ny < -0.2 ? 0.9 : random() * 0.6);
+        const shade = ny < -0.2 ? 0.9 : random() * 0.6;
+        if (coat === 'snowy' && ny > 0.55) c.copy(GROUND.snow);
+        else if (coat === 'sandstone') c.copy(GROUND.sandstone).lerp(GROUND.sandstoneDark, shade);
+        else c.copy(GROUND.stone).lerp(GROUND.stoneDark, shade);
         for (let k = 0; k < 3; k++) c.toArray(colours, (f + k) * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
       return g;
     };
-    shapes.push({ geometry: paint(false), snowy: paint(true), hull });
+    shapes.push({ geometry: paint('bare'), snowy: paint('snowy'), sandstone: paint('sandstone'), hull });
   }
   return shapes;
+}
+
+/** A rock's look: snow-topped in the snow, sandstone in the desert, bare grey stone otherwise. */
+export function rockGeometry(shape: RockShape, rock: Rock): THREE.BufferGeometry {
+  return rock.snowy ? shape.snowy : rock.sandstone ? shape.sandstone : shape.geometry;
 }
 
 /** A shrub: a few leafy clumps, ≈1 m tall. */
@@ -359,6 +369,7 @@ type DetailKind = 'shrub' | 'grass' | 'grassDry';
 export interface RockShape {
   geometry: THREE.BufferGeometry;
   snowy: THREE.BufferGeometry;
+  sandstone: THREE.BufferGeometry;
   hull: Float32Array;
 }
 
@@ -445,7 +456,7 @@ export class DetailScatter {
       const shape = this.rockShapes[r.shape];
       q.setFromAxisAngle(UP, r.yaw);
       const m = new THREE.Matrix4().compose(p.set(r.x, r.y, r.z), q, s.set(r.sx, r.sy, r.sz));
-      const list = group(r.snowy ? shape.snowy : shape.geometry, this.material, true);
+      const list = group(rockGeometry(shape, r), this.material, true);
       list.push(m);
       const points = new Float32Array(shape.hull.length);
       const v = new THREE.Vector3();

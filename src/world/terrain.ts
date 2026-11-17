@@ -7,6 +7,7 @@ import { hash2 } from './noise';
 import { DetailScatter, type Rock, type RockLayout, type RockShape } from './details';
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { PropScatter, type ChunkProps } from './props';
+import { addSandRipples } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
 import type { TreeLayout } from './trees';
 
@@ -54,6 +55,7 @@ export class Terrain {
     trees: TreeLayout,
     rocks: RockLayout,
   ) {
+    addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
     this.details = new DetailScatter(field, trees, rocks, world);
     this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE);
@@ -219,7 +221,8 @@ export class Terrain {
     const faces: number[] = [];
     const coarse: number[] = [];
     /** Finer faces in a cell with a hollow in rock. */
-    const inRock = new Set<number>();
+    /** Faces in a hollow that keep the ground's own colour, darker deeper (rock and sand; soil elsewhere). */
+    const ownColour = new Set<number>();
     /** The imprints over each finer face (by face index), for colouring it by its centre. */
     const faceImprints = new Map<number, readonly Imprint[]>();
     for (let j = 0; j < CHUNK_RES; j++) {
@@ -236,8 +239,8 @@ export class Terrain {
         if (imprints) {
           const first = faces.length / 3;
           addImprintCell(imprints, bc, [a, b, c, d], t, x0 + i * step, z0 + j * step, step, env.heights, points, offsets, rims, faces, coarse);
-          // Hollows in rock stay rock-coloured (see IMPRINT.rockShade).
-          if (imprints.some((m) => m.ground === 'rock')) for (let k = first; k < faces.length / 3; k++) inRock.add(k);
+          // Hollows in rock or sand keep their own colour (see IMPRINT.rockShade).
+          if (imprints.some((m) => m.ground === 'rock' || m.ground === 'sand')) for (let k = first; k < faces.length / 3; k++) ownColour.add(k);
           for (let k = first; k < faces.length / 3; k++) faceImprints.set(k, imprints);
         } else if (bc) {
           faces.push(a, b, c, c, b, d);
@@ -264,6 +267,7 @@ export class Terrain {
     const vertices = new Float32Array(points);
     const positions = new Float32Array(indices.length * 3);
     const colors = new Float32Array(indices.length * 3);
+    const ripples = new Float32Array(indices.length);
     const va = new THREE.Vector3();
     const vb = new THREE.Vector3();
     const vc = new THREE.Vector3();
@@ -271,6 +275,7 @@ export class Terrain {
     const col = new THREE.Color();
     const ground = new THREE.Color();
     let groundOf = -1;
+    let ripple = 0;
     for (let f = 0; f < indices.length; f += 3) {
       const t = coarse[f / 3];
       // The grid triangle's own look (its middle, its slope), shared by the finer faces inside it.
@@ -284,11 +289,15 @@ export class Terrain {
         vc.fromArray(verts, ic * 3);
         normal.subVectors(vb, va).cross(vc.clone().sub(va)).normalize();
         faceEnvironment(env, ia, ib, ic, _env);
+        ripple = 0;
         if (this.inspectMode) {
           inspectColour(this.field, this.inspectMode, va, vb, vc, normal, _env, ground);
         } else {
-          // Coloured by the ground at the face's middle (snow, thaw patches, grass, rock).
-          this.field.biome.colour((va.x + vb.x + vc.x) / 3, (va.z + vb.z + vc.z) / 3, normal, _env, ground);
+          // Coloured by the ground at the face's middle (snow, thaw patches, grass, sand, rock).
+          const mx = (va.x + vb.x + vc.x) / 3;
+          const mz = (va.z + vb.z + vc.z) / 3;
+          this.field.biome.colour(mx, mz, normal, _env, ground);
+          ripple = this.field.biome.ripples(mx, mz, normal, _env);
           const jitter = 1 + (hash2(t * 3, cx * 7919 + cz, this.field.seed + 7) - 0.5) * 0.06;
           ground.multiplyScalar(jitter);
         }
@@ -304,7 +313,7 @@ export class Terrain {
         moved = (offsets[indices[f]] + offsets[indices[f + 1]] + offsets[indices[f + 2]]) / 3;
         hollow = rims[indices[f]] + rims[indices[f + 1]] + rims[indices[f + 2]] > 0;
       }
-      if (hollow && inRock.has(f / 3)) {
+      if (hollow && ownColour.has(f / 3)) {
         col.multiplyScalar(IMPRINT.rockShade + (IMPRINT.rockDeep - IMPRINT.rockShade) * Math.min(1, -moved / 0.25));
       } else if (hollow) {
         col.copy(IMPRINT.soil).lerp(IMPRINT.soilDark, Math.min(1, -moved / 0.25));
@@ -317,11 +326,14 @@ export class Terrain {
       vb.toArray(positions, f * 3 + 3);
       vc.toArray(positions, f * 3 + 6);
       for (let k = 0; k < 3; k++) col.toArray(colors, (f + k) * 3);
+      // A hollow's sides have no ripples.
+      ripples[f] = ripples[f + 1] = ripples[f + 2] = hollow ? 0 : ripple;
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('ripple', new THREE.BufferAttribute(ripples, 1));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, this.material);

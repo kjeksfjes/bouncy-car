@@ -14,9 +14,12 @@ import { makeNoise, smoothstep } from './noise';
  * Shape of the mountain. These are hand-tuned feel values, not physical
  * constants: tweak them to change how the slope rides.
  */
+/** The mountain's plain downhill slope (rise over run, downhill along −Z): see SHAPE.slope. */
+export const MOUNTAIN_SLOPE = 0.32;
+
 const SHAPE = {
   /** Downhill gradient along −Z (rise over run). 0.32 ≈ 18°. */
-  slope: 0.32,
+  slope: MOUNTAIN_SLOPE,
   /** Gentle rolling hills under the ridges and valleys (see Landform), so not every rise runs with the fall line. */
   largeScale: 260,
   largeAmp: 5,

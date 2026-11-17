@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Car, CarEvents, ContactSurface, Grind } from '../vehicle/car';
 import { SnowCover } from '../vehicle/snowCover';
 import type { GroundMix } from '../world/biome';
+import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
@@ -274,8 +275,9 @@ export class Juice implements CarEvents {
     }
   }
 
-  /** A boulder tearing out of its bed: soil clods and a brown cloud (stone chips and grey dust from rock), more for a bigger one. */
-  uproot(at: THREE.Vector3, velocity: THREE.Vector3, radius: number, rock: boolean): void {
+  /** A boulder tearing out of its bed: soil clods and a brown cloud (stone chips and grey dust from rock, sand from sand), more for a bigger one. */
+  uproot(at: THREE.Vector3, velocity: THREE.Vector3, radius: number, ground: BedGround): void {
+    const kind: Ground = ground === 'rock' ? 'stone' : ground === 'sand' ? 'sand' : 'dirt';
     const count = Math.round(6 + 10 * radius);
     for (let i = 0; i < count; i++) {
       _v.copy(velocity).multiplyScalar(0.5);
@@ -283,7 +285,7 @@ export class Juice implements CarEvents {
       _v.y += 1 + Math.random() * 2.5;
       _v.z += (Math.random() - 0.5) * 3;
       _p.set(at.x + (Math.random() - 0.5) * radius, at.y + 0.1, at.z + (Math.random() - 0.5) * radius);
-      this.emitGround(rock ? 'stone' : 'dirt', _p, _v, 0.3 + 0.2 * radius);
+      this.emitGround(kind, _p, _v, 0.3 + 0.2 * radius);
     }
   }
 
