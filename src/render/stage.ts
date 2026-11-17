@@ -31,6 +31,14 @@ const WARM = {
  * bouncing light back up (GROUND_BOUNCE.sand).
  */
 const DESERT = {
+  /**
+   * The desert's clear, dry air: the haze builds over `hazeScale` × the usual distance, reaches
+   * `hazeReach` × as far toward full, and drains `drain` × as much colour, so distant dunes keep
+   * their ochre (fading toward a pink-lavender, not white) until the last stretch melts into the sky.
+   */
+  hazeScale: 1.6,
+  hazeReach: 0.75,
+  drain: 0.3,
   skyTop: '#4d8edb',
   horizon: '#d3dff0',
   belowHorizon: '#d6d3d6',
@@ -298,7 +306,7 @@ export class Stage {
     sky.top.value.getRGB(fogSky.top.value, THREE.SRGBColorSpace);
     sky.below.value.getRGB(fogSky.below.value, THREE.SRGBColorSpace);
     fogSky.curve.value = sky.curve.value;
-    fogFade.value = t;
+    fogFade.value = t * THREE.MathUtils.lerp(1, DESERT.drain, this.dryness);
     const k = this.overcast;
     const settled = (now: number, baked: number) => Math.abs(now - baked) < REBAKE_STEP && (now === baked || (now !== 0 && now !== 1));
     if (!settled(t, this.bakedWarmth) || !settled(k, this.bakedOvercast) || !settled(this.dryness, this.bakedDryness)) {
@@ -341,8 +349,10 @@ export class Stage {
     // The glow round the sun, in the sky and in the haze.
     (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
     fogSun.color.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
-    fogThick.scale.value = THREE.MathUtils.lerp(this.clearHaze.scale, O.hazeScale, k);
-    fogThick.reach.value = THREE.MathUtils.lerp(this.clearHaze.reach, O.hazeReach, k);
+    const clearScale = this.clearHaze.scale * lerp(1, DESERT.hazeScale, d);
+    const clearReach = this.clearHaze.reach * lerp(1, DESERT.hazeReach, d);
+    fogThick.scale.value = lerp(clearScale, O.hazeScale, k);
+    fogThick.reach.value = lerp(clearReach, O.hazeReach, k);
     const fog = this.scene.fog as THREE.Fog;
     if (fog.near !== CLEAR_AIR) {
       fog.near = THREE.MathUtils.lerp(HAZE_NEAR, O.hazeNear, k);
