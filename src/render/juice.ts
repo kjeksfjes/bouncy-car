@@ -11,6 +11,7 @@ import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
 import { Sparks } from './sparks';
+import { SUN_DIR } from './stage';
 
 /** Feel values for all the feedback effects. */
 const JUICE = {
@@ -39,6 +40,62 @@ const JUICE = {
   puffCore: 0.6,
   puffClear: 0.5,
   iceCrystals: 3,
+  /**
+   * Sand: heavy, thrown and falling back, not floating like dust. Tyres in sand throw `sand.rate` ×
+   * the usual spray, as a rooster tail: back at `back` (min..max) of the car's speed (so behind it,
+   * as the tread flings it) and `up` m/s up, rising 1–2 m and falling back within about a second
+   * (`life` s), `spread` m/s to the sides; the undriven wheels throw `undriven` as much. A sliding
+   * tyre throws a wall of sand the way it slides, `wall` (min..max) × the car's sideways speed, as
+   * it ploughs it. Each particle is heavy sand (`size` m, `alpha`), or now and then a grain (clods,
+   * `grains` of them) or fine dust that hangs a little (`dust`). A landing splashes it out round
+   * each tyre, `splash` m/s outward and up per m/s of landing.
+   */
+  sand: {
+    rate: 14,
+    back: [0.6, 1] as const,
+    up: [2.5, 5.5] as const,
+    spread: 1.2,
+    undriven: 0.4,
+    wall: [0.5, 1.1] as const,
+    wallFrom: 2,
+    size: [0.4, 0.75] as const,
+    life: [0.8, 1.3] as const,
+    alpha: 0.9,
+    grains: 0.2,
+    dust: 0.15,
+    splash: { count: 10, perSpeed: 2.5, max: 45, out: [0.25, 0.6] as const, up: [0.3, 0.7] as const },
+    /**
+     * Thrown sand takes the ground's colour where it's thrown up (particles aren't lit, so that's
+     * brightened by `light` to about how the sunlit ground looks, and paled `pale` toward white),
+     * then warmed `warm` of the way toward a richer ochre (`ochre`): sand in the air reads a little
+     * deeper than the sunlit ground. Grains are `grainShade` of it, the hanging dust `dustShade`
+     * (a paler dust, thin and hanging over the sand, reads as white smoke).
+     */
+    light: 1.2,
+    pale: 0.08,
+    warm: 0.4,
+    ochre: new THREE.Color('#d6a868'),
+    grainShade: 0.85,
+    dustShade: 0.95,
+    /**
+     * And it's lit as the ground under it is: brighter on a slope facing the sun, darker and cooler
+     * on one turned from it or in a dune's shadow, against plain level ground. The ground's light is
+     * an `ambient` share from the sky, tinted `sky` (bluish: shade reads grey-olive on sand, not
+     * brown), plus the sun's share × how square it faces the sun; worked out per colour channel.
+     * The extra warmth (`warm`) only goes with the sunlight.
+     */
+    ambient: 0.45,
+    sky: new THREE.Color('#9fb6dc'),
+    /**
+     * In a shadow another dune casts, it gets only the `ambient` share, as the ground does: found by
+     * stepping from the spot toward the sun (`shadowStep` m first, each step `shadowGrowth` × the
+     * last, out to `shadowReach` m: past the tallest dune's shadow) and seeing whether the ground
+     * rises above the line. Not the car's own shadow.
+     */
+    shadowStep: 1.5,
+    shadowGrowth: 1.15,
+    shadowReach: 150,
+  },
   /** Tyre spray, particles per second per tyre. */
   sprayPerSlip: 9,
   sprayPerSpeed: 0.7,
@@ -116,9 +173,7 @@ const COLOR = {
   grassDust: new THREE.Color('#b9b48f'),
   dirtDust: new THREE.Color('#9a7a5a'),
   stoneChip: new THREE.Color('#7f7b74'),
-  /** Sand: grains thrown and the dust they raise (the heavy plume: bc-077.10). */
-  sandGrain: new THREE.Color('#c99252'),
-  sandDust: new THREE.Color('#dcb27a'),
+
   rockDust: new THREE.Color('#9a9ca3'),
 };
 
@@ -129,6 +184,26 @@ const _n = new THREE.Vector3();
 const _across = new THREE.Vector3();
 const _out = new THREE.Vector3();
 const _slide = new THREE.Vector3();
+const _fwd = new THREE.Vector3();
+const WHITE = new THREE.Color(1, 1, 1);
+const _light = new THREE.Color();
+/** The thrown sand's colours, from the ground it's thrown from (see Juice.sandTint). */
+const _sandTint = new THREE.Color();
+const _sandGrain = new THREE.Color();
+const _sandDust = new THREE.Color();
+const _side = new THREE.Vector3();
+/** Each tyre's sand emitter key (its fractions carry over apart from its usual spray's). */
+const sandKeys = new WeakMap<object, object>();
+const _sandKey = (tyre: object): object => {
+  let key = sandKeys.get(tyre);
+  if (!key) sandKeys.set(tyre, (key = {}));
+  return key;
+};
+
+/** A random number in [lo, hi). */
+function between([lo, hi]: readonly [number, number]): number {
+  return lo + Math.random() * (hi - lo);
+}
 const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _env = emptySample();
 const _grassNormal = new THREE.Vector3();
@@ -154,6 +229,8 @@ export class Juice implements CarEvents {
   private readonly bodyBoxes = new WeakMap<Car, THREE.Box3>();
   /** Heavy bits that fall straight back: turf, soil clods, stone chips. */
   private readonly clods: Particles;
+  /** Thrown sand: heavy, dense, falling back within a second. */
+  private readonly sand: Particles;
   private readonly sparks: Sparks;
   /** Fractional particles carried between frames, per emitter. */
   private readonly carry = new WeakMap<object, number>();
@@ -184,6 +261,7 @@ export class Juice implements CarEvents {
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5 });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
+    this.sand = new Particles(scene, field, { capacity: 3000, blending: THREE.NormalBlending, gravity: 1, drag: 0.8 });
     this.sparks = new Sparks(scene, field, 1500);
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
   }
@@ -205,6 +283,7 @@ export class Juice implements CarEvents {
     this.powder.update(dt, halfHeight, this.clearOfCars(cars));
     this.ice.update(dt);
     this.clods.update(dt, halfHeight);
+    this.sand.update(dt, halfHeight);
     this.sparks.update(dt, halfHeight);
   }
 
@@ -297,7 +376,8 @@ export class Juice implements CarEvents {
     if (this.near(car.position)) {
       for (const tyre of car.tyres) {
         if (!tyre.attached || !tyre.grounded || this.isRock(tyre.contact)) continue;
-        this.burstGround(tyre.contact, car.velocity, Math.min(25, 6 + Math.round(strength * 1.5)), 1 + strength * 0.25);
+        if (this.groundAt(tyre.contact).sand > 0.5) this.splashSand(tyre.contact, car.velocity, strength);
+        else this.burstGround(tyre.contact, car.velocity, Math.min(25, 6 + Math.round(strength * 1.5)), 1 + strength * 0.25);
       }
       const J = JUICE;
       const p = car.position;
@@ -326,6 +406,10 @@ export class Juice implements CarEvents {
       if (n === 0 || this.isRock(tyre.contact)) continue;
       const ground = this.groundAt(tyre.contact);
       if (ground.snow > 0) this.carSnow.spray(car, car.model.root, tyre.contact, n * ground.snow);
+      if (ground.sand > 0.5) {
+        this.sandSpray(car, tyre, n);
+        continue;
+      }
       _p.copy(tyre.contact).setY(tyre.contact.y + 0.1);
       for (let i = 0; i < n; i++) {
         _v.copy(car.velocity).multiplyScalar(0.35);
@@ -464,6 +548,97 @@ export class Juice implements CarEvents {
   // --- Bursts
 
   /** A puff of whatever the ground at `at` is made of (see emitGround). */
+  /**
+   * A tyre in sand throws `n` × JUICE.sand.rate particles (fewer from an undriven wheel): a rooster
+   * tail back and up, and while the car slides, a wall of sand the way it slides.
+   */
+  private sandSpray(car: Car, tyre: Car['tyres'][number], n: number): void {
+    const S = JUICE.sand;
+    const count = this.take(_sandKey(tyre), n * S.rate * (tyre.driven ? 1 : S.undriven));
+    if (count === 0) return;
+    _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
+    _fwd.y = 0;
+    _fwd.normalize();
+    // The car's sideways drift, the way a slide ploughs the sand.
+    _side.copy(car.velocity).addScaledVector(_fwd, -car.velocity.dot(_fwd));
+    _side.y = 0;
+    const drift = _side.length();
+    if (drift > 0) _side.divideScalar(drift);
+    const speed = Math.abs(car.forwardSpeed);
+    _p.copy(tyre.contact).setY(tyre.contact.y + 0.15);
+    this.sandTint(tyre.contact);
+    for (let i = 0; i < count; i++) {
+      _v.copy(car.velocity).addScaledVector(_fwd, -speed * between(S.back) * Math.sign(car.forwardSpeed || 1));
+      if (drift > S.wallFrom && Math.random() < 0.5) _v.addScaledVector(_side, drift * between(S.wall));
+      _v.x += (Math.random() - 0.5) * 2 * S.spread;
+      _v.z += (Math.random() - 0.5) * 2 * S.spread;
+      _v.y += between(S.up);
+      this.emitSand(_p, _v, 1);
+    }
+  }
+
+  /** A landing in sand: a splash thrown out round the tyre, more and further the harder it landed. */
+  private splashSand(at: THREE.Vector3, carry: THREE.Vector3, strength: number): void {
+    const S = JUICE.sand.splash;
+    const count = Math.min(S.max, S.count + Math.round(S.perSpeed * strength));
+    this.sandTint(at);
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = strength * between(S.out);
+      _v.copy(carry).multiplyScalar(0.3);
+      _v.x += Math.cos(a) * out;
+      _v.z += Math.sin(a) * out;
+      _v.y += 1 + strength * between(S.up);
+      this.emitSand(at, _v, 1.2);
+    }
+  }
+
+  /** Sets the thrown sand's colours (see JUICE.sand.light) from the ground at `at`. */
+  private sandTint(at: THREE.Vector3): void {
+    const S = JUICE.sand;
+    const f = this.field;
+    // The normal over a mesh cell, as the ground's faces are lit.
+    f.normal(at.x, at.z, _n, 1);
+    f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
+    // How much sun falls here against plain level ground (0 in shadow), and the light per channel.
+    const sun = this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y;
+    const direct = 1 - S.ambient;
+    const sky = S.sky;
+    _light.setRGB(
+      (S.ambient * sky.r + direct * sun) / (S.ambient * sky.r + direct),
+      (S.ambient * sky.g + direct * sun) / (S.ambient * sky.g + direct),
+      (S.ambient * sky.b + direct * sun) / (S.ambient * sky.b + direct),
+    );
+    _sandTint.multiplyScalar(S.light).lerp(WHITE, S.pale).lerp(S.ochre, S.warm * Math.min(1, sun)).multiply(_light);
+    _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
+    _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
+  }
+
+  /** Whether the ground hides the sun from `at` (see JUICE.sand.shadowStep). */
+  private sunHidden(at: THREE.Vector3): boolean {
+    const S = JUICE.sand;
+    for (let d = S.shadowStep; d < S.shadowReach; d *= S.shadowGrowth) {
+      if (this.field.quickHeight(at.x + SUN_DIR.x * d, at.z + SUN_DIR.z * d) > at.y + SUN_DIR.y * d) return true;
+    }
+    return false;
+  }
+
+  /**
+   * One particle of thrown sand: mostly heavy sand, now and then a grain or a little fine dust, in
+   * the colours sandTint last set.
+   */
+  private emitSand(at: THREE.Vector3, velocity: THREE.Vector3, scale: number): void {
+    const S = JUICE.sand;
+    const r = Math.random();
+    if (r < S.grains) {
+      this.clods.emit({ position: at, velocity, size: 0.05 + Math.random() * 0.05, grow: 0, life: 0.7 + Math.random() * 0.5, color: _sandGrain, alpha: 1 });
+    } else if (r < S.grains + S.dust) {
+      this.snow.emit({ position: at, velocity, size: 0.5 * scale * (1 + Math.random()), grow: 0.8, life: 1.4 + Math.random() * 0.8, color: _sandDust, alpha: 0.35 });
+    } else {
+      this.sand.emit({ position: at, velocity, size: between(S.size) * scale, grow: 0.5, life: between(S.life), color: Math.random() < 0.5 ? _sandGrain : _sandTint, alpha: S.alpha });
+    }
+  }
+
   private burstGround(at: THREE.Vector3, carry: THREE.Vector3, count: number, spread: number): void {
     this.groundAt(at);
     for (let i = 0; i < count; i++) {
@@ -511,7 +686,10 @@ export class Juice implements CarEvents {
     }
     else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? COLOR.turf : COLOR.soil) : powder(COLOR.grassDust, 1, 0.3, 0.9);
     else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
-    else if (ground === 'sand') r < 0.35 ? clod(COLOR.sandGrain) : powder(COLOR.sandDust, 1.5, 0.6, 1.2);
+    else if (ground === 'sand') {
+      this.sandTint(at);
+      this.emitSand(at, velocity, size / 0.25);
+    }
     else r < 0.5 ? clod(COLOR.stoneChip) : powder(COLOR.rockDust, 0.9, 0.5, 0.9);
   }
 

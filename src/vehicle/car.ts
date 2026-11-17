@@ -62,6 +62,8 @@ export interface TyreState {
   readonly load: number;
   /** Locked by the handbrake while on the ground: skidding along instead of rolling. */
   readonly locked: boolean;
+  /** Turned by the engine (the rear wheels on a rear-wheel-drive car). */
+  readonly driven: boolean;
 }
 
 interface Wheel extends TyreState {
