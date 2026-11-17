@@ -174,8 +174,11 @@ export class GroundScars {
       vertexColors: true,
       // The triangles' own normals, not flat shading: a sand track's halves lean theirs (see SAND_TRACKS).
       flatShading: !look.sand,
-      // A sand track's fades and ends fade out (its colours carry an opacity).
+      // A sand track's fades and ends fade out (its colours carry an opacity). Sand tracks don't
+      // hide each other by depth either: they lie flat on the ground, and the newer, written later,
+      // is drawn over the older where they cross (height steps between them flicker with distance).
       transparent: !!look.sand,
+      depthWrite: !look.sand,
       roughness: 1,
       // A rut's open ends show the lips from inside.
       side: THREE.DoubleSide,
@@ -259,7 +262,8 @@ export class GroundScars {
       rut = undefined;
     }
     const run = rut ? rut.run + step : 0;
-    const raise = rut ? rut.raise : ((this.started++ % S.layers) + 1) * S.layerStep;
+    // Torn ruts step up over each other (see SCARS.layers); sand tracks go by drawing order instead.
+    const raise = rut ? rut.raise : L.sand ? 0 : ((this.started++ % S.layers) + 1) * S.layerStep;
     const phases = rut?.phases ?? Array.from({ length: 7 }, () => Math.random() * Math.PI * 2);
     const wave = (k: number, f: number) => Math.sin(run * f + phases[k]);
     const taper = Math.min(1, run / L.taper);
