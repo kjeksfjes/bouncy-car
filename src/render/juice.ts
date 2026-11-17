@@ -115,6 +115,9 @@ const COLOR = {
   grassDust: new THREE.Color('#b9b48f'),
   dirtDust: new THREE.Color('#9a7a5a'),
   stoneChip: new THREE.Color('#7f7b74'),
+  /** Sand: grains thrown and the dust they raise (the heavy plume: bc-077.10). */
+  sandGrain: new THREE.Color('#c99252'),
+  sandDust: new THREE.Color('#dcb27a'),
   rockDust: new THREE.Color('#9a9ca3'),
 };
 
@@ -125,7 +128,7 @@ const _n = new THREE.Vector3();
 const _across = new THREE.Vector3();
 const _out = new THREE.Vector3();
 const _slide = new THREE.Vector3();
-const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 };
+const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _env = emptySample();
 const _grassNormal = new THREE.Vector3();
 const _grassEnv = emptySample();
@@ -506,6 +509,7 @@ export class Juice implements CarEvents {
     }
     else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? COLOR.turf : COLOR.soil) : powder(COLOR.grassDust, 1, 0.3, 0.9);
     else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
+    else if (ground === 'sand') r < 0.35 ? clod(COLOR.sandGrain) : powder(COLOR.sandDust, 1.5, 0.6, 1.2);
     else r < 0.5 ? clod(COLOR.stoneChip) : powder(COLOR.rockDust, 0.9, 0.5, 0.9);
   }
 
@@ -560,14 +564,14 @@ function boxDistance(p: THREE.Vector3, box: THREE.Box3): number {
 
 /** Mostly grass or dirt, not hard ground (stone counts 1 there on top of its cover): ground that tears. */
 function grassy(g: GroundMix): boolean {
-  const total = g.snow + g.grass + g.dirt + g.stone;
+  const total = g.snow + g.grass + g.dirt + g.sand + g.stone;
   return total > 0 && g.stone < 0.5 && (g.grass + g.dirt) / total > 0.5;
 }
 
 /** A random ground material, weighted by the shared mix (set by Juice.groundAt). */
 function pickGround(): Ground {
   let r = Math.random();
-  for (const g of ['snow', 'grass', 'dirt', 'stone'] as const) {
+  for (const g of ['snow', 'grass', 'dirt', 'sand', 'stone'] as const) {
     r -= _mix[g];
     if (r < 0) return g;
   }

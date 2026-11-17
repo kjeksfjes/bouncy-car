@@ -225,7 +225,7 @@ export class LandmarkLayout {
     // The most prominent rise among the cell's spots on open, grassy ground.
     let best: Spot | null = null;
     for (const { x, z, env } of this.spots(cellX, cellZ, O.cell, O.samples, 502, (env) => env.slope < O.maxSlope)) {
-      if (f.biome.grassland(z) < O.grasslandFrom || f.biome.isRock(x, z, env) || f.biome.snowCover(x, z, UP, env) >= 0.5) continue;
+      if (f.biome.grassland(z) < O.grasslandFrom || f.biome.treesLeft(z) < 1 || f.biome.isRock(x, z, env) || f.biome.snowCover(x, z, UP, env) >= 0.5) continue;
       const { prominence } = this.lieOfLand(x, z);
       if (!best || prominence > best.score) best = { x, z, score: prominence, env };
     }

@@ -116,7 +116,7 @@ const MESH_SLOPE = GRID_STEP / 2;
 const _surface: SurfaceLayers = { moguls: 0, kickers: 0 };
 const _hardNormal = new THREE.Vector3();
 const _hardEnv = emptySample();
-const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 };
+const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
 
 /** Kicker ridges at full height (m), for scaling them in the dev inspection view. */
@@ -258,7 +258,7 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     const mix = this.biome.mix(x, z, n, env, _hardMix);
-    const total = mix.snow + mix.grass + mix.dirt + mix.stone;
+    const total = mix.snow + mix.grass + mix.dirt + mix.sand + mix.stone;
     if (total <= 0) return 0;
     return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow));
   }
@@ -301,12 +301,13 @@ export class TerrainField {
     const open = smoothstep(T.meadowFrom, T.meadowTo, this.meadow(x / T.meadowScale, z / T.meadowScale));
     // Lanes keep a way open through every wood (see Biome.lane).
     const keep = 1 - this.biome.lane(x, z);
-    const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep;
+    // Toward the desert the trees die out (see Biome.treesLeft).
+    const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep * this.biome.treesLeft(z);
     // In the grassland the trees gather into woods and groups instead.
     const g = this.biome.grassland(z);
     if (g <= 0) return Object.assign(out, { chance: forest, maturity: patches });
     const copse = this.biome.copseStand(x, z, env, _stand);
-    out.chance = forest + (copse.chance * keep - forest) * g;
+    out.chance = forest + (copse.chance * keep * this.biome.treesLeft(z) - forest) * g;
     out.maturity = patches + (copse.maturity - patches) * g;
     return out;
   }

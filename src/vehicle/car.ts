@@ -759,7 +759,7 @@ export class Car {
     if (field.isHard(at.x, at.z)) return _hitWear;
     const d = this.cfg.damage;
     const mix = field.groundMix(at.x, at.z);
-    const by = (soft: { snow: number; grass: number }) => mix.snow * soft.snow + (mix.grass + mix.dirt) * soft.grass + mix.stone;
+    const by = (soft: { snow: number; grass: number }) => mix.snow * soft.snow + (mix.grass + mix.dirt + mix.sand) * soft.grass + mix.stone;
     _hitWear.chips = by(d.softHitChips);
     _hitWear.scratches = by(d.softHitScratches);
     return _hitWear;
@@ -1282,7 +1282,7 @@ export class Car {
   }
 
   /** What the ground under the grounded tyres is made of (stone 1 on near-vertical rock), for their sound. */
-  readonly tyreGround: GroundMix = { snow: 1, grass: 0, dirt: 0, stone: 0 };
+  readonly tyreGround: GroundMix = { snow: 1, grass: 0, dirt: 0, sand: 0, stone: 0 };
 
   /** How well the tyres grip on the ground under them, as a multiple of the car's grip on snow (see tire.surfaceGrip). */
   get grip(): number {
@@ -1294,9 +1294,9 @@ export class Car {
     const g = this.tyreGround;
     const s = this.cfg.tire.surfaceGrip;
     // Hard ground sets stone to 1 on top of its cover, so the mix can add up to more than 1.
-    const total = g.snow + g.grass + g.dirt + g.stone;
+    const total = g.snow + g.grass + g.dirt + g.sand + g.stone;
     if (total <= 0) return s.snow;
-    return (g.snow * s.snow + g.grass * s.grass + g.dirt * s.dirt + g.stone * s.stone) / total;
+    return (g.snow * s.snow + g.grass * s.grass + g.dirt * s.dirt + g.sand * s.sand + g.stone * s.stone) / total;
   }
 
   private sampleTyreGround(): void {
@@ -1319,7 +1319,7 @@ export class Car {
   /** How fast that contact slides (m/s), relative to what it touches. */
   scrapeSpeed = 0;
   /** What the ground is made of there, when scraping the ground (stone 1 on near-vertical rock). */
-  readonly scrapeGround: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 };
+  readonly scrapeGround: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 
   private readonly grindPool: Grind[] = Array.from({ length: MAX_GRINDS }, () => ({
     at: new THREE.Vector3(),

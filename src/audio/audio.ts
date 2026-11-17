@@ -268,12 +268,14 @@ class CarVoice {
       [TYRE_ROLL.snow, g.snow],
       [TYRE_ROLL.grass, g.grass],
       [TYRE_ROLL.dirt, g.dirt],
+      [TYRE_ROLL.sand, g.sand],
       [TYRE_ROLL.stone, g.stone],
     ]);
     const blended = blendDrag([
       [TYRE_SLIDE.snow, g.snow],
       [TYRE_SLIDE.grass, g.grass],
       [TYRE_SLIDE.dirt, g.dirt],
+      [TYRE_SLIDE.sand, g.sand],
       [TYRE_SLIDE.stone, g.stone],
     ]);
     const slide = wilder(blended, slideWildness(car.slip, speed));
@@ -310,6 +312,7 @@ class CarVoice {
       [SCRAPE.grass, ground.grass],
       [SCRAPE.snow, ground.snow],
       [SCRAPE.dirt, ground.dirt],
+      [SCRAPE.sand, ground.sand],
     ]);
     const level = MIX.scrape * this.level;
     this.grind.set(hard, slide, level * hardShare, pitch, now);

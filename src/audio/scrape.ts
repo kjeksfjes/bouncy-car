@@ -191,6 +191,15 @@ export const SCRAPE = {
       { rate: 18, band: [900, 3500], q: 1.2, length: [0.01, 0.025], level: 0.35 },
     ],
   },
+  // Sand: a soft, fine hiss with a little grit (its own sound: bc-077.13).
+  sand: {
+    hzPerMs: 30,
+    q: 0.6,
+    grit: 0.5,
+    top: 4000,
+    level: 0.65,
+    grains: [{ rate: 20, band: [2000, 6000], q: 1, length: [0.004, 0.012], level: 0.3 }],
+  },
   dirt: {
     hzPerMs: 35,
     q: 0.8,

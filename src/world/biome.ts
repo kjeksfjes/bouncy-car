@@ -6,7 +6,8 @@ import type { Species } from './trees';
 
 /**
  * Biomes along the descent (distance downhill from the spawn, −Z): snowy mountain and snowy
- * forest, then a thaw where the snow breaks up into patches, then grassland. Feel values.
+ * forest, then a thaw where the snow breaks up into patches, then grassland, then a dry steppe
+ * into the desert, the last biome. Feel values.
  */
 const BIOME = {
   /** The thaw: snow starts breaking up here (m downhill) and is all gone by `thawEnd`. */
@@ -106,7 +107,26 @@ const BIOME = {
   groupMaturity: 0.4,
   /** Bare ground is dry and brown just after the snow, lush green from `greenAt` m further down. */
   greenAt: 900,
+  /**
+   * The steppe: from `steppeStart` m the grass yellows and thins and sand shows, first in hollows
+   * and on lee sides, until it's all sand at `desertStart` (the desert, the last biome). Trees die
+   * out over the first `treesGone` m of it.
+   */
+  steppeStart: 10_000,
+  desertStart: 11_000,
+  treesGone: 700,
+  /** Sand patches through the steppe: noise scale (m), and how much hollows, lee sides and ridges shift where sand lies. */
+  sandPatchScale: 70,
+  sandHollow: 0.35,
+  sandLee: 0.3,
+  sandRidge: 0.25,
 };
+
+/**
+ * The desert's prevailing wind, the way it blows (horizontal, unit): diagonally across and down
+ * the slope. Sand settles on the faces it leaves behind (lee sides); the dunes' crests run across it.
+ */
+export const DESERT_WIND = new THREE.Vector2(1, -1).normalize();
 
 /**
  * Bare ground (no snow): rock or grass, decided by the landforms, not by single faces, so cliffs
@@ -192,6 +212,8 @@ export const BIOMES: readonly { name: string; from: number }[] = [
   { name: 'Snowy forest', from: 1200 },
   { name: 'Thaw', from: BIOME.thawStart },
   { name: 'Grassland', from: BIOME.thawEnd },
+  { name: 'Steppe', from: BIOME.steppeStart },
+  { name: 'Desert', from: BIOME.desertStart },
 ];
 
 /** The plain mountain slope's sun exposure (measured median, see EnvSample.exposure). */
@@ -209,6 +231,10 @@ export const GROUND = {
   /** Grass in moist ground, and on dry, sunny ground. */
   grassLush: new THREE.Color('#5a8e3e'),
   grassParched: new THREE.Color('#9ea05c'),
+  /** Steppe grass, yellowed and thin. */
+  grassSteppe: new THREE.Color('#b8a868'),
+  /** Desert sand (its tones and ripples: bc-077.5). */
+  sand: new THREE.Color('#d9a35f'),
   /** Bare rock, in tones the faces pick from. */
   stone: new THREE.Color('#827d75'),
   stoneDark: new THREE.Color('#6c6862'),
@@ -237,12 +263,18 @@ const SNOW_SURFACE = {
   scouredIce: 0.6,
 };
 
-/** What the ground is made of at a spot: shares of snow and of bare grass, dirt and stone (summing to 1). */
+/** What the ground is made of at a spot: shares of snow and of bare grass, dirt, sand and stone (summing to 1). */
 export interface GroundMix {
   snow: number;
   grass: number;
   dirt: number;
+  sand: number;
   stone: number;
+}
+
+/** An empty ground mix, to fill in. */
+export function emptyMix(): GroundMix {
+  return { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 }
 
 const _bare = new THREE.Color();
@@ -444,6 +476,34 @@ export class Biome {
     return smoothstep(BIOME.thawStart, BIOME.thawEnd + 500, this.distance(z));
   }
 
+  /** How dry it is here: 0 down to the steppe, 1 in the desert. */
+  dryness(z: number): number {
+    return smoothstep(BIOME.steppeStart, BIOME.desertStart, this.distance(z));
+  }
+
+  /** How much of the usual tree stand still grows here: 1 down to the steppe, dying out to 0 over BIOME.treesGone. */
+  treesLeft(z: number): number {
+    return 1 - smoothstep(BIOME.steppeStart, BIOME.steppeStart + BIOME.treesGone, this.distance(z));
+  }
+
+  /**
+   * 1 where bare ground is sand, 0 where it's grass: none above the steppe, patchy through it (first
+   * in hollows and on lee sides, see BIOME.sandHollow), all sand in the desert.
+   */
+  sandCover(x: number, z: number, normal: THREE.Vector3, env: EnvSample): number {
+    const B = BIOME;
+    const d = this.distance(z);
+    if (d <= B.steppeStart) return 0;
+    if (d >= B.desertStart + 200) return 1;
+    // How far the sand has spread (−1.2 before the steppe, +1.2 past it), shifted by patches and the ground.
+    const spread = smoothstep(B.steppeStart, B.desertStart, d) * 2.4 - 1.2;
+    const patch = this.patch(x / B.sandPatchScale + 17.3, z / B.sandPatchScale - 52.1) + B.patchDetail * this.patch(x / B.patchDetailScale - 33.7, z / B.patchDetailScale + 9.2);
+    const lee = smoothstep(0, 0.3, normal.x * DESERT_WIND.x + normal.z * DESERT_WIND.y);
+    const hollow = B.sandHollow * Math.max(0, -env.curvature) - B.sandRidge * Math.max(0, env.curvature);
+    // A narrow edge, as with the snow patches: each face reads as sand or grass.
+    return smoothstep(-B.patchEdge, B.patchEdge, spread + B.patchWeight * patch + B.sandLee * lee + hollow);
+  }
+
   /** How far into the grassland's tree layout (0 above the thaw, 1 below it). */
   grassland(z: number): number {
     // Short and early: halfway through, the snow forest's even scatter and the grassland's woods
@@ -487,7 +547,7 @@ export class Biome {
    * else 0: where shrubs gather.
    */
   woodEdge(x: number, z: number, env: EnvSample, band: number): number {
-    if (this.grassland(z) < 0.5) return 0;
+    if (this.grassland(z) < 0.5 || this.treesLeft(z) < 0.5) return 0;
     const B = BIOME;
     const from = B.copseFrom + this.woodsShift(x, z, env) - SUITABILITY.shift * treeSuitability(env, this.areaKind(x, z, env));
     const n = this.copse(x / B.copseScale, z / B.copseScale);
@@ -547,15 +607,17 @@ export class Biome {
   }
 
   /** What the ground is made of at (x, z), for a surface with this normal (see GroundMix). */
-  mix(x: number, z: number, normal: THREE.Vector3, env: EnvSample, out: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 }): GroundMix {
+  mix(x: number, z: number, normal: THREE.Vector3, env: EnvSample, out: GroundMix = emptyMix()): GroundMix {
     const snow = this.snowCover(x, z, normal, env);
     const bare = 1 - snow;
     const rock = bare > 0 && this.isRock(x, z, env);
+    const sand = rock ? 0 : bare * this.sandCover(x, z, normal, env);
     out.snow = snow;
     out.stone = rock ? bare : 0;
     // `dirt` stays in the mix (always 0 here) so the ground effects keep handling it.
     out.dirt = 0;
-    out.grass = rock ? 0 : bare;
+    out.sand = sand;
+    out.grass = rock ? 0 : bare - sand;
     return out;
   }
 
@@ -582,6 +644,10 @@ export class Biome {
         _bare.lerp(GROUND.grassLush, green * smoothstep(C.lushFrom, C.lushTo, env.moisture));
         const sunny = smoothstep(C.sunnyFrom, C.sunnyTo, env.exposure);
         _bare.lerp(GROUND.grassParched, C.parchedMax * green * sunny * smoothstep(C.parchedFrom, C.parchedTo, env.moisture));
+        // Toward the desert the grass yellows, and sand takes over.
+        _bare.lerp(GROUND.grassSteppe, this.dryness(z));
+        const sand = this.sandCover(x, z, normal, env);
+        if (sand > 0) _bare.lerp(GROUND.sand, sand);
       }
       if (snow > 0) out.lerp(_bare, 1 - snow);
       else out.copy(_bare);
@@ -601,10 +667,13 @@ export class Biome {
     return smoothstep(rockFrom, S.rockTo, normal.y);
   }
 
-  /** 0 in grassy .. 1 in rocky country (see COVER). */
+  /**
+   * 0 in grassy .. 1 in rocky country (see COVER). Sand buries the rocky country toward the desert
+   * (rocky desert comes as its own variation: bc-077.14); steep ground, cliffs and knolls stay rock.
+   */
   rockiness(x: number, z: number): number {
     const C = COVER;
-    return smoothstep(C.rockyFrom, C.rockyTo, this.geology(x / C.geologyScale, z / (C.geologyScale * 1.5)));
+    return smoothstep(C.rockyFrom, C.rockyTo, this.geology(x / C.geologyScale, z / (C.geologyScale * 1.5))) * (1 - this.dryness(z));
   }
 
   /** Whether bare ground at (x, z) is rock (see COVER): from the landforms, so whole forms go rocky together. */

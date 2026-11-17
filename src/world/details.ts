@@ -497,7 +497,8 @@ export class DetailScatter {
       if (!e || !this.bare(x, z, e)) return;
       const S = SHRUBS;
       const edge = this.field.biome.woodEdge(x, z, e, S.edgeBand);
-      if (r() >= Math.max(S.open, S.edge * edge)) return;
+      // Green shrubs thin out through the steppe (the desert's own plants: bc-077.9).
+      if (r() >= Math.max(S.open * (1 - this.field.biome.dryness(z)), S.edge * edge)) return;
       // Not growing through a trunk or a boulder.
       if (this.trees.blocking(x, z, 0.8) || this.rocks.blocking(x, z, 0.5) || this.rocks.scarred(x, z, 0.5)) return;
       const k = S.minScale + r() * (S.maxScale - S.minScale);
@@ -508,7 +509,8 @@ export class DetailScatter {
       if (!e || !this.bare(x, z, e)) return;
       if (this.rocks.scarred(x, z, 0)) return;
       const G = GRASS;
-      const green = this.field.biome.warmth(z);
+      // Green from the thaw on, thinning out through the steppe toward the desert.
+      const green = this.field.biome.warmth(z) * (1 - this.field.biome.dryness(z));
       const patch = smoothstep(G.patchFrom, G.patchFrom + 0.3, this.patch(x / G.patchScale, z / G.patchScale));
       if (r() >= G.chance * green * patch * smoothstep(G.moistFrom, G.moistTo, e.moisture)) return;
       const k = G.minScale + r() * (G.maxScale - G.minScale);
