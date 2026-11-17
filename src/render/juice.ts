@@ -11,6 +11,7 @@ import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
 import { Sparks } from './sparks';
+import { activeDesertLook } from './desertLook';
 import { SUN_DIR } from './stage';
 
 /** Feel values for all the feedback effects. */
@@ -66,14 +67,11 @@ const JUICE = {
     splash: { count: 10, perSpeed: 2.5, max: 45, out: [0.25, 0.6] as const, up: [0.3, 0.7] as const },
     /**
      * Thrown sand takes the ground's colour where it's thrown up (particles aren't lit, so that's
-     * brightened by `light` to about how the sunlit ground looks, and paled `pale` toward white),
-     * then warmed `warm` of the way toward a richer ochre (`ochre`): sand in the air reads a little
-     * deeper than the sunlit ground. Grains are `grainShade` of it, the hanging dust `dustShade`
-     * (a paler dust, thin and hanging over the sand, reads as white smoke).
+     * brightened to about how the sunlit ground looks, paled toward white and warmed toward a richer
+     * ochre (`ochre`), as much as the desert's look says: see DESERT_LOOKS' `plume`). Grains are
+     * `grainShade` of it, the hanging dust `dustShade` (a paler dust, thin and hanging over the
+     * sand, reads as white smoke).
      */
-    light: 1.2,
-    pale: 0.08,
-    warm: 0.4,
     ochre: new THREE.Color('#d6a868'),
     grainShade: 0.85,
     dustShade: 0.95,
@@ -643,7 +641,9 @@ export class Juice implements CarEvents {
       (S.ambient * sky.g + direct * sun) / (S.ambient * sky.g + direct),
       (S.ambient * sky.b + direct * sun) / (S.ambient * sky.b + direct),
     );
-    _sandTint.multiplyScalar(S.light).lerp(WHITE, S.pale).lerp(S.ochre, S.warm * Math.min(1, sun)).multiply(_light);
+    // How it's brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
+    const P = activeDesertLook().plume;
+    _sandTint.multiplyScalar(P.light).lerp(WHITE, P.pale).lerp(S.ochre, P.warm * Math.min(1, sun)).multiply(_light);
     _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
   }

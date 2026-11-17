@@ -249,8 +249,8 @@ export const GROUND = {
   /** Steppe grass, yellowed and thin. */
   grassSteppe: new THREE.Color('#b8a868'),
   /** Desert sand: a paler and a redder ochre the tone drifts between (see SAND). */
-  sandPale: new THREE.Color('#e2b06e'),
-  sandRed: new THREE.Color('#cf8a4c'),
+  sandPale: new THREE.Color('#eba55c'),
+  sandRed: new THREE.Color('#dd8644'),
   /** Sandstone, the desert's rock: in tones the faces pick from, and on steep faces. */
   sandstone: new THREE.Color('#b26b49'),
   sandstoneDark: new THREE.Color('#8c4f37'),

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { createSunFlare } from './sunFlare';
+import { DESERT_LOOKS, type DesertLook } from './desertLook';
 
 const PALETTE = {
   skyTop: '#4a7fc1',
@@ -28,7 +29,7 @@ const WARM = {
  * pink-lavender, as in desert photos; keep it pale and cool for the same reason as WARM's (a cream
  * horizon turns the whole scene sepia). The sun brighter (`sunLight` × its usual strength) and its
  * shadows crisper (`shadowRadius`), the ambient a little stronger (`ambient` ×) with the bright sand
- * bouncing light back up (GROUND_BOUNCE.sand).
+ * bouncing light back up (the look's `bounce`, see DESERT_LOOKS).
  */
 const DESERT = {
   /**
@@ -39,13 +40,21 @@ const DESERT = {
   hazeScale: 1.6,
   hazeReach: 0.75,
   drain: 0.3,
+  /**
+   * The desert's light, from the chosen look (see DESERT_LOOKS): the sun `sunLight` × as strong and
+   * warmed toward `sunWarm` (share `sunWarmth`); the light from the sky all round (what fills the
+   * shade) `ambient` × as strong and warmed `ambientWarmth` of the way toward `ambientWarm`, as the
+   * sand all round bounces its colour (`bounce`) into the shadows; the haze over distant dunes
+   * leaning `hazePink` toward `hazeTint` (pink-lavender), while the sky itself stays blue.
+   */
+  sunWarm: '#ffd9a8',
+  ambientWarm: '#f0b47c',
+  hazeTint: '#e9c3bd',
   skyTop: '#4d8edb',
   horizon: '#d3dff0',
   belowHorizon: '#d6d3d6',
   curve: 0.42,
-  sunLight: 1.15,
   shadowRadius: 1.2,
-  ambient: 1.1,
 };
 /**
  * The ground as the ambient light sees it below the horizon (see bakeEnvironment): the light it
@@ -54,7 +63,7 @@ const DESERT = {
  * sun's 2.6 at ≈33° up, plus roughly the sky's 0.75): snow (albedo ≈0.8) bounces about as much as
  * the pale haze, grass (≈0.2, greenish) far less, sand (≈0.4, warm) in between.
  */
-const GROUND_BOUNCE = { snow: '#c2c5ca', grass: '#596d4a', sand: '#a88b66' };
+const GROUND_BOUNCE = { snow: '#c2c5ca', grass: '#596d4a' };
 /**
  * Overcast, as when it snows (Stage.setOvercast): a flat grey-white sky, brightest overhead, that
  * the snowy ground's light bounces back into; the sun hidden, through thinning cloud first a pale
@@ -210,6 +219,8 @@ export class Stage {
   private bakedDryness = 0;
   /** How far toward the desert the atmosphere is (0 .. 1: see setDryness). */
   private dryness = 0;
+  /** The desert's look (see DESERT_LOOKS). */
+  private look: DesertLook = DESERT_LOOKS.reference;
   /** How overcast it is (0 clear .. 1 thick cloud: see setOvercast). */
   private overcast = 0;
   /** The haze's build-up and reach in clear air (see fogThick), read once it's installed. */
@@ -294,14 +305,20 @@ export class Stage {
       u.curve.value = THREE.MathUtils.lerp(curve, OVERCAST.curve, k);
       u.overcast.value = k;
     }
+    // The light filling the shade in the desert: warmed, as the sand bounces its colour all round.
+    const env = (this.envSky.material as THREE.ShaderMaterial).uniforms;
+    const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast);
+    env.top.value.lerp(_warm.set(DESERT.ambientWarm), fill);
+    env.horizon.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     // The ambient light sees the ground below the horizon, not the haze.
     (this.envSky.material as THREE.ShaderMaterial).uniforms.below.value
       .set(GROUND_BOUNCE.snow)
       .lerp(_warm.set(GROUND_BOUNCE.grass), t)
-      .lerp(_warm.set(GROUND_BOUNCE.sand), this.dryness);
+      .lerp(_warm.set(this.look.bounce), this.dryness);
     const fog = this.scene.fog as THREE.Fog;
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
-    fog.color.copy(sky.horizon.value);
+    // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
+    fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast));
     // In output colour space, as three hands the fog its own colour (the haze mixes after it).
     sky.top.value.getRGB(fogSky.top.value, THREE.SRGBColorSpace);
     sky.below.value.getRGB(fogSky.below.value, THREE.SRGBColorSpace);
@@ -315,6 +332,14 @@ export class Stage {
       this.bakedDryness = this.dryness;
       this.bakeEnvironment();
     }
+  }
+
+  /** Switches the desert's look (see DESERT_LOOKS): the light at once, the sky's at the next setWarmth. */
+  setDesertLook(look: DesertLook): void {
+    this.look = look;
+    // Re-bake the ambient light at the next setWarmth.
+    this.bakedDryness = -1;
+    this.setStrengths();
   }
 
   /**
@@ -342,9 +367,10 @@ export class Stage {
     const clear = 1 - k;
     const d = this.dryness;
     const lerp = THREE.MathUtils.lerp;
-    this.sun.intensity = SUN_LIGHT * lerp(1, DESERT.sunLight, d) * lerp(1, O.sunLight, k);
+    this.sun.intensity = SUN_LIGHT * lerp(1, this.look.sunLight, d) * lerp(1, O.sunLight, k);
+    this.sun.color.set(PALETTE.sun).lerp(_warm.set(DESERT.sunWarm), this.look.sunWarmth * d);
     this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, k);
-    this.scene.environmentIntensity = AMBIENT * lerp(1, DESERT.ambient, d) * lerp(1, O.ambient, k);
+    this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, k);
     this.flare.setStrength(clear * clear * clear);
     // The glow round the sun, in the sky and in the haze.
     (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);

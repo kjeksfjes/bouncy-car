@@ -22,6 +22,7 @@ import { Car, crashWarmUpObjects, type CarEvents, type CarInput } from './vehicl
 import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
+import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
 import { BIOMES } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
@@ -118,6 +119,8 @@ export class Game {
   private mapView = false;
   private mapOverlay: MapOverlay | null = null;
   private timeScale = 1;
+  /** The desert's look (see DESERT_LOOKS; dev: K switches). */
+  private desertLook: DesertLookName;
   /** The atmosphere's warmth and dryness (see Stage.setWarmth, setDryness), eased toward the biome's. */
   private warmth = 0;
   private dryness = 0;
@@ -170,6 +173,10 @@ export class Game {
    */
   constructor(container: HTMLElement, seed: number, start = 0, terrain: TerrainPreset = 'classic', startX = 0) {
     this.stage = new Stage(container);
+    // The desert's look chosen last time (dev: K switches), before any ground is built.
+    this.desertLook = storedDesertLook();
+    applySandColours(DESERT_LOOKS[this.desertLook]);
+    this.stage.setDesertLook(DESERT_LOOKS[this.desertLook]);
     this.world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.world.timestep = PHYSICS_STEP;
     this.field = new TerrainField(seed, terrain);
@@ -335,6 +342,17 @@ export class Game {
       if (flat) this.toggleMapOverlay();
       else if (above && !this.photoMode) this.setMapView(!this.mapView);
       this.mapOverlay?.update({ position: this.car.position, quaternion: this.car.model.root.quaternion }, this.paused, this.terrain.loadedChunks());
+    }
+    // Dev: switch the desert's look (K), to compare them over a while; kept for the next visit.
+    if (this.devMode && this.input.consume('KeyK')) {
+      this.desertLook = this.desertLook === 'reference' ? 'previous' : 'reference';
+      storeDesertLook(this.desertLook);
+      const look = DESERT_LOOKS[this.desertLook];
+      applySandColours(look);
+      this.stage.setDesertLook(look);
+      // Every loaded chunk again, in the sand's new colours.
+      this.terrain.refreshBeyond(Infinity);
+      this.hud.toast(this.desertLook === 'reference' ? 'Desert look: new (reference)' : 'Desert look: previous');
     }
     // Dev: go to a distance downhill and across (J), asked for in a small form.
     if (this.devMode && this.input.consume('KeyJ')) {
