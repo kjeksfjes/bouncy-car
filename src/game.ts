@@ -118,8 +118,9 @@ export class Game {
   private mapView = false;
   private mapOverlay: MapOverlay | null = null;
   private timeScale = 1;
-  /** The atmosphere's warmth (see Stage.setWarmth), eased toward the biome's. */
+  /** The atmosphere's warmth and dryness (see Stage.setWarmth, setDryness), eased toward the biome's. */
   private warmth = 0;
+  private dryness = 0;
   private readonly input = new Input();
   private readonly hud = new Hud();
   private readonly pointer = new PointerOrbit();
@@ -513,7 +514,7 @@ export class Game {
   }
 
   /**
-   * Eases the sky and fog toward the warmth of the biome the car is in (so Shift+B doesn't jump it),
+   * Eases the sky and fog toward the warmth and dryness of the biome the car is in (so Shift+B doesn't jump it),
    * overcast (and the sound hushed) as hard as it snows.
    */
   private updateWarmth(dt: number): void {
@@ -524,6 +525,10 @@ export class Game {
     const target = this.field.biome.warmth(this.car.position.z);
     this.warmth += (target - this.warmth) * (1 - Math.exp(-WARMTH_EASE * dt));
     if (Math.abs(target - this.warmth) < 0.002) this.warmth = target;
+    const dry = this.field.biome.dryness(this.car.position.z);
+    this.dryness += (dry - this.dryness) * (1 - Math.exp(-WARMTH_EASE * dt));
+    if (Math.abs(dry - this.dryness) < 0.002) this.dryness = dry;
+    this.stage.setDryness(this.dryness);
     this.stage.setWarmth(this.warmth);
   }
 
