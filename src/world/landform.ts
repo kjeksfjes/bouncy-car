@@ -186,6 +186,15 @@ export interface LandformSpot {
 }
 
 /**
+ * The desert's dunes, which take over from the valleys, gullies and knolls: how far they've grown
+ * in at descent z (0..1), and their height at full growth (see Dunes).
+ */
+export interface DesertLand {
+  share(z: number): number;
+  height(x: number, z: number): number;
+}
+
+/**
  * The terrain's large landforms, without the moguls, kicker ridges and set pieces laid over them.
  * A pure function of position, independent of the biomes.
  */
@@ -208,11 +217,13 @@ export class Landform {
    * @param base the smooth ground the landforms are laid on (the downhill slope and gentle hills),
    *   which the gullies follow down along with the valleys
    * @param sites where rocky knolls may stand
+   * @param desert the dunes the landforms give way to down in the desert
    */
   constructor(
     private readonly seed: number,
     private readonly base: (x: number, z: number) => number,
     private readonly sites: KnollSites,
+    private readonly desert: DesertLand,
   ) {
     this.meander = makeNoise(seed + 20);
     this.bend = makeNoise(seed + 21);
@@ -254,11 +265,25 @@ export class Landform {
   }
 
   private evaluate(x: number, z: number, spot: LandformSpot): number {
+    const share = this.desert.share(z);
+    // Fully in the desert: dunes on the base, nothing of the valleys (open ground to the environment).
+    if (share >= 1) {
+      Object.assign(spot, emptySpot());
+      return this.base(x, z) + this.desert.height(x, z);
+    }
     const valleys = this.valleys(x, z, spot);
     spot.below = VALLEYS.depth - valleys;
     const knoll = this.knoll(x, z, spot);
     spot.gully = this.gullies(x, z, spot);
-    return this.base(x, z) + valleys + spot.gully + knoll;
+    const relief = valleys + spot.gully + knoll;
+    if (share <= 0) return this.base(x, z) + relief;
+    // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
+    const keep = 1 - share;
+    spot.depth *= keep;
+    spot.gully *= keep;
+    spot.knoll *= keep;
+    spot.ledge *= keep;
+    return this.base(x, z) + relief * keep + this.desert.height(x, z) * share;
   }
 
   /** The rocky knoll's height (m) at (x, z), if one stands here, setting `spot.knoll`. */

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { NoiseFunction2D } from 'simplex-noise';
 import { SUN_DIR } from '../render/stage';
-import { Biome, treeSuitability, type GroundMix, type Stand } from './biome';
+import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
+import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
 import { Landform } from './landform';
@@ -40,6 +41,9 @@ const SHAPE = {
   roughScale: 650,
   roughMin: 0.45,
   roughMax: 1.5,
+  /** In the desert the moguls give way to sand hummocks: noise at `hummockScale` m, ± `hummockAmp` m. */
+  hummockScale: 18,
+  hummockAmp: 0.7,
   /** Fine surface roughness – kept subtle so facets read smooth. */
   smallScale: 9,
   smallAmp: 0.06,
@@ -143,6 +147,8 @@ export class TerrainField {
   private readonly bigKicker: NoiseFunction2D;
   readonly features: DescentFeatures;
   readonly landforms: Landform;
+  /** The desert's dunes, which the landforms give way to (see Dunes). */
+  readonly dunes: Dunes;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -167,11 +173,20 @@ export class TerrainField {
     this.swell = makeNoise(seed + 8);
     this.rough = makeNoise(seed + 9);
     this.bigKicker = makeNoise(seed + 10);
-    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset);
-    this.landforms = new Landform(seed, (x, z) => this.baseGround(x, z), {
-      rockiness: (x, z) => this.biome.rockiness(x, z),
-      clear: (x, z, reach) => Math.hypot(x, z) > SHAPE.knollSpawnClear + reach && this.features.clearOf(z, SHAPE.knollFeatureClear + reach),
-    });
+    // No set pieces past the steppe's start: the dunes are the desert's.
+    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
+    this.dunes = new Dunes(seed);
+    this.landforms = new Landform(
+      seed,
+      (x, z) => this.baseGround(x, z),
+      {
+        rockiness: (x, z) => this.biome.rockyCountry(x, z),
+        // No knolls where the dunes grow (they'd stay rock-coloured as they flatten).
+        clear: (x, z, reach) =>
+          Math.hypot(x, z) > SHAPE.knollSpawnClear + reach && this.features.clearOf(z, SHAPE.knollFeatureClear + reach) && -z < DESERT_ZONE.steppe - reach,
+      },
+      this.dunes,
+    );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
     this.spawnHeight = this.rawHeight(0, 0);
@@ -229,14 +244,17 @@ export class TerrainField {
       this.preset === 'varied'
         ? s.roughMin + (s.roughMax - s.roughMin) * smoothstep(-0.4, 0.6, this.rough(x / s.roughScale, z / s.roughScale))
         : 1;
-    const mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness;
+    // Toward the desert the moguls turn into hummocks and the kicker ridges flatten (the dunes take over).
+    const desert = this.dunes.share(z);
+    let mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness;
+    if (desert > 0) mid += (this.mid(x / s.hummockScale + 57.1, z / s.hummockScale - 13.9) * s.hummockAmp - mid) * desert;
     const small = this.small(x / s.smallScale, z / s.smallScale) * s.smallAmp;
     const big = smoothstep(s.bigKickerFrom, s.bigKickerTo, this.bigKicker(x / s.ridgeScaleX, z / s.ridgeScaleZ));
     const size = 1 + (s.bigKickerMax - 1) * big;
     const ridgeShape = 1 - Math.abs(this.ridge(x / s.ridgeScaleX, z / s.ridgeScaleZ));
     const ridgeMask = smoothstep(-0.1, 0.5, this.ridgeMask(x / s.ridgeMaskScale, z / s.ridgeMaskScale));
     out.moguls = mid + small;
-    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask;
+    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask * (1 - desert);
     return out;
   }
 
@@ -250,7 +268,7 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     const mix = this.biome.mix(x, z, n, env, _hardMix);
-    return Math.max(mix.stone, this.biome.rockFace(n, env, mix.snow)) > HARD_GROUND.stone;
+    return Math.max(mix.stone, this.biome.rockFace(n, env, mix.snow, mix.sand)) > HARD_GROUND.stone;
   }
 
   /**
@@ -263,14 +281,14 @@ export class TerrainField {
     const mix = this.biome.mix(x, z, n, env, _hardMix);
     const total = mix.snow + mix.grass + mix.dirt + mix.sand + mix.stone;
     if (total <= 0) return 0;
-    return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow));
+    return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow, mix.sand));
   }
 
   /** True where the terrain shows mostly bare rock face (see Biome.rockFace): steep ground, whatever its cover. */
   isRockFace(x: number, z: number): boolean {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
-    return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env)) > HARD_GROUND.stone;
+    return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env), this.biome.sandCover(x, z, n, env)) > HARD_GROUND.stone;
   }
 
   /**

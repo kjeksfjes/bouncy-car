@@ -123,6 +123,12 @@ const BIOME = {
 };
 
 /**
+ * Where the steppe and the desert begin (m downhill), by fixed distance: for the ground's shape
+ * (see Dunes), which mustn't follow the biome shifts B makes.
+ */
+export const DESERT_ZONE = { steppe: BIOME.steppeStart, desert: BIOME.desertStart };
+
+/**
  * The desert's prevailing wind, the way it blows (horizontal, unit): diagonally across and down
  * the slope. Sand settles on the faces it leaves behind (lee sides); the dunes' crests run across it.
  */
@@ -177,8 +183,9 @@ const COVER = {
   /** Steeper ground goes rocky lower down: the line drops by `steepLower` per 10° of landform slope over `steepFrom`°. */
   steepFrom: 20,
   steepLower: 0.1,
-  /** Rock anywhere on landform steeper than this (°). */
+  /** Rock anywhere on landform steeper than this (°), and this much steeper in the desert. */
   steepRock: 36,
+  steepSand: 40,
   /** Rocky knolls (see Landform) are rock from this share of their height up, lower in rocky country (by `knollRocky`). */
   knollRock: 0.45,
   knollRocky: 0.25,
@@ -274,6 +281,8 @@ const SNOW_SURFACE = {
    */
   scouredRock: 0.12,
   scouredIce: 0.6,
+  /** Under sand, rock faces show only this much steeper (in normal.y: from ≈77°, see Biome.rockFace). */
+  sandRock: 0.35,
 };
 
 /** What the ground is made of at a spot: shares of snow and of bare grass, dirt, sand and stone (summing to 1). */
@@ -529,7 +538,7 @@ export class Biome {
   ripples(x: number, z: number, normal: THREE.Vector3, env: EnvSample): number {
     const sand = this.sandCover(x, z, normal, env);
     if (sand <= 0 || this.isRock(x, z, env)) return 0;
-    return sand * (1 - this.rockFace(normal, env, 0));
+    return sand * (1 - this.rockFace(normal, env, 0, sand));
   }
 
   /** Sand's colour at (x, z): its slowly drifting tone (see SAND). */
@@ -689,7 +698,8 @@ export class Biome {
       if (snow > 0) out.lerp(_bare, 1 - snow);
       else out.copy(_bare);
     }
-    return out.lerp(_rockFace.copy(GROUND.rock).lerp(GROUND.sandstoneFace, this.dryness(z)), this.rockFace(normal, env, snow));
+    const sand = snow < 1 ? this.sandCover(x, z, normal, env) : 0;
+    return out.lerp(_rockFace.copy(GROUND.rock).lerp(GROUND.sandstoneFace, this.dryness(z)), this.rockFace(normal, env, snow, sand));
   }
 
   /**
@@ -697,20 +707,28 @@ export class Biome {
    * around it: the terrain's colouring, and what the car's tyres and body treat as hard (see
    * TerrainField.isHard).
    * @param snow the snow cover there (see snowCover): wind-scoured snowy crests bare their rock sooner
+   * @param sand the sand cover there (see sandCover): a steep dune face is still sand, so rock
+   *   shows only on near-vertical faces (by `sandRock` lower in normal.y)
    */
-  rockFace(normal: THREE.Vector3, env: EnvSample, snow: number): number {
+  rockFace(normal: THREE.Vector3, env: EnvSample, snow: number, sand = 0): number {
     const S = SNOW_SURFACE;
-    const rockFrom = S.rockFrom + (snow > 0 ? S.scouredRock * Math.max(0, env.curvature) : 0);
-    return smoothstep(rockFrom, S.rockTo, normal.y);
+    const rockFrom = S.rockFrom + (snow > 0 ? S.scouredRock * Math.max(0, env.curvature) : 0) - S.sandRock * sand;
+    return smoothstep(rockFrom, S.rockTo - S.sandRock * sand, normal.y);
   }
 
   /**
-   * 0 in grassy .. 1 in rocky country (see COVER). Sand buries the rocky country toward the desert
-   * (rocky desert comes as its own variation: bc-077.14); steep ground, cliffs and knolls stay rock.
+   * 0 in grassy .. 1 in rocky country (see COVER), as the ground cover sees it: sand buries the
+   * rocky country toward the desert (rocky desert comes as its own variation: bc-077.14); steep
+   * ground, cliffs and knolls stay rock.
    */
   rockiness(x: number, z: number): number {
+    return this.rockyCountry(x, z) * (1 - this.dryness(z));
+  }
+
+  /** 0 in grassy .. 1 in rocky country, by position alone: for the ground's shape (knolls), which mustn't follow biome shifts. */
+  rockyCountry(x: number, z: number): number {
     const C = COVER;
-    return smoothstep(C.rockyFrom, C.rockyTo, this.geology(x / C.geologyScale, z / (C.geologyScale * 1.5))) * (1 - this.dryness(z));
+    return smoothstep(C.rockyFrom, C.rockyTo, this.geology(x / C.geologyScale, z / (C.geologyScale * 1.5)));
   }
 
   /** Whether bare ground at (x, z) is rock (see COVER): from the landforms, so whole forms go rocky together. */
@@ -723,7 +741,8 @@ export class Biome {
       if (env.cliff > C.outcropFrom && this.outcrop(x / C.outcropScale, z / C.outcropScale) > C.outcropAbove) return true;
     }
     const land = (Math.atan(env.slope) * 180) / Math.PI;
-    if (land > C.steepRock) return true;
+    // Sand lies on steep ground too (a dune's slip face): toward the desert the limit climbs out of reach.
+    if (land > C.steepRock + C.steepSand * this.dryness(z)) return true;
     if (rocky <= 0) return false;
     const line = C.rockLine + C.lineWobble * this.rockLine(x / C.lineWobbleScale, z / C.lineWobbleScale) - (C.steepLower * Math.max(0, land - C.steepFrom)) / 10;
     // Fading into grassy country, the line climbs out of reach rather than the rock thinning out.

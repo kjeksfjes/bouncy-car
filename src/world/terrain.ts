@@ -225,6 +225,9 @@ export class Terrain {
     const ownColour = new Set<number>();
     /** The imprints over each finer face (by face index), for colouring it by its centre. */
     const faceImprints = new Map<number, readonly Imprint[]>();
+    /** Each cell's diagonal (1: b to c), for coarseCorners. */
+    const splits = new Uint8Array(CHUNK_RES * CHUNK_RES);
+    const h = env.heights;
     for (let j = 0; j < CHUNK_RES; j++) {
       for (let i = 0; i < CHUNK_RES; i++) {
         const a = j * n + i; // (x0, z0)
@@ -232,9 +235,9 @@ export class Terrain {
         const c = j * n + i + 1; // (x1, z0)
         const d = (j + 1) * n + i + 1; // (x1, z1)
         const t = (j * CHUNK_RES + i) * 2;
-        // Random diagonal per cell breaks up the grid for a more organic low-poly look.
         // Both windings are counter-clockwise seen from above, so normals point up.
-        const bc = diagonalBC(cx * CHUNK_RES + i, cz * CHUNK_RES + j, this.field.seed);
+        const bc = cellSplit(this.field, cx * CHUNK_RES + i, cz * CHUNK_RES + j, h[a], h[b], h[c], h[d]);
+        splits[j * CHUNK_RES + i] = bc ? 1 : 0;
         const imprints = cells.get(j * CHUNK_RES + i);
         if (imprints) {
           const first = faces.length / 3;
@@ -260,7 +263,7 @@ export class Terrain {
       const c = a + 1;
       const d = b + 1;
       const first = (t & 1) === 0;
-      return diagonalBC(cx * CHUNK_RES + i, cz * CHUNK_RES + j, this.field.seed) ? (first ? [a, b, c] : [c, b, d]) : first ? [a, b, d] : [a, d, c];
+      return splits[cell] ? (first ? [a, b, c] : [c, b, d]) : first ? [a, b, d] : [a, d, c];
     };
 
     const indices = new Uint32Array(faces);
@@ -384,9 +387,19 @@ function key(cx: number, cz: number): string {
   return `${cx},${cz}`;
 }
 
-/** Whether the mesh cell at grid (gi, gj) is split from (x0, z1) to (x1, z0), else from (x0, z0) to (x1, z1). */
-function diagonalBC(gi: number, gj: number, seed: number): boolean {
-  return hash2(gi, gj, seed) < 0.5;
+/**
+ * Whether the mesh cell at grid (gi, gj) is split from (x0, z1) to (x1, z0), else from (x0, z0) to
+ * (x1, z1), given its corner heights a (x0, z0), b (x0, z1), c (x1, z0), d (x1, z1). A random
+ * diagonal breaks up the grid for a more organic low-poly look; where dunes grow, the diagonal
+ * that better fits the ground (its middle closer to the true height at the cell's middle), so the
+ * triangles' edges follow the dunes' sharp crests instead of chopping them into steps.
+ */
+function cellSplit(field: TerrainField, gi: number, gj: number, a: number, b: number, c: number, d: number): boolean {
+  const step = CHUNK_SIZE / CHUNK_RES;
+  const z = (gj + 0.5) * step;
+  if (field.dunes.share(z) <= 0) return hash2(gi, gj, field.seed) < 0.5;
+  const middle = field.height((gi + 0.5) * step, z);
+  return Math.abs((b + c) / 2 - middle) < Math.abs((a + d) / 2 - middle);
 }
 
 /**
@@ -404,7 +417,7 @@ export function meshHeight(field: TerrainField, x: number, z: number): number {
   const b = field.height(gi * step, (gj + 1) * step);
   const c = field.height((gi + 1) * step, gj * step);
   const d = field.height((gi + 1) * step, (gj + 1) * step);
-  return planeHeight(diagonalBC(gi, gj, field.seed), a, b, c, d, tx, tz);
+  return planeHeight(cellSplit(field, gi, gj, a, b, c, d), a, b, c, d, tx, tz);
 }
 
 /**
