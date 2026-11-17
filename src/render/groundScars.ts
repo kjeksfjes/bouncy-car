@@ -12,6 +12,12 @@ export const SCARS = {
   capacity: 30000,
   /** How far above the ground (m) the floor lies, on top of a little polygon offset. */
   lift: 0.015,
+  /**
+   * Ruts that cross or overlap (a rear tyre's over a front one's) would flicker through each other
+   * at the same height: each new one lies `layerStep` m over the last, cycling through `layers`.
+   */
+  layers: 5,
+  layerStep: 0.004,
   /** A streak's segments (m): short enough to follow the ground's 2 m faces closely. */
   segment: 0.3,
   /** A streak that jumps further than this (m) between calls starts again instead of bridging the gap. */
@@ -54,6 +60,44 @@ export const SCARS = {
   turfShade: [0.78, 0.92],
 };
 
+/**
+ * How a set of scars is laid: SCARS' torn turf, or tracks pressed into sand (SAND_TRACKS). The
+ * ruts' settings, as in SCARS; `sand` lays them as soft bands instead (see SAND_TRACKS).
+ */
+export interface ScarLook {
+  capacity: number;
+  segment: number;
+  rutDepth: number;
+  widthWander: number;
+  depthWander: number;
+  rutRagged: number;
+  taper: number;
+  sand?: { slope: number; shade: number; wander: number; fade: number };
+}
+
+/** Torn turf (see SCARS). */
+export const TURF: ScarLook = SCARS;
+
+/**
+ * Tracks in sand: a tyre presses one in, and they stay (a ring of their own, big enough for minutes
+ * of driving: each 0.6 m of track is 8 triangles, so ≈4 km of track). A clean low-poly V-shaped groove, as the light
+ * sees it: the ground can't be dug into, so the track lies flat on it, but each half is lit as if it
+ * sloped `slope`° down to a line along the middle. The sun lights one half and leaves the other in
+ * shade, a light band beside a dark one, meeting in a sharp line. Coloured from the ground (`shade`
+ * of its colour, ± `wander`: pressed sand is a little darker). Even and crisp, except at its outer
+ * edges: over `fade` m outside each, its light and colour blend back into the sand's. Feel values.
+ */
+export const SAND_TRACKS: ScarLook = {
+  capacity: 60_000,
+  segment: 0.6,
+  rutDepth: 0,
+  widthWander: 0.02,
+  depthWander: 0,
+  rutRagged: 0,
+  taper: 0.4,
+  sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12 },
+};
+
 /** One cross-section of a rut: the lips' feet and tops and the floor's edges, left to right. */
 interface Station {
   at: THREE.Vector3;
@@ -67,6 +111,8 @@ interface Rut {
   last: Station;
   run: number;
   phases: number[];
+  /** How far (m) this rut lies over the ground besides the usual lift (see SCARS.layers). */
+  raise: number;
 }
 
 const _dir = new THREE.Vector3();
@@ -77,6 +123,10 @@ const _n = new THREE.Vector3();
 const _colour = new THREE.Color();
 const _turf = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
+const _leanLeft = new THREE.Vector3();
+const _leanRight = new THREE.Vector3();
+const _leant = new THREE.Vector3();
+const _pressed = new THREE.Color();
 
 /**
  * Scars in the ground where the car tore up the turf: a heavy hit leaves a gouge (a hollow of
@@ -96,20 +146,25 @@ export class GroundScars {
   private dirtyFrom = 0;
   private dirty = 0;
   private readonly ruts = new WeakMap<object, Rut>();
+  /** Ruts started so far, for each new one's layer (see SCARS.layers). */
+  private started = 0;
 
   /**
    * @param ground the drawn ground's height at (x, z) (see Terrain.surfaceHeight)
-   * @param grassColour the ground's colour at (x, z), for the turf lips
+   * @param grassColour the ground's colour at (x, z), for the turf lips (or the sand's colours)
+   * @param look torn turf, or tracks in sand
    */
   constructor(
     scene: THREE.Scene,
     private readonly ground: (x: number, z: number) => number,
     private readonly grassColour: (x: number, z: number, out: THREE.Color) => THREE.Color,
+    private readonly look: ScarLook = TURF,
   ) {
-    const vertices = SCARS.capacity * 3;
-    const attribute = () => new THREE.BufferAttribute(new Float32Array(vertices * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    const vertices = look.capacity * 3;
+    const attribute = (size = 3) => new THREE.BufferAttribute(new Float32Array(vertices * size), size).setUsage(THREE.DynamicDrawUsage);
     this.positions = attribute();
-    this.colours = attribute();
+    // With alpha: a sand track's fades and ends fade out to nothing (see SAND_TRACKS).
+    this.colours = attribute(4);
     this.normals = attribute();
     this.geometry.setAttribute('position', this.positions);
     this.geometry.setAttribute('color', this.colours);
@@ -117,7 +172,10 @@ export class GroundScars {
     this.geometry.setDrawRange(0, 0);
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      flatShading: true,
+      // The triangles' own normals, not flat shading: a sand track's halves lean theirs (see SAND_TRACKS).
+      flatShading: !look.sand,
+      // A sand track's fades and ends fade out (its colours carry an opacity).
+      transparent: !!look.sand,
       roughness: 1,
       // A rut's open ends show the lips from inside.
       side: THREE.DoubleSide,
@@ -184,13 +242,14 @@ export class GroundScars {
    */
   streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean): boolean {
     const S = SCARS;
+    const L = this.look;
     let rut = this.ruts.get(key);
     if (!tearing) {
       if (rut) this.endRut(key, rut);
       return false;
     }
     const step = rut ? rut.last.at.distanceTo(at) : 0;
-    if (rut && step < S.segment) return false;
+    if (rut && step < L.segment) return false;
     _dir.set(along.x, 0, along.z);
     if (_dir.lengthSq() < 1e-6) return false;
     _dir.normalize();
@@ -200,15 +259,25 @@ export class GroundScars {
       rut = undefined;
     }
     const run = rut ? rut.run + step : 0;
+    const raise = rut ? rut.raise : ((this.started++ % S.layers) + 1) * S.layerStep;
     const phases = rut?.phases ?? Array.from({ length: 7 }, () => Math.random() * Math.PI * 2);
     const wave = (k: number, f: number) => Math.sin(run * f + phases[k]);
-    const taper = Math.min(1, run / S.taper);
-    const half = (width / 2) * (1 + S.widthWander * (0.7 * wave(0, 1.7) + 0.3 * wave(1, 4.3))) * taper;
-    const lipHeight = (k: number) => S.rutDepth * Math.max(0.1, 1 + S.depthWander * (0.6 * wave(k, 1.3) + 0.4 * wave(k + 1, 3.1))) * taper;
+    const taper = Math.min(1, run / L.taper);
+    const half = (width / 2) * (1 + L.widthWander * (0.7 * wave(0, 1.7) + 0.3 * wave(1, 4.3))) * taper;
+    const lipHeight = (k: number) => L.rutDepth * Math.max(0.1, 1 + L.depthWander * (0.6 * wave(k, 1.3) + 0.4 * wave(k + 1, 3.1))) * taper;
     const lip = Math.max(S.minLip, half * S.lip) * taper;
-    const ragged = () => 1 + (Math.random() - 0.5) * 2 * S.rutRagged;
-    // Left lip's foot, its top, the floor's edges, the right lip's top and foot.
-    const offsets: [number, number][] = [
+    const ragged = () => 1 + (Math.random() - 0.5) * 2 * L.rutRagged;
+    // Left lip's foot, its top, the floor's edges, the right lip's top and foot (in sand: the
+    // left fade's outer edge, the track's left edge, its middle line, its right edge and the right
+    // fade's outer edge, all on the ground: see SAND_TRACKS).
+    const T = L.sand;
+    const offsets: [number, number][] = T ? [
+      [half + T.fade * taper, 0],
+      [half, 0],
+      [0, 0],
+      [-half, 0],
+      [-half - T.fade * taper, 0],
+    ] : [
       [(half + S.wall * taper + lip) * ragged(), -S.lift],
       [(half + S.wall * taper + lip * 0.3) * ragged(), lipHeight(2)],
       [half * ragged(), 0],
@@ -220,14 +289,28 @@ export class GroundScars {
     const station: Station = {
       at: at.clone(),
       dir: _dir.clone(),
-      points: offsets.map(([out, up]) => this.onGround(at.clone().addScaledVector(_side, out), up)),
+      points: offsets.map(([out, up]) => this.onGround(at.clone().addScaledVector(_side, out), up + raise)),
       turf: this.grassColour(at.x, at.z, new THREE.Color()),
     };
-    this.ruts.set(key, { last: station, run, phases });
+    this.ruts.set(key, { last: station, run, phases, raise });
     if (!rut) return false;
     const [a, b, c, d, e, f] = rut.last.points;
     const [A, B, C, D, E, F] = station.points;
     const turf = rut.last.turf;
+    if (T) {
+      // Each half lit as if it sloped down to the middle line (its normal leaning that way); the
+      // fades outside blend the light and colour back to the sand's.
+      const pressed = _pressed.copy(turf).multiplyScalar(T.shade + (Math.random() - 0.5) * 2 * T.wander);
+      const lean = Math.tan((T.slope * Math.PI) / 180);
+      const left = _leanLeft.copy(_side).multiplyScalar(-lean);
+      const right = _leanRight.copy(_side).multiplyScalar(lean);
+      // The fades go clear at their outer edge: over another track they let it show through.
+      this.blendQuad([a, b, B, A], [turf, pressed, pressed, turf], [null, left, left, null], [0, 1, 1, 0]);
+      this.blendQuad([b, c, C, B], [pressed, pressed, pressed, pressed], [left, left, left, left], [1, 1, 1, 1]);
+      this.blendQuad([c, d, D, C], [pressed, pressed, pressed, pressed], [right, right, right, right], [1, 1, 1, 1]);
+      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressed], [right, null, null, right], [1, 0, 0, 1]);
+      return true;
+    }
     this.quad(a, b, B, A, this.turf(turf));
     this.quad(b, c, C, B, this.soilShade(0.8 + 0.1 * wave(6, 2.3)));
     this.quad(c, d, D, C, this.soilShade(S.floorShade + S.floorWander * wave(6, 0.9) + 0.05 * Math.random()));
@@ -247,8 +330,23 @@ export class GroundScars {
     const { at, dir, points, turf } = rut.last;
     // A rut that never got past its start has nothing to close.
     if (rut.run === 0) return;
-    const tip = this.onGround(at.clone().addScaledVector(dir, SCARS.taper * 0.5), -SCARS.lift);
+    const L = this.look;
+    const tip = this.onGround(at.clone().addScaledVector(dir, L.taper * 0.5), -SCARS.lift);
     const [a, b, c, d, e, f] = points;
+    if (L.sand) {
+      const T = L.sand;
+      const pressed = _pressed.copy(turf).multiplyScalar(T.shade);
+      const lean = Math.tan((T.slope * Math.PI) / 180);
+      _side.crossVectors(UP, dir);
+      const left = _leanLeft.copy(_side).multiplyScalar(-lean);
+      const right = _leanRight.copy(_side).multiplyScalar(lean);
+      // The end fades out to its tip.
+      this.blendTriangle([a, b, tip], [turf, pressed, turf], [null, left, null], [0, 1, 0]);
+      this.blendTriangle([b, c, tip], [pressed, pressed, turf], [left, left, null], [1, 1, 0]);
+      this.blendTriangle([c, d, tip], [pressed, pressed, turf], [right, right, null], [1, 1, 0]);
+      this.blendTriangle([d, e, tip], [pressed, turf, turf], [right, null, null], [1, 0, 0]);
+      return;
+    }
     this.triangle(a, b, tip, this.turf(turf));
     this.triangle(b, c, tip, this.soilShade(0.8));
     this.triangle(c, d, tip, this.soilShade(SCARS.floorShade));
@@ -260,19 +358,20 @@ export class GroundScars {
   update(): void {
     if (this.dirty === 0) return;
     const first = this.dirtyFrom;
-    const count = Math.min(this.dirty, SCARS.capacity);
+    const count = Math.min(this.dirty, this.look.capacity);
     const end = first + count;
     for (const attribute of [this.positions, this.colours, this.normals]) {
       attribute.clearUpdateRanges();
-      // Floats per triangle: 3 vertices × 3.
-      if (end <= SCARS.capacity) attribute.addUpdateRange(first * 9, count * 9);
+      // Floats per triangle: 3 vertices × the attribute's size.
+      const per = 3 * attribute.itemSize;
+      if (end <= this.look.capacity) attribute.addUpdateRange(first * per, count * per);
       else {
-        attribute.addUpdateRange(first * 9, (SCARS.capacity - first) * 9);
-        attribute.addUpdateRange(0, (end - SCARS.capacity) * 9);
+        attribute.addUpdateRange(first * per, (this.look.capacity - first) * per);
+        attribute.addUpdateRange(0, (end - this.look.capacity) * per);
       }
       attribute.needsUpdate = true;
     }
-    this.geometry.setDrawRange(0, Math.min(this.written, SCARS.capacity) * 3);
+    this.geometry.setDrawRange(0, Math.min(this.written, this.look.capacity) * 3);
     this.dirty = 0;
   }
 
@@ -303,6 +402,36 @@ export class GroundScars {
     this.triangle(a, c, d, colour);
   }
 
+  /** A quad with a colour and a lean (or none: plain) per corner, blended across it (see blendTriangle). */
+  private blendQuad(p: THREE.Vector3[], colours: THREE.Color[], leans: (THREE.Vector3 | null)[], alphas: number[]): void {
+    this.blendTriangle([p[0], p[1], p[2]], [colours[0], colours[1], colours[2]], [leans[0], leans[1], leans[2]], [alphas[0], alphas[1], alphas[2]]);
+    this.blendTriangle([p[0], p[2], p[3]], [colours[0], colours[2], colours[3]], [leans[0], leans[2], leans[3]], [alphas[0], alphas[2], alphas[3]]);
+  }
+
+  /**
+   * Writes one triangle into the ring with a colour, an opacity and a normal per corner (its own,
+   * facing up, plus that corner's lean if any), blended across it: for the sand tracks' fades
+   * (smooth shading).
+   */
+  private blendTriangle(corners: THREE.Vector3[], colours: THREE.Color[], leans: (THREE.Vector3 | null)[], alphas: number[]): void {
+    _n.crossVectors(_a.subVectors(corners[1], corners[0]), _b.subVectors(corners[2], corners[0]));
+    if (_n.y < 0) _n.negate();
+    _n.normalize();
+    const t = this.next;
+    for (let k = 0; k < 3; k++) {
+      const v = t * 3 + k;
+      _leant.copy(_n);
+      if (leans[k]) _leant.add(leans[k]!).normalize();
+      this.positions.setXYZ(v, corners[k].x, corners[k].y, corners[k].z);
+      this.colours.setXYZW(v, colours[k].r, colours[k].g, colours[k].b, alphas[k]);
+      this.normals.setXYZ(v, _leant.x, _leant.y, _leant.z);
+    }
+    if (this.dirty === 0) this.dirtyFrom = t;
+    this.dirty++;
+    this.next = (t + 1) % this.look.capacity;
+    this.written++;
+  }
+
   /** Writes one triangle into the ring, its normal facing up. */
   private triangle(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, colour: THREE.Color): void {
     _n.crossVectors(_a.subVectors(b, a), _b.subVectors(c, a));
@@ -313,12 +442,12 @@ export class GroundScars {
     for (let k = 0; k < 3; k++) {
       const v = t * 3 + k;
       this.positions.setXYZ(v, corners[k].x, corners[k].y, corners[k].z);
-      this.colours.setXYZ(v, colour.r, colour.g, colour.b);
+      this.colours.setXYZW(v, colour.r, colour.g, colour.b, 1);
       this.normals.setXYZ(v, _n.x, _n.y, _n.z);
     }
     if (this.dirty === 0) this.dirtyFrom = t;
     this.dirty++;
-    this.next = (t + 1) % SCARS.capacity;
+    this.next = (t + 1) % this.look.capacity;
     this.written++;
   }
 }

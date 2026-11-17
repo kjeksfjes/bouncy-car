@@ -6,7 +6,7 @@ import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
-import { GroundScars } from './groundScars';
+import { GroundScars, SAND_TRACKS } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
@@ -125,6 +125,15 @@ const JUICE = {
   hitSparks: 15,
   hitSparksPerSeverity: 6,
   /**
+   * Tracks in sand (see SAND_TRACKS), `sandTrack` m wide. The rear tyres run in the front ones'
+   * tracks unless the car drifts sideways: they start pressing their own past `trackDrift[1]` m/s
+   * and stop once it has stayed under `trackDrift[0]` for `trackHold` s, so a drift hovering
+   * round the limit doesn't chop their track into short pieces.
+   */
+  sandTrack: 0.45,
+  trackDrift: [0.75, 1.5] as const,
+  trackHold: 0.3,
+  /**
    * Torn turf (see GroundScars). Only a tyre in a real slide tears the grass: its sideways slip,
    * held over `tearHold` s (bumps and body roll only spike it), past `tearSlip[0]` m/s, and its
    * slip angle past `tearAngle[0]`°, now and then; past both upper ends all the time. A wheel
@@ -237,10 +246,14 @@ export class Juice implements CarEvents {
   /** Emitter keys for a car's grinding contacts, by index (shared between cars: they only carry fractions). */
   private readonly grindKeys = Array.from({ length: 8 }, () => ({}));
   private readonly scars: GroundScars;
+  /** Tracks pressed into sand, kept apart from the torn turf (they last longer: see SAND_TRACKS). */
+  private readonly tracks: GroundScars;
   /** Each car's last gouge: where, how wide, and when (see `time`). */
   private readonly lastGouge = new WeakMap<Car, { at: THREE.Vector3; radius: number; time: number }>();
   /** Each tyre's slip (m/s), slip angle (°) and locked skid (m/s), held over JUICE.tearHold. */
   private readonly heldSlip = new WeakMap<object, { slip: number; angle: number; skid: number }>();
+  /** How long (s) each rear tyre's drift has stayed calm (see JUICE.trackDrift); Infinity before it ever drifted. */
+  private readonly trackCalm = new WeakMap<object, number>();
   /** Seconds of game time so far. */
   private time = 0;
 
@@ -257,6 +270,12 @@ export class Juice implements CarEvents {
   ) {
     this.scars = new GroundScars(scene, surfaceHeight, (x, z, out) =>
       field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+    );
+    this.tracks = new GroundScars(
+      scene,
+      surfaceHeight,
+      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      SAND_TRACKS,
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5 });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
@@ -279,6 +298,7 @@ export class Juice implements CarEvents {
       this.tear(dt, car);
     }
     this.scars.update();
+    this.tracks.update();
     this.snow.update(dt, halfHeight);
     this.powder.update(dt, halfHeight, this.clearOfCars(cars));
     this.ice.update(dt);
@@ -446,6 +466,9 @@ export class Juice implements CarEvents {
     const J = JUICE;
     const onGrass = grassy(car.tyreGround);
     const hold = Math.min(1, dt / J.tearHold);
+    // How fast the car drifts sideways (m/s).
+    _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
+    const drift = Math.sqrt(Math.max(0, car.velocity.lengthSq() - car.velocity.dot(_fwd) ** 2));
     for (const tyre of car.tyres) {
       let held = this.heldSlip.get(tyre);
       if (!held) this.heldSlip.set(tyre, (held = { slip: 0, angle: 0, skid: 0 }));
@@ -467,6 +490,17 @@ export class Juice implements CarEvents {
           this.groundBits.sods(tyre.contact, car.velocity, 1, 0.16 + 0.1 * Math.random());
         }
       } else this.scars.streak(tyre, tyre.contact, car.velocity, J.tyreScar, false);
+      // A rolling tyre presses a track into sand; the rear ones only off the front ones' (see trackDrift).
+      let own = tyre.front;
+      if (!own) {
+        let since = this.trackCalm.get(tyre) ?? Infinity;
+        if (drift > J.trackDrift[1]) since = 0;
+        else if (drift < J.trackDrift[0] || since > 0) since += dt;
+        this.trackCalm.set(tyre, since);
+        own = since < J.trackHold;
+      }
+      const inSand = rolling && own && !this.isRock(tyre.contact) && this.groundAt(tyre.contact).sand > 0.5;
+      this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand);
     }
   }
 

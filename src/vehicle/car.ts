@@ -64,6 +64,8 @@ export interface TyreState {
   readonly locked: boolean;
   /** Turned by the engine (the rear wheels on a rear-wheel-drive car). */
   readonly driven: boolean;
+  /** A front wheel (the ones that steer). */
+  readonly front: boolean;
 }
 
 interface Wheel extends TyreState {
