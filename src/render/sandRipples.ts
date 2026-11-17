@@ -15,10 +15,11 @@ import { MOUNTAIN_SLOPE } from '../world/terrainField';
  * bending gently over many metres (noise on the phase, kept small next to the wind's, so a crest
  * never turns far from across the wind), with now and then two merging into one.
  *
- * They form where the wind carries sand along the surface: on ground facing the wind and on flats.
- * In a dune's lee the sand lies sheltered or slides, smooth. So: none on faces turned away from the
- * wind (measured against the mountain's own slope, which the wind partly blows down), in fields
- * with smooth sand between, fading on steep faces (from the face's own slope, over a wide range so
+ * They form where the wind carries sand along the surface: on ground facing the wind and on flats,
+ * right up to a dune's crest; past it, in the lee, the sand lies sheltered or slides, smooth. So:
+ * none on faces turned away from the wind (measured against the mountain's own slope, which the wind
+ * partly blows down), cut off sharply at the crest, over most of the sand facing the wind with
+ * smooth stretches here and there, fading on steep faces (from the face's own slope, over a wide range so
  * it doesn't step from face to face), and seen only near by: further off they're a faint texture
  * at most. Each face's `ripple` attribute says how much of it is sand (see Biome.ripples).
  */
@@ -51,19 +52,21 @@ const RIPPLES = {
   drift: 3,
   driftScale: 90,
   /**
-   * Ripple fields: noise at `fieldScale` m, rippled where it passes the first (full by the second),
-   * smooth sand between (about half the sand). Within a field, strength varies down to `patchy` of
-   * full, in patches `patchScale` m across.
+   * Ripple fields: noise at `fieldScale` m, rippled where it passes the first (full by the second):
+   * most of the sand facing the wind, with smooth stretches here and there. Within a field, strength
+   * varies down to `patchy` of full, in patches `patchScale` m across.
    */
   fieldScale: 45,
-  field: [-0.1, 0.3] as const,
-  patchy: 0.5,
+  field: [-0.5, -0.25] as const,
+  patchy: 0.7,
   patchScale: 7,
   /**
    * Shelter: how far a face turns away from the wind (its normal's horizontal part, less the plain
-   * mountain slope's, along the wind), full ripples up to the first, none past the second.
+   * mountain slope's, along the wind), full ripples up to the first, none past the second. A narrow
+   * step, so the ripples run right up to a crest and stop dead at it, at the edge between the last
+   * face turned to the wind and the first turned from it, as on a real dune.
    */
-  lee: [0.02, 0.15] as const,
+  lee: [0.03, 0.05] as const,
   /** Seen up to the first distance (m), gone by the second. */
   near: [50, 110] as const,
   /** Full on ground flatter than the first (normal.y, ≈22°), gone on faces steeper than the second (≈40°). */
