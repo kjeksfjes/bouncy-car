@@ -4,6 +4,7 @@ import { SUN_DIR } from '../render/stage';
 import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
+import { Descents } from './descents';
 import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
@@ -149,6 +150,8 @@ export class TerrainField {
   readonly landforms: Landform;
   /** The desert's dunes, which the landforms give way to (see Dunes). */
   readonly dunes: Dunes;
+  /** The desert's long descents (see Descents). */
+  readonly descents: Descents;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -176,6 +179,7 @@ export class TerrainField {
     // No set pieces past the steppe's start: the dunes are the desert's.
     this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
     this.dunes = new Dunes(seed);
+    this.descents = new Descents(seed);
     this.landforms = new Landform(
       seed,
       (x, z) => this.baseGround(x, z),
@@ -260,7 +264,7 @@ export class TerrainField {
 
   private rawHeight(x: number, z: number, landform = this.landform(x, z)): number {
     const layers = this.surface(x, z, _surface);
-    return landform + layers.moguls + layers.kickers + this.features.height(x, z);
+    return landform + layers.moguls + layers.kickers + this.features.height(x, z) + this.descents.height(x, z);
   }
 
   /** True on hard ground (see HARD_GROUND): mostly stone, or where the terrain shows mostly bare rock face. */
