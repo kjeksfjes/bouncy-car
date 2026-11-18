@@ -166,6 +166,7 @@ const _imp = new THREE.Vector3();
 const _pt = new THREE.Vector3();
 const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
+const _sinkDir = new THREE.Vector3();
 const _contactLocal = new THREE.Vector3();
 const _contactNormal = new THREE.Vector3();
 const _qInv = new THREE.Quaternion();
@@ -242,6 +243,9 @@ export class Car {
   steer = 0;
   /** The steering angle a step ago, for drawing between steps (see syncVisual). */
   private prevSteer = 0;
+  /** How far the car is drawn sunk into sand (m, see tire.sand.sink), now and a step ago. */
+  private sink = 0;
+  private prevSink = 0;
   integrity = 1;
   airTime = 0;
   groundedWheels = 0;
@@ -385,6 +389,7 @@ export class Car {
   step(dt: number, input: CarInput): void {
     this.assertLive();
     this.prevSteer = this.steer;
+    this.prevSink = this.sink;
     for (const w of this.wheels) w.prevSuspLen = w.suspLen;
     const cfg = this.cfg;
     const t = this.body.translation();
@@ -579,11 +584,24 @@ export class Car {
     this.slip = grounded > 0 ? slipSum / grounded : 0;
     this.tyreLoad = loadSum / (cfg.mass * GRAVITY);
     if (grounded > 0) this.sampleTyreGround();
+    this.settleIntoSand(grounded, dt);
 
     // --- Aerodynamic drag ∝ v².
     _imp.copy(_lin).multiplyScalar(-_lin.length() * cfg.aeroDrag * dt);
     this.body.applyImpulse(_imp, true);
     this.panels.step(dt);
+  }
+
+  /** Eases the drawn sink into sand toward what the ground under the wheels gives (see tire.sand.sink). */
+  private settleIntoSand(grounded: number, dt: number): void {
+    const S = this.cfg.tire.sand;
+    let target = 0;
+    if (grounded > 0 && this.tyreGround.sand > 0) {
+      const depth = S.sink[0] + (S.sink[1] - S.sink[0]) * this.sandSoft;
+      const planing = S.float * Math.min(1, Math.abs(this.forwardSpeed) / S.floatSpeed);
+      target = (grounded / this.wheels.length) * this.tyreGround.sand * depth * (1 - planing);
+    }
+    this.sink += (target - this.sink) * (1 - Math.exp(-S.ease * dt));
   }
 
   /**
@@ -1171,6 +1189,7 @@ export class Car {
       w.compression = 0;
       w.grounded = false;
     }
+    this.sink = this.prevSink = 0;
     this.captureTransform();
     this.prevPos.copy(this.currPos);
     this.prevQuat.copy(this.currQuat);
@@ -1189,6 +1208,9 @@ export class Car {
     const root = this.model.root;
     root.position.lerpVectors(this.prevPos, this.currPos, alpha);
     root.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
+    // Sunk into sand, along the car's up (drawn only: the physics rides on top).
+    const sink = THREE.MathUtils.lerp(this.prevSink, this.sink, alpha);
+    if (sink > 0) root.position.addScaledVector(_sinkDir.set(0, 1, 0).applyQuaternion(root.quaternion), -sink);
     // Springs and steering are drawn between steps too, as the body is: in slow motion a step
     // lasts several frames, and drawing the latest step's would jerk from one to the next.
     const steer = THREE.MathUtils.lerp(this.prevSteer, this.steer, alpha);

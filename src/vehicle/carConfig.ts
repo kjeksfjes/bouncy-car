@@ -71,7 +71,11 @@ export interface CarConfig {
      *   sand (the tyres sink and push sand ahead), on top of `rollingResistance`;
      * - a sliding tyre ploughs sand up against its side: a pull against the slide of `plough` × its
      *   load, growing from `ploughFrom[0]` to `ploughFrom[1]` m/s of slip, so a slide brakes itself;
-     * - the springs rebound `rebound` × as damped in sand (it soaks up a landing: less bounce).
+     * - the springs rebound `rebound` × as damped in sand (it soaks up a landing: less bounce);
+     * - the car is drawn sunk into it (m, along its up; the physics stays put): `sink[0]` on firm
+     *   to `sink[1]` on loose sand, times the share of wheels on the ground; at speed it rides up,
+     *   by `float` of that at `floatSpeed` m/s (it planes on top), and it settles in or rises out
+     *   at `ease` (1/s).
      */
     sand: {
       softGrip: number;
@@ -80,6 +84,10 @@ export interface CarConfig {
       plough: number;
       ploughFrom: readonly [number, number];
       rebound: number;
+      sink: readonly [number, number];
+      float: number;
+      floatSpeed: number;
+      ease: number;
     };
   };
 
@@ -368,7 +376,10 @@ export const COUPE_70S: CarConfig = {
     // gives way under the tyres, wind-packed sand a little, loose sand most of all (see `sand`).
     surfaceGrip: { snow: 1, grass: 1.2, dirt: 1.27, sand: 0.95, stone: 1.35 },
     // By feel, after how cars drive in sand (soft sand's rolling resistance is several times a road's).
-    sand: { softGrip: 0.75, frontPlough: 0.2, rolling: [0.03, 0.13], plough: 0.35, ploughFrom: [1.5, 5], rebound: 1.8 },
+    sand: {
+      softGrip: 0.75, frontPlough: 0.2, rolling: [0.03, 0.13], plough: 0.35, ploughFrom: [1.5, 5], rebound: 1.8,
+      sink: [0.05, 0.2], float: 0.25, floatSpeed: 15, ease: 6,
+    },
   },
 
   engine: {
