@@ -7,7 +7,7 @@ import { hash2 } from './noise';
 import { DetailScatter, type Rock, type RockLayout, type RockShape } from './details';
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { PropScatter, type ChunkProps } from './props';
-import { addSandRipples } from '../render/sandRipples';
+import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
 import type { TreeLayout } from './trees';
 
@@ -279,6 +279,13 @@ export class Terrain {
     const ground = new THREE.Color();
     let groundOf = -1;
     let ripple = 0;
+    // How much of the ripples each vertex keeps for the sand's softness there (NaN: not yet known),
+    // per vertex so the ripples fade smoothly across faces.
+    const firmness = new Float32Array(vertices.length / 3).fill(NaN);
+    const firmAt = (i: number) => {
+      if (Number.isNaN(firmness[i])) firmness[i] = rippleFirmness(this.field.sandSoftness(vertices[i * 3], vertices[i * 3 + 2]));
+      return firmness[i];
+    };
     for (let f = 0; f < indices.length; f += 3) {
       const t = coarse[f / 3];
       // The grid triangle's own look (its middle, its slope), shared by the finer faces inside it.
@@ -330,7 +337,8 @@ export class Terrain {
       vc.toArray(positions, f * 3 + 6);
       for (let k = 0; k < 3; k++) col.toArray(colors, (f + k) * 3);
       // A hollow's sides have no ripples.
-      ripples[f] = ripples[f + 1] = ripples[f + 2] = hollow ? 0 : ripple;
+      if (hollow || ripple <= 0) ripples[f] = ripples[f + 1] = ripples[f + 2] = 0;
+      else for (let k = 0; k < 3; k++) ripples[f + k] = ripple * firmAt(indices[f + k]);
     }
 
     const geometry = new THREE.BufferGeometry();

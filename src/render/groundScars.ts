@@ -104,6 +104,8 @@ interface Station {
   dir: THREE.Vector3;
   points: THREE.Vector3[];
   turf: THREE.Color;
+  /** How deep a sand track is pressed here (0..1, see streak). */
+  depth: number;
 }
 
 /** A rut under way: its last cross-section, how long it is so far (m), and its own waves' phases. */
@@ -125,6 +127,9 @@ const _turf = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 const _leanLeft = new THREE.Vector3();
 const _leanRight = new THREE.Vector3();
+const _leanLeftTo = new THREE.Vector3();
+const _leanRightTo = new THREE.Vector3();
+const _pressedTo = new THREE.Color();
 const _leant = new THREE.Vector3();
 const _pressed = new THREE.Color();
 
@@ -241,9 +246,11 @@ export class GroundScars {
   /**
    * Carries the rut `key` (a tyre) on to `at`, `width` m wide, while `tearing`; when not, the rut
    * ends there and the next one starts afresh.
+   * @param depth for sand tracks: how deep it's pressed here (1: as SAND_TRACKS, less: a fainter
+   *   groove, its slope and darkening scaled down), blended along the track
    * @returns whether a new piece of rut was laid
    */
-  streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean): boolean {
+  streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean, depth = 1): boolean {
     const S = SCARS;
     const L = this.look;
     let rut = this.ruts.get(key);
@@ -295,6 +302,7 @@ export class GroundScars {
       dir: _dir.clone(),
       points: offsets.map(([out, up]) => this.onGround(at.clone().addScaledVector(_side, out), up + raise)),
       turf: this.grassColour(at.x, at.z, new THREE.Color()),
+      depth,
     };
     this.ruts.set(key, { last: station, run, phases, raise });
     if (!rut) return false;
@@ -303,16 +311,20 @@ export class GroundScars {
     const turf = rut.last.turf;
     if (T) {
       // Each half lit as if it sloped down to the middle line (its normal leaning that way); the
-      // fades outside blend the light and colour back to the sand's.
-      const pressed = _pressed.copy(turf).multiplyScalar(T.shade + (Math.random() - 0.5) * 2 * T.wander);
-      const lean = Math.tan((T.slope * Math.PI) / 180);
-      const left = _leanLeft.copy(_side).multiplyScalar(-lean);
-      const right = _leanRight.copy(_side).multiplyScalar(lean);
+      // fades outside blend the light and colour back to the sand's. Its depth blends from the
+      // last cross-section to this one.
+      const wander = (Math.random() - 0.5) * 2 * T.wander;
+      const pressed = this.pressedShade(turf, rut.last.depth, wander, _pressed);
+      const pressedTo = this.pressedShade(turf, depth, wander, _pressedTo);
+      const left = _leanLeft.copy(_side).multiplyScalar(-this.trackLean(rut.last.depth));
+      const right = _leanRight.copy(_side).multiplyScalar(this.trackLean(rut.last.depth));
+      const leftTo = _leanLeftTo.copy(_side).multiplyScalar(-this.trackLean(depth));
+      const rightTo = _leanRightTo.copy(_side).multiplyScalar(this.trackLean(depth));
       // The fades go clear at their outer edge: over another track they let it show through.
-      this.blendQuad([a, b, B, A], [turf, pressed, pressed, turf], [null, left, left, null], [0, 1, 1, 0]);
-      this.blendQuad([b, c, C, B], [pressed, pressed, pressed, pressed], [left, left, left, left], [1, 1, 1, 1]);
-      this.blendQuad([c, d, D, C], [pressed, pressed, pressed, pressed], [right, right, right, right], [1, 1, 1, 1]);
-      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressed], [right, null, null, right], [1, 0, 0, 1]);
+      this.blendQuad([a, b, B, A], [turf, pressed, pressedTo, turf], [null, left, leftTo, null], [0, 1, 1, 0]);
+      this.blendQuad([b, c, C, B], [pressed, pressed, pressedTo, pressedTo], [left, left, leftTo, leftTo], [1, 1, 1, 1]);
+      this.blendQuad([c, d, D, C], [pressed, pressed, pressedTo, pressedTo], [right, right, rightTo, rightTo], [1, 1, 1, 1]);
+      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressedTo], [right, null, null, rightTo], [1, 0, 0, 1]);
       return true;
     }
     this.quad(a, b, B, A, this.turf(turf));
@@ -323,6 +335,16 @@ export class GroundScars {
     return true;
   }
 
+  /** How far a sand track's halves lean (rise over run) at this depth (see SAND_TRACKS' slope). */
+  private trackLean(depth: number): number {
+    return Math.tan((this.look.sand!.slope * depth * Math.PI) / 180);
+  }
+
+  /** A sand track's colour at this depth: the ground's, darkened by `shade` (± `wander`) at full depth. */
+  private pressedShade(turf: THREE.Color, depth: number, wander: number, out: THREE.Color): THREE.Color {
+    return out.copy(turf).multiplyScalar(1 - (1 - this.look.sand!.shade - wander) * depth);
+  }
+
   /** Whether the rut `key` is under way. */
   streaking(key: object): boolean {
     return this.ruts.has(key);
@@ -331,16 +353,15 @@ export class GroundScars {
   /** Ends a rut in a point a taper's length on, where the tyre lifted out of it. */
   private endRut(key: object, rut: Rut): void {
     this.ruts.delete(key);
-    const { at, dir, points, turf } = rut.last;
+    const { at, dir, points, turf, depth } = rut.last;
     // A rut that never got past its start has nothing to close.
     if (rut.run === 0) return;
     const L = this.look;
     const tip = this.onGround(at.clone().addScaledVector(dir, L.taper * 0.5), -SCARS.lift);
     const [a, b, c, d, e, f] = points;
     if (L.sand) {
-      const T = L.sand;
-      const pressed = _pressed.copy(turf).multiplyScalar(T.shade);
-      const lean = Math.tan((T.slope * Math.PI) / 180);
+      const pressed = this.pressedShade(turf, depth, 0, _pressed);
+      const lean = this.trackLean(depth);
       _side.crossVectors(UP, dir);
       const left = _leanLeft.copy(_side).multiplyScalar(-lean);
       const right = _leanRight.copy(_side).multiplyScalar(lean);

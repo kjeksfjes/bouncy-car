@@ -133,6 +133,8 @@ const JUICE = {
    * round the limit doesn't chop their track into short pieces.
    */
   sandTrack: 0.45,
+  /** How deep the tracks press into firm sand, as a share of loose sand's (see Car.sandSoft): a faint print. */
+  trackFirm: 0.35,
   trackDrift: [0.75, 1.5] as const,
   trackHold: 0.3,
   /**
@@ -502,7 +504,7 @@ export class Juice implements CarEvents {
         own = since < J.trackHold;
       }
       const inSand = rolling && own && !this.isRock(tyre.contact) && this.groundAt(tyre.contact).sand > 0.5;
-      this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand);
+      this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand, J.trackFirm + (1 - J.trackFirm) * car.sandSoft);
     }
   }
 

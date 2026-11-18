@@ -73,7 +73,19 @@ const RIPPLES = {
   slope: [0.92, 0.76] as const,
   /** Faded out as a ripple shrinks on screen (fwidth of its phase, per pixel): fully gone at the second. */
   fade: [0.18, 0.4] as const,
+  /**
+   * Gone on loose sand: full up to the first softness (see TerrainField.sandSoftness), none past the
+   * second, so loose sand reads smooth (as on real dunes: wind-packed sand is rippled, loose isn't).
+   */
+  loose: [0.2, 0.7] as const,
 };
+
+/** How much of the ripples sand this soft keeps (1 firm .. 0 loose; see RIPPLES.loose). */
+export function rippleFirmness(softness: number): number {
+  const [a, b] = RIPPLES.loose;
+  const t = Math.min(1, Math.max(0, (softness - a) / (b - a)));
+  return 1 - t * t * (3 - 2 * t);
+}
 
 /**
  * Adds wind ripples to the terrain's material (faces carry a `ripple` attribute, 0 where there are
