@@ -30,7 +30,7 @@ const SOUND = {
 /** What Boulders plays: GameAudio. */
 export interface RockSounds {
   rockKnock(at: THREE.Vector3, size: number): void;
-  rockHit(at: THREE.Vector3, k: number, size: number, stone: boolean): void;
+  rockHit(at: THREE.Vector3, k: number, size: number, on: 'stone' | 'ground' | 'sand'): void;
 }
 
 /** A loose rock, heard when it strikes something (see SOUND). */
@@ -186,7 +186,7 @@ export class Boulders {
   }
 
   /**
-   * Plays a loose rock's strike on another rock (a clack) or on the ground (a thud). Only real
+   * Plays a loose rock's strike on another rock (a clack), the ground (a thud) or sand (a soft hiss). Only real
    * strikes, bodies closing on each other: a heap resting on itself presses hard but makes no sound.
    * Cars and car parts make their own.
    */
@@ -212,6 +212,7 @@ export class Boulders {
     for (const r of rocks) r.heard = this.steps;
     const at = (a ? b1 : b2).translation();
     const k = THREE.MathUtils.clamp((closing - SOUND.from) / (SOUND.full - SOUND.from), 0, 1);
-    this.sounds.rockHit(new THREE.Vector3(at.x, at.y, at.z), k, Math.min(...rocks.map((r) => r.size)), !!otherIsRock);
+    const on = otherIsRock ? 'stone' : this.field.groundMix(at.x, at.z).sand > 0.5 && !this.field.isHard(at.x, at.z) ? 'sand' : 'ground';
+    this.sounds.rockHit(new THREE.Vector3(at.x, at.y, at.z), k, Math.min(...rocks.map((r) => r.size)), on);
   }
 }

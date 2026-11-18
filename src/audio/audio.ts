@@ -90,7 +90,31 @@ const ROCK = {
     { ratio: 3.9, level: 0.35 },
     { ratio: 5.2, level: 0.25 },
   ],
-};const ROCK_WINDOW = 0.1;
+};
+const ROCK_WINDOW = 0.1;
+
+/** What a loose rock struck (see Boulders): another rock, the ground (earth) or sand. */
+export type RockStrikes = 'stone' | 'ground' | 'sand';
+
+/**
+ * A rock landing in sand, by ear (the sand gives way: no ring, little low end, a dry hiss): its
+ * loudness (a share of MIX.rock) from a light to a full hit; a short, soft thud low-passed at
+ * `thud` Hz; the sand thrown, a hiss around `hiss` Hz; and `grains` (light .. full) tiny grain ticks
+ * around `grain` Hz scattered over `spread` s.
+ */
+const SAND_HIT = {
+  level: [0.15, 0.5] as const,
+  thud: 260,
+  thudLevel: 0.6,
+  thudDecay: 0.04,
+  hiss: 3200,
+  hissLevel: 0.45,
+  hissDecay: 0.09,
+  grains: [2, 7] as const,
+  grain: 5000,
+  grainLevel: 0.25,
+  spread: 0.06,
+};
 
 /**
  * The engine's exhaust sound after the pulses (see engineWorklet.ts), by ear: a muscle car is dark,
@@ -427,9 +451,9 @@ export class GameAudio implements CarEvents {
     this.engine?.rockKnock(at, size);
   }
 
-  /** Loose rocks striking each other (`stone`) or the ground, `k` 0..1 how hard, the smaller rock `size` m in radius. */
-  rockHit(at: THREE.Vector3, k: number, size: number, stone: boolean): void {
-    this.engine?.rockHit(at, k, size, stone);
+  /** Loose rocks striking each other (`stone`), the ground or sand, `k` 0..1 how hard, the smaller rock `size` m in radius. */
+  rockHit(at: THREE.Vector3, k: number, size: number, on: RockStrikes): void {
+    this.engine?.rockHit(at, k, size, on);
   }
 
   /** Rooks lifting off together, at `birds` (kept moving as they fly): their wingbeats and a few alarm caws. */
@@ -654,7 +678,7 @@ class AudioEngine {
     this.noiseBurst(out, 'lowpass', 450 - 200 * s, 0.7, 0.9, 0.08 + 0.06 * s);
     this.noiseBurst(out, 'bandpass', 1000 - 400 * s, 1.2, 0.7, 0.07);
     this.noiseBurst(out, 'highpass', 3000, 0.8, 0.35, 0.05);
-    this.rockHit(at, 1, size * 0.6, true);
+    this.rockHit(at, 1, size * 0.6, 'stone');
   }
 
   birdsUp(birds: readonly THREE.Vector3[]): void {
@@ -678,17 +702,31 @@ class AudioEngine {
     caw(this.ctx, this.followOut(at, MIX.caw, delay + R.call), this.pitch, delay / this.pitch);
   }
 
-  rockHit(at: THREE.Vector3, k: number, size: number, stone: boolean): void {
+  rockHit(at: THREE.Vector3, k: number, size: number, on: RockStrikes): void {
     const now = this.ctx.currentTime;
     this.rockTimes = this.rockTimes.filter((t) => now - t < ROCK_WINDOW);
     if (this.rockTimes.length >= ROCK_VOICES) return;
     this.rockTimes.push(now);
     // Smaller stones ring higher; each strike lands a little differently.
     const pitch = THREE.MathUtils.clamp(0.4 / Math.max(0.15, size), 0.5, 2) * (0.85 + Math.random() * 0.3);
-    if (stone) {
+    if (on === 'stone') {
       // Stone on stone: a near-instant, bright strike rings the stones' modes briefly (see ROCK).
       const out = this.oneShotOut(at, MIX.rock * (0.25 + 0.75 * k));
       this.modalStrike(out, ROCK.stoneFrom * pitch, ROCK.q, ROCK.strike, 1);
+      return;
+    }
+    if (on === 'sand') {
+      // Into sand: it gives way and swallows the hit, so a soft, short, quiet thud with hardly any
+      // low end, and the dry hiss of the sand it throws, as a few grains scattered over the first
+      // tens of ms (see SAND_HIT).
+      const S = SAND_HIT;
+      const out = this.oneShotOut(at, MIX.rock * (S.level[0] + (S.level[1] - S.level[0]) * k));
+      this.noiseBurst(out, 'lowpass', S.thud * pitch, 0.7, S.thudLevel, S.thudDecay);
+      this.noiseBurst(out, 'bandpass', S.hiss * (0.85 + Math.random() * 0.3), 0.9, S.hissLevel * (0.5 + 0.5 * k), S.hissDecay * (0.7 + 0.6 * k));
+      const grains = Math.round(S.grains[0] + (S.grains[1] - S.grains[0]) * k);
+      for (let i = 0; i < grains; i++) {
+        this.noiseBurst(out, 'bandpass', S.grain * (0.7 + Math.random() * 0.6), 2, S.grainLevel * (0.5 + Math.random() * 0.5), 0.012, Math.random() * S.spread);
+      }
       return;
     }
     // On the ground: the earth takes the hit, so the strike is soft and long, a dull thump with no ring.
