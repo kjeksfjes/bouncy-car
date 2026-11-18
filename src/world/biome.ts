@@ -206,9 +206,13 @@ const COVER = {
   /** Steeper ground goes rocky lower down: the line drops by `steepLower` per 10° of landform slope over `steepFrom`°. */
   steepFrom: 20,
   steepLower: 0.1,
-  /** Rock anywhere on landform steeper than this (°), and this much steeper in the desert. */
+  /**
+   * Rock anywhere on landform steeper than this (°), and this much steeper in the desert (50°: sand
+   * can't lie steeper than ≈34°, so steeper desert faces are sandstone; still above the dunes'
+   * slip faces and the descents' edges).
+   */
   steepRock: 36,
-  steepSand: 40,
+  steepSand: 14,
   /** Rocky knolls (see Landform) are rock from this share of their height up, lower in rocky country (by `knollRocky`). */
   knollRock: 0.45,
   knollRocky: 0.25,
@@ -304,8 +308,11 @@ const SNOW_SURFACE = {
    */
   scouredRock: 0.12,
   scouredIce: 0.6,
-  /** Under sand, rock faces show only this much steeper (in normal.y: from ≈77°, see Biome.rockFace). */
-  sandRock: 0.35,
+  /**
+   * Under sand, rock faces show this much later in normal.y; negative, so sooner: from ≈50°, full at
+   * ≈59° (sand can't lie steeper than ≈34°: see COVER.steepSand; Biome.rockFace).
+   */
+  sandRock: -0.07,
 };
 
 /** What the ground is made of at a spot: shares of snow and of bare grass, dirt, sand and stone (summing to 1). */
@@ -755,8 +762,8 @@ export class Biome {
    * around it: the terrain's colouring, and what the car's tyres and body treat as hard (see
    * TerrainField.isHard).
    * @param snow the snow cover there (see snowCover): wind-scoured snowy crests bare their rock sooner
-   * @param sand the sand cover there (see sandCover): a steep dune face is still sand, so rock
-   *   shows only on near-vertical faces (by `sandRock` lower in normal.y)
+   * @param sand the sand cover there (see sandCover): sand slides off steep faces, so rock shows
+   *   a little sooner under it (by `sandRock` in normal.y)
    */
   rockFace(normal: THREE.Vector3, env: EnvSample, snow: number, sand = 0): number {
     const S = SNOW_SURFACE;
