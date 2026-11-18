@@ -429,6 +429,10 @@ export class Car {
     const Ti = cfg.tire;
     // From the ground sampled last step (see sampleTyreGround), a step behind: it changes slowly.
     const surfaceGrip = this.surfaceGrip();
+    // Sand under the tyres, and how loose it is (see tire.sand).
+    const Sd = Ti.sand;
+    const sand = this.tyreGround.sand;
+    const loose = sand * this.sandSoft;
     const radius = cfg.wheels.radius;
     const mEff = cfg.mass / 4;
     _down.copy(_up).negate();
@@ -478,7 +482,9 @@ export class Car {
       wheel.compression = compression;
       wheel.suspLen = suspLen;
 
-      let spring = Su.stiffness * compression + (compVel > 0 ? Su.dampCompression : Su.dampRebound) * compVel;
+      // Sand soaks up a landing: the spring comes back up more damped (less bounce).
+      const rebound = Su.dampRebound * (1 + (Sd.rebound - 1) * sand);
+      let spring = Su.stiffness * compression + (compVel > 0 ? Su.dampCompression : rebound) * compVel;
       if (compression > bumpStart) spring += Su.bumpStopStiffness * (compression - bumpStart);
       const load = Math.max(0, spring);
       loadSum += load;
@@ -509,11 +515,14 @@ export class Car {
         fLong = (-vLong * mEff) / dt;
         maxF *= Ti.lockedSlide;
       } else {
-        const grip = (wheel.front ? Ti.gripFront : Ti.gripRear) * surfaceGrip;
+        // Front tyres plough in loose sand: the car runs wide.
+        const grip = (wheel.front ? Ti.gripFront * (1 - Sd.frontPlough * loose) : Ti.gripRear) * surfaceGrip;
         fLat = (-vLat * mEff * grip) / dt;
         fLong = wheel.driven && drivenCount > 0 ? drive / drivenCount : 0;
         if (braking) fLong -= Math.sign(vLong) * Math.min(E.brakeForce / 4, stopLong);
-        fLong -= Math.sign(vLong) * Math.min(Ti.rollingResistance * load, stopLong);
+        // Rolling resistance, much more in sand: the tyres sink and push it ahead.
+        const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft);
+        fLong -= Math.sign(vLong) * Math.min(rolling * load, stopLong);
       }
 
       const total = Math.hypot(fLat, fLong);
@@ -521,6 +530,13 @@ export class Car {
         const k = maxF / total;
         fLat *= k;
         fLong *= k;
+      }
+      // A tyre sliding in sand ploughs it up against its side: a pull against the slide on top of
+      // its friction, so the slide brakes itself (never past stopping the slide this step).
+      if (sand > 0) {
+        const plough = Sd.plough * sand * load * THREE.MathUtils.smoothstep(Math.abs(vLat), Sd.ploughFrom[0], Sd.ploughFrom[1]);
+        const stopLat = (Math.abs(vLat) * mEff) / dt;
+        fLat = -Math.sign(vLat) * Math.min(stopLat, Math.abs(fLat) + plough);
       }
 
       // Raise the force point toward the CoM to tame body roll (rollInfluence).
@@ -1300,7 +1316,9 @@ export class Car {
     // Hard ground sets stone to 1 on top of its cover, so the mix can add up to more than 1.
     const total = g.snow + g.grass + g.dirt + g.sand + g.stone;
     if (total <= 0) return s.snow;
-    return (g.snow * s.snow + g.grass * s.grass + g.dirt * s.dirt + g.sand * s.sand + g.stone * s.stone) / total;
+    // Loose sand grips less than wind-packed (see tire.sand).
+    const sand = s.sand * (1 + (this.cfg.tire.sand.softGrip - 1) * this.sandSoft);
+    return (g.snow * s.snow + g.grass * s.grass + g.dirt * s.dirt + g.sand * sand + g.stone * s.stone) / total;
   }
 
   private sampleTyreGround(): void {
@@ -1315,7 +1333,11 @@ export class Car {
     const field = this.debris.field;
     Object.assign(this.tyreGround, field.groundMix(_tyreMid.x, _tyreMid.z));
     if (field.isHard(_tyreMid.x, _tyreMid.z)) this.tyreGround.stone = 1;
+    this.sandSoft = this.tyreGround.sand > 0 ? field.sandSoftness(_tyreMid.x, _tyreMid.z) : 0;
   }
+
+  /** How loose the sand under the tyres is (0 firm, wind-packed .. 1 loose; see tire.sand), sampled with tyreGround. */
+  sandSoft = 0;
 
   /** World-space point and surface of the body's fastest-sliding contact, while scraping. */
   readonly scrapePoint = new THREE.Vector3();

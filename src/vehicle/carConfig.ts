@@ -62,6 +62,25 @@ export interface CarConfig {
      * under the tyres (see Car.tyreGround).
      */
     surfaceGrip: { snow: number; grass: number; dirt: number; sand: number; stone: number };
+    /**
+     * Driving in sand (see Car.sandSoft: 0 firm, wind-packed .. 1 loose), on top of the sand's
+     * `surfaceGrip` (its grip when firm):
+     * - grip × `softGrip` in loose sand, the front tyres × `frontPlough` less again (they plough:
+     *   the car runs wide);
+     * - rolling resistance, as a share of the load, from `rolling[0]` on firm to `rolling[1]` on loose
+     *   sand (the tyres sink and push sand ahead), on top of `rollingResistance`;
+     * - a sliding tyre ploughs sand up against its side: a pull against the slide of `plough` × its
+     *   load, growing from `ploughFrom[0]` to `ploughFrom[1]` m/s of slip, so a slide brakes itself;
+     * - the springs rebound `rebound` × as damped in sand (it soaks up a landing: less bounce).
+     */
+    sand: {
+      softGrip: number;
+      frontPlough: number;
+      rolling: readonly [number, number];
+      plough: number;
+      ploughFrom: readonly [number, number];
+      rebound: number;
+    };
   };
 
   engine: {
@@ -345,9 +364,11 @@ export const COUPE_70S: CarConfig = {
     rollingResistance: 0.015,
     rollInfluence: 0.45,
     // By feel: snow stays the arcade baseline (real packed snow would be far slipperier), and the
-    // bare grounds bite harder, as their real friction does (roughly grass < dirt < dry rock); loose
-    // sand gives way under the tyres and grips least of all.
-    surfaceGrip: { snow: 1, grass: 1.2, dirt: 1.27, sand: 0.85, stone: 1.35 },
+    // bare grounds bite harder, as their real friction does (roughly grass < dirt < dry rock); sand
+    // gives way under the tyres, wind-packed sand a little, loose sand most of all (see `sand`).
+    surfaceGrip: { snow: 1, grass: 1.2, dirt: 1.27, sand: 0.95, stone: 1.35 },
+    // By feel, after how cars drive in sand (soft sand's rolling resistance is several times a road's).
+    sand: { softGrip: 0.75, frontPlough: 0.2, rolling: [0.03, 0.13], plough: 0.35, ploughFrom: [1.5, 5], rebound: 1.8 },
   },
 
   engine: {

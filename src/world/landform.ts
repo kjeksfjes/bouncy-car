@@ -186,10 +186,12 @@ export interface LandformSpot {
 }
 
 /**
- * The desert's dunes, which take over from the valleys, gullies and knolls: how far they've grown
- * in at descent z (0..1), and their height at full growth (see Dunes).
+ * The desert's dunes, which take over from the valleys, gullies and knolls: how far those have
+ * flattened out at descent z (0..1), how far the dunes have grown in (0..1), and the dunes' height
+ * at full growth (see Dunes).
  */
 export interface DesertLand {
+  flatten(z: number): number;
   share(z: number): number;
   height(x: number, z: number): number;
 }
@@ -266,19 +268,20 @@ export class Landform {
 
   private evaluate(x: number, z: number, spot: LandformSpot): number {
     const share = this.desert.share(z);
-    // Fully in the desert: dunes on the base, nothing of the valleys (open ground to the environment).
-    if (share >= 1) {
+    const flat = this.desert.flatten(z);
+    // In the desert: dunes on the base, nothing of the valleys (open ground to the environment).
+    if (flat >= 1) {
       Object.assign(spot, emptySpot());
-      return this.base(x, z) + this.desert.height(x, z);
+      return this.base(x, z) + this.desert.height(x, z) * share;
     }
     const valleys = this.valleys(x, z, spot);
     spot.below = VALLEYS.depth - valleys;
     const knoll = this.knoll(x, z, spot);
     spot.gully = this.gullies(x, z, spot);
     const relief = valleys + spot.gully + knoll;
-    if (share <= 0) return this.base(x, z) + relief;
+    if (flat <= 0) return this.base(x, z) + relief;
     // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
-    const keep = 1 - share;
+    const keep = 1 - flat;
     spot.depth *= keep;
     spot.gully *= keep;
     spot.knoll *= keep;

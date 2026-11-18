@@ -1,17 +1,22 @@
 import * as THREE from 'three';
+import { DUNES } from './dunes';
 import type { EnvSample } from './environment';
 import { KICKER_HEIGHT, type TerrainField } from './terrainField';
 
 /**
  * Dev inspection view: the terrain coloured by what shapes it instead of by its ground cover.
  * - landforms: valley lines, floors, flanks and ridge tops, with 5 m contour lines;
- * - layers: what is laid over the landform (moguls, kicker ridges, drops, launch humps);
+ * - layers: what is laid over the landform (moguls, kicker ridges, drops, launch humps; in the
+ *   desert the big and medium dunes and the long descents);
  * - steepness: the slope of each face, in bands;
- * - moisture, curvature, exposure: the ground's environment (see Environment), as colour scales.
+ * - moisture, curvature, exposure: the ground's environment (see Environment), as colour scales;
+ * - sand: how soft the sand is (firm, wind-packed .. loose, what grip and rolling resistance follow),
+ *   hued by why it's loose (see Biome.sandLooseness).
  */
-export type InspectMode = 'landforms' | 'layers' | 'steepness' | 'moisture' | 'curvature' | 'exposure';
+export type InspectMode = 'landforms' | 'layers' | 'steepness' | 'moisture' | 'curvature' | 'exposure' | 'sand';
 
-export const INSPECT_MODES: readonly InspectMode[] = ['landforms', 'layers', 'steepness', 'moisture', 'exposure', 'curvature'];
+/** In the order I steps through them (Shift+I steps back, so from off it goes straight to the last). */
+export const INSPECT_MODES: readonly InspectMode[] = ['landforms', 'layers', 'steepness', 'moisture', 'exposure', 'curvature', 'sand'];
 
 interface LegendEntry {
   colour: string;
@@ -34,6 +39,10 @@ const C = {
   hump: '#d8443a',
   setValley: '#3fb6c9',
   setHill: '#a8743f',
+  bigDune: '#d9893a',
+  mediumDune: '#4fae8f',
+  descentFace: '#3050b0',
+  duneCalm: '#c4cbe6',
   steep0: '#9fd4a0',
   steep15: '#d9e27a',
   steep25: '#f0c04a',
@@ -47,6 +56,12 @@ const C = {
   concave: '#3a74c9',
   sunny: '#f0b43c',
   shaded: '#4a5a9a',
+  noSand: '#8f8f88',
+  firm: '#ece6d4',
+  looseLee: '#3a74c9',
+  looseCrest: '#e0893a',
+  looseSteep: '#c8388a',
+  loosePatch: '#4fa65a',
 };
 
 /** Legends for the HUD, per mode. */
@@ -75,6 +90,10 @@ export const INSPECT_LEGENDS: Record<InspectMode, { title: string; entries: Lege
       { colour: C.hump, label: 'launch hump / ramp' },
       { colour: C.setValley, label: 'set-piece valley (varied)' },
       { colour: C.setHill, label: 'set-piece hill (varied)' },
+      { colour: C.bigDune, label: 'big dune (stronger = taller)' },
+      { colour: C.mediumDune, label: 'medium dune (stronger = taller)' },
+      { colour: C.descentFace, label: 'descent (stronger = steeper)' },
+      { colour: C.duneCalm, label: 'dunes smoothed away (descent)' },
     ],
   },
   steepness: {
@@ -111,6 +130,17 @@ export const INSPECT_LEGENDS: Record<InspectMode, { title: string; entries: Lege
       { colour: C.shaded, label: 'turned away' },
     ],
   },
+  sand: {
+    title: 'Sand',
+    entries: [
+      { colour: C.firm, label: 'firm (wind-packed)' },
+      { colour: C.looseLee, label: 'loose: lee side' },
+      { colour: C.looseCrest, label: 'loose: crest' },
+      { colour: C.looseSteep, label: 'loose: steep face' },
+      { colour: C.loosePatch, label: 'loose: patch' },
+      { colour: C.noSand, label: 'no sand' },
+    ],
+  },
 };
 
 const col = Object.fromEntries(Object.entries(C).map(([k, v]) => [k, new THREE.Color(v)])) as Record<keyof typeof C, THREE.Color>;
@@ -130,6 +160,9 @@ const LEDGE_MARK = 0.5;
 const GULLY_MARK = 1.5;
 /** Ground within this height (m) of the ridge tops counts as ridge top. */
 const RIDGE_TOP = 1.5;
+/** A descent's face is marked from this steepness (rise over run, on top of the slope's), at full colour by `DESCENT_FULL`. */
+const DESCENT_MARK = 0.05;
+const DESCENT_FULL = 0.5;
 
 /** Colours a terrain face (corners a, b, c, with this normal) for the inspection view. */
 export function inspectColour(
@@ -153,6 +186,8 @@ export function inspectColour(
   if (mode === 'curvature') return scale(col.concave, col.flat, col.convex, env.curvature, out);
   if (mode === 'exposure') return scale(col.shaded, col.middling, col.sunny, (env.exposure - PLAIN_EXPOSURE) / EXPOSURE_RANGE, out);
 
+  if (mode === 'sand') return sandColour(field, x, z, out);
+
   if (mode === 'layers') {
     const s = field.surface(x, z);
     out.copy(col.moguls).lerp(col.base, THREE.MathUtils.clamp(0.5 + s.moguls / 3, 0, 1));
@@ -163,6 +198,7 @@ export function inspectColour(
     if (p.bell > 0.5) out.copy(col.setHill);
     if (dropSlope > 0.03) out.copy(col.dropFace);
     if (p.lip > 0.15) out.copy(col.hump);
+    desertLayers(field, x, z, out);
     return out;
   }
 
@@ -181,6 +217,44 @@ export function inspectColour(
   const hc = field.landform(c.x, c.z);
   if (Math.floor(Math.min(ha, hb, hc) / CONTOUR) !== Math.floor(Math.max(ha, hb, hc) / CONTOUR)) out.multiplyScalar(0.55);
   return out;
+}
+
+/**
+ * The desert's layers over the rest: the dunes as they've grown in (each kind stronger the taller
+ * it stands), where a descent smooths them away, and the descents' faces (stronger the steeper).
+ */
+function desertLayers(field: TerrainField, x: number, z: number, out: THREE.Color): void {
+  const share = field.dunes.share(z);
+  if (share > 0) {
+    const d = field.dunes.parts(x, z);
+    const keep = share * (1 - d.calm);
+    const big = d.big * keep;
+    const medium = d.medium * keep;
+    if (big > 0.3) out.lerp(col.bigDune, Math.min(1, 0.3 + (0.7 * big) / DUNES.big.height[1]));
+    if (medium > 0.2) out.lerp(col.mediumDune, Math.min(1, 0.3 + (0.7 * medium) / DUNES.medium.height[1]));
+    if (d.calm > 0.02) out.lerp(col.duneCalm, 0.8 * d.calm);
+  }
+  // Downhill is −z: on a descent's face the height it takes off grows that way.
+  const steep = (field.descents.height(x, z + 1) - field.descents.height(x, z - 1)) / 2;
+  if (steep > DESCENT_MARK) out.lerp(col.descentFace, Math.min(1, 0.4 + (0.6 * steep) / DESCENT_FULL));
+}
+
+const _hue = new THREE.Color();
+
+/**
+ * Sand from firm (pale) to loose (full colour), hued by why it's loose: each reason's hue weighed by
+ * how loose it makes the sand. As the car samples it (see TerrainField.sandLooseness).
+ */
+function sandColour(field: TerrainField, x: number, z: number, out: THREE.Color): THREE.Color {
+  const s = field.sandLooseness(x, z);
+  if (!s) return out.copy(col.noSand);
+  const patch = Math.max(0, s.patch);
+  const weight = s.lee + s.crest + s.steep + patch;
+  if (weight <= 0) return out.copy(col.firm);
+  _hue.r = (col.looseLee.r * s.lee + col.looseCrest.r * s.crest + col.looseSteep.r * s.steep + col.loosePatch.r * patch) / weight;
+  _hue.g = (col.looseLee.g * s.lee + col.looseCrest.g * s.crest + col.looseSteep.g * s.steep + col.loosePatch.g * patch) / weight;
+  _hue.b = (col.looseLee.b * s.lee + col.looseCrest.b * s.crest + col.looseSteep.b * s.steep + col.loosePatch.b * patch) / weight;
+  return out.copy(col.firm).lerp(_hue, s.total);
 }
 
 /** A three-colour scale: low at −1, mid at 0, high at 1. */

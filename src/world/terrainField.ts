@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { NoiseFunction2D } from 'simplex-noise';
 import { SUN_DIR } from '../render/stage';
-import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type Stand } from './biome';
+import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type SandLooseness, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
 import { Descents, type DescentStyle } from './descents';
@@ -124,6 +124,8 @@ const MESH_SLOPE = GRID_STEP / 2;
 const _surface: SurfaceLayers = { moguls: 0, kickers: 0 };
 const _hardNormal = new THREE.Vector3();
 const _hardEnv = emptySample();
+/** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
+const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
 const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
 
@@ -298,6 +300,25 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env), this.biome.sandCover(x, z, n, env)) > HARD_GROUND.stone;
+  }
+
+  /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand. */
+  sandSoftness(x: number, z: number): number {
+    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
+    const env = this.environment.at(x, z, _hardEnv);
+    if (this.biome.sandCover(x, z, n, env) <= 0) return 0;
+    return this.biome.sandSoftness(x, z, n, env, PLAIN_LEAN);
+  }
+
+  /**
+   * Why the sand is soft at (x, z) (see Biome.sandLooseness), sampled as sandSoftness does, or null
+   * where there's no sand. Shared result, overwritten on the next call.
+   */
+  sandLooseness(x: number, z: number): Readonly<SandLooseness> | null {
+    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
+    const env = this.environment.at(x, z, _hardEnv);
+    if (this.biome.sandCover(x, z, n, env) <= 0) return null;
+    return this.biome.sandLooseness(x, z, n, env, PLAIN_LEAN);
   }
 
   /**

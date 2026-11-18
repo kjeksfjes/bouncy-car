@@ -92,6 +92,14 @@ export class Dunes {
     this.patch = makeNoise(seed + 68);
   }
 
+  /**
+   * How far the mountain's valleys, gullies and knolls have flattened out at descent z (0 above the
+   * steppe .. 1 from the desert's start), so the desert starts clear of them.
+   */
+  flatten(z: number): number {
+    return smoothstep(DESERT_ZONE.steppe, DESERT_ZONE.desert, -z);
+  }
+
   /** How far the dunes have grown in at descent z (0 above the steppe .. 1 from DUNES.growFull into the desert). */
   share(z: number): number {
     return smoothstep(DESERT_ZONE.steppe, DESERT_ZONE.desert + DUNES.growFull, -z);
@@ -99,6 +107,15 @@ export class Dunes {
 
   /** The dunes' height (m) at (x, z), at full growth. */
   height(x: number, z: number): number {
+    const p = this.parts(x, z);
+    return (p.big + p.medium) * (1 - p.calm);
+  }
+
+  /**
+   * The big and medium dunes' heights (m) at (x, z), at full growth, before `calm` (how much of
+   * them a descent takes away there) is taken off. Shared result, overwritten on the next call.
+   */
+  parts(x: number, z: number): Readonly<DuneParts> {
     const D = DUNES;
     const along = x * DESERT_WIND.x + z * DESERT_WIND.y;
     let u = along;
@@ -117,9 +134,22 @@ export class Dunes {
     const patch = smoothstep(M.patch[0], M.patch[1], this.patch(x / M.patchScale, z / M.patchScale));
     const mu = along + 0.4 * D.wind[0][0] * this.mediumWarp(x / D.wind[1][1], z / D.wind[1][1]) + (u - along) * 0.5;
     const medium = patch > 0 ? dune(mu, M.spacing, m * patch) : 0;
-    return (big + medium) * (1 - this.calm(x, z));
+    const out = _parts;
+    out.big = big;
+    out.medium = medium;
+    out.calm = this.calm(x, z);
+    return out;
   }
 }
+
+/** The dunes at a spot (see Dunes.parts). */
+export interface DuneParts {
+  big: number;
+  medium: number;
+  calm: number;
+}
+
+const _parts: DuneParts = { big: 0, medium: 0, calm: 0 };
 
 const RAD = Math.PI / 180;
 

@@ -140,7 +140,30 @@ export const DESERT_WIND = new THREE.Vector2(1, -1).normalize();
  */
 export const SAND = {
   toneScale: 260,
+  /**
+   * Firm and soft sand (see Biome.sandSoftness): wind-packed on the faces the wind blows onto and
+   * on the flats between dunes, loose where it settles out of the wind: on lee sides and slip
+   * faces (turned from the wind by `lee[0]`..`lee[1]`, measured against the mountain's own slope),
+   * over crests (curvature `crest[0]`..`crest[1]`) and on steep faces (normal.y `steep[0]`..`steep[1]`),
+   * ± `patchy` in patches `patchScale` m across.
+   */
+  lee: [0, 0.15] as const,
+  crest: [0.1, 0.45] as const,
+  steep: [0.93, 0.82] as const,
+  patchy: 0.25,
+  patchScale: 90,
 };
+
+/** Why sand is soft (see Biome.sandLooseness). */
+export interface SandLooseness {
+  lee: number;
+  crest: number;
+  steep: number;
+  patch: number;
+  total: number;
+}
+
+const _looseness: SandLooseness = { lee: 0, crest: 0, steep: 0, patch: 0, total: 0 };
 
 /**
  * Bare ground (no snow): rock or grass, decided by the landforms, not by single faces, so cliffs
@@ -539,6 +562,31 @@ export class Biome {
     const sand = this.sandCover(x, z, normal, env);
     if (sand <= 0 || this.isRock(x, z, env)) return 0;
     return sand * (1 - this.rockFace(normal, env, 0, sand));
+  }
+
+  /**
+   * How soft the sand is at (x, z) (0 firm, wind-packed .. 1 loose; see SAND.lee), for how a car
+   * drives on it. `baseLean` is the plain mountain slope's normal, horizontal part, so a face counts
+   * as turned from the wind against the slope it lies on.
+   */
+  sandSoftness(x: number, z: number, normal: THREE.Vector3, env: EnvSample, baseLean: THREE.Vector2): number {
+    return this.sandLooseness(x, z, normal, env, baseLean).total;
+  }
+
+  /**
+   * Why the sand is soft at (x, z) (see sandSoftness): how loose each reason makes it (lee side,
+   * crest, steep face, 0..1 each), the patches' ± and the total. Shared result, overwritten on the next call.
+   */
+  sandLooseness(x: number, z: number, normal: THREE.Vector3, env: EnvSample, baseLean: THREE.Vector2): Readonly<SandLooseness> {
+    const S = SAND;
+    const out = _looseness;
+    const away = (normal.x - baseLean.x) * DESERT_WIND.x + (normal.z - baseLean.y) * DESERT_WIND.y;
+    out.lee = smoothstep(S.lee[0], S.lee[1], away);
+    out.crest = smoothstep(S.crest[0], S.crest[1], env.curvature);
+    out.steep = smoothstep(S.steep[0], S.steep[1], normal.y);
+    out.patch = S.patchy * this.sandTone(x / S.patchScale + 13.7, z / S.patchScale - 8.1);
+    out.total = THREE.MathUtils.clamp(Math.max(out.lee, out.crest, out.steep) + out.patch, 0, 1);
+    return out;
   }
 
   /** Sand's colour at (x, z): its slowly drifting tone (see SAND). */
