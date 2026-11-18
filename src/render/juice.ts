@@ -94,8 +94,12 @@ const JUICE = {
     shadowGrowth: 1.15,
     shadowReach: 150,
   },
-  /** Tyre spray, particles per second per tyre. */
+  /**
+   * Tyre spray, particles per second per tyre: per m/s of sideways slip past `sprayFromSlip` (under
+   * it a standing tyre's creep, from the solver or the slope's pull, would puff now and then).
+   */
   sprayPerSlip: 9,
+  sprayFromSlip: 0.3,
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
   /** Screen shake (trauma 0..1) per m/s of impact severity / landing speed. */
@@ -419,7 +423,7 @@ export class Juice implements CarEvents {
     const boost = car.lastInput.handbrake || car.lastInput.parkingBrake ? 1.5 : 1;
     for (const tyre of car.tyres) {
       if (!tyre.attached || !tyre.grounded) continue;
-      const rate = (tyre.slip * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
+      const rate = (Math.max(0, tyre.slip - JUICE.sprayFromSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
       const n = this.take(tyre, rate * dt);
       if (n === 0 || this.isRock(tyre.contact)) continue;
       const ground = this.groundAt(tyre.contact);
