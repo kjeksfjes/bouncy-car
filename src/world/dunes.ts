@@ -78,7 +78,11 @@ export class Dunes {
   private readonly mediumTall: NoiseFunction2D;
   private readonly patch: NoiseFunction2D;
 
-  constructor(seed: number) {
+  /** @param calm how much of the dunes' height to take away at (x, z), 0..1 (on a descent's face, see Descents.face) */
+  constructor(
+    seed: number,
+    private readonly calm: (x: number, z: number) => number = () => 0,
+  ) {
     this.warp = [makeNoise(seed + 60), makeNoise(seed + 61), makeNoise(seed + 62)];
     this.tall = makeNoise(seed + 63);
     this.pass = makeNoise(seed + 64);
@@ -113,7 +117,7 @@ export class Dunes {
     const patch = smoothstep(M.patch[0], M.patch[1], this.patch(x / M.patchScale, z / M.patchScale));
     const mu = along + 0.4 * D.wind[0][0] * this.mediumWarp(x / D.wind[1][1], z / D.wind[1][1]) + (u - along) * 0.5;
     const medium = patch > 0 ? dune(mu, M.spacing, m * patch) : 0;
-    return big + medium;
+    return (big + medium) * (1 - this.calm(x, z));
   }
 }
 

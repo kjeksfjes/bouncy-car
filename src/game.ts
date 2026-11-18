@@ -23,6 +23,7 @@ import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
+import type { DescentStyle } from './world/descents';
 import { BIOMES } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
@@ -179,7 +180,8 @@ export class Game {
     this.stage.setDesertLook(DESERT_LOOKS[this.desertLook]);
     this.world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.world.timestep = PHYSICS_STEP;
-    this.field = new TerrainField(seed, terrain);
+    // The desert's descents chosen last time (dev: O switches, on reload).
+    this.field = new TerrainField(seed, terrain, storedDescentStyle());
     this.trees = new TreeLayout(this.field);
     this.rocks = new RockLayout(this.field, this.trees);
     const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
@@ -354,6 +356,20 @@ export class Game {
       this.terrain.refreshBeyond(Infinity);
       this.hud.toast(this.desertLook === 'reference' ? 'Desert look: new (reference)' : 'Desert look: previous');
     }
+    // Dev: switch the desert's descents (O). The ground's shape can't change under built chunks and
+    // their colliders, so it reloads with the other style (kept for the next visit), the address as
+    // it is: it starts over where it started.
+    if (this.devMode && this.input.consume('KeyO')) {
+      const next: DescentStyle = storedDescentStyle() === 'steep' ? 'gentle' : 'steep';
+      let kept = true;
+      try {
+        localStorage.setItem(DESCENT_STORE, next);
+      } catch {
+        kept = false;
+      }
+      if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
+      else location.reload();
+    }
     // Dev: go to a distance downhill and across (J), asked for in a small form.
     if (this.devMode && this.input.consume('KeyJ')) {
       const { x, z } = this.car.position;
@@ -485,14 +501,16 @@ export class Game {
 
   /**
    * Dev: where the car is, as the URL params that spawn there (?start= metres downhill, ?x= across),
-   * with the biome and, where trees grow, whether it's an open or wooded stretch or a great forest.
+   * with the biome and, where trees grow, whether it's an open or wooded stretch or a great forest
+   * (in the desert, which descents and look are on instead).
    */
   private describeWhere(): string {
     const { x, z } = this.car.position;
     const biome = this.field.biome;
     const name = [...BIOMES].reverse().find((b) => b.from <= biome.distance(z))?.name ?? BIOMES[0].name;
     const where = `start=${Math.round(-z)} x=${Math.round(x)} · ${name}`;
-    if (biome.treesLeft(z) <= 0) return where;
+    // In the desert: which descents (O) and which look (K) are on, to compare them.
+    if (biome.treesLeft(z) <= 0) return `${where} · ${storedDescentStyle()} descents · ${this.desertLook === 'reference' ? 'golden' : 'previous'} look`;
     const woods = biome.greatForest(x, z) > 0.5 ? 'great forest' : biome.woodedStretch(x, z) > 0.5 ? 'wooded' : 'open';
     return `${where} · ${woods}`;
   }
@@ -786,6 +804,18 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
     clank: (...args) => targets.forEach((t) => t.clank?.(...args)),
     land: (...args) => targets.forEach((t) => t.land?.(...args)),
   };
+}
+
+/** Where the choice of the desert's descents is kept in the browser (see DESCENT_STYLES). */
+const DESCENT_STORE = 'bouncy.descents';
+
+/** The desert's descents chosen last time: steep unless the gentle ones were picked (or nothing is kept). */
+function storedDescentStyle(): DescentStyle {
+  try {
+    return localStorage.getItem(DESCENT_STORE) === 'gentle' ? 'gentle' : 'steep';
+  } catch {
+    return 'steep';
+  }
 }
 
 /** Changes the address's query with `change`, in place (no new history entry, no reload). */

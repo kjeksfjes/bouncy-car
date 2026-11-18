@@ -4,7 +4,7 @@ import { SUN_DIR } from '../render/stage';
 import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
-import { Descents } from './descents';
+import { Descents, type DescentStyle } from './descents';
 import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
@@ -160,10 +160,14 @@ export class TerrainField {
   /** Giant trees and tors to steer by (trees and boulders keep clear of them). */
   readonly landmarks: LandmarkLayout;
 
-  /** @param preset which terrain generator to use (see TerrainPreset) */
+  /**
+   * @param preset which terrain generator to use (see TerrainPreset)
+   * @param descentStyle the desert's descents (see DESCENT_STYLES)
+   */
   constructor(
     readonly seed: number,
     private readonly preset: TerrainPreset = 'classic',
+    descentStyle: DescentStyle = 'steep',
   ) {
     this.biome = new Biome(seed, SUN_DIR);
     this.large = makeNoise(seed);
@@ -178,8 +182,9 @@ export class TerrainField {
     this.bigKicker = makeNoise(seed + 10);
     // No set pieces past the steppe's start: the dunes are the desert's.
     this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
-    this.dunes = new Dunes(seed);
-    this.descents = new Descents(seed);
+    this.descents = new Descents(seed, descentStyle);
+    // The dunes die down on the descents' faces, so each reads as one long slope.
+    this.dunes = new Dunes(seed, (x, z) => this.descents.face(x, z));
     this.landforms = new Landform(
       seed,
       (x, z) => this.baseGround(x, z),
