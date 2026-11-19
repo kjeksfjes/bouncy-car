@@ -83,7 +83,12 @@ const JUICE = {
      * the air (`drag`, 1/s) toward the wind (`wind` m/s along DESERT_WIND), not falling (`gravity`,
      * of g). Its colour is the ground's dust, each puff `shade` (min..max) of it, lit `light`
      * lighter at its top and darker underneath, with a body `firm` of the way to solid (see
-     * ParticleOptions): billows in light and shade.
+     * ParticleOptions): billows in light and shade. Puffs in the line of sight from the camera to
+     * the player's car thin to `sight.keep` of their opacity (by how far they reach into a corridor
+     * `sight.corridor` m round it, a puff counting `sight.reach` of its size across), so the car
+     * shows through its own cloud; the dust beside it and behind the car stays. Only while the car
+     * is on firm sand (as the plume is full, see `soft`): in loose sand the faint dust gives its
+     * heavy spray body, and stays.
      */
     plume: {
       perMetre: 1.5,
@@ -104,6 +109,7 @@ const JUICE = {
       wind: 0.3,
       gravity: 0,
       shade: [0.85, 1.05] as const,
+      sight: { keep: 0.25, corridor: 3, reach: 0.4 },
       light: 0.18,
       firm: 0.35,
     },
@@ -423,7 +429,8 @@ export class Juice implements CarEvents {
     this.snow.update(dt, halfHeight);
     const clear = this.clearOfCars(cars);
     this.powder.update(dt, halfHeight, clear);
-    this.dust.update(dt, halfHeight, clear);
+    const sight = this.sightClear(cars);
+    this.dust.update(dt, halfHeight, (x, y, z, radius) => clear(x, y, z, radius) * sight(x, y, z, radius));
     this.ice.update(dt);
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
@@ -739,6 +746,39 @@ export class Juice implements CarEvents {
       this.emitSand(_p, _v, 1);
       if (wall && Math.random() < S.settle.chance) this.settleSand(_p, _v);
     }
+  }
+
+  /**
+   * How much of a dust puff at (x, y, z), `radius` m round, shows for keeping the player's car in
+   * sight (see JUICE.sand.plume.sight): thinned where it lies between the camera and the car.
+   */
+  private sightClear(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
+    const player = cars.find((c) => this.isPlayer(c));
+    if (!player) return () => 1;
+    const P = JUICE.sand.plume;
+    const S = P.sight;
+    // As firm as the plume reckons it (see sandPlume): thinned on firm sand only.
+    const firm = 1 - THREE.MathUtils.smoothstep(player.sandSoft, P.soft[0], P.soft[1]);
+    if (firm <= 0) return () => 1;
+    const keep = 1 - (1 - S.keep) * firm;
+    const from = this.camera.position;
+    const ax = from.x;
+    const ay = from.y;
+    const az = from.z;
+    // To the middle of the car, a little above its root.
+    const dx = player.position.x - ax;
+    const dy = player.position.y + 0.6 - ay;
+    const dz = player.position.z - az;
+    const far = dx * dx + dy * dy + dz * dz;
+    if (far < 1e-6) return () => 1;
+    return (x, y, z, radius) => {
+      const along = (x - ax) * dx + (y - ay) * dy + (z - az) * dz;
+      // Beside the camera's back or past the car: not in the way.
+      if (along <= 0 || along >= far) return 1;
+      const t = along / far;
+      const off = Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) - radius * 2 * S.reach;
+      return keep + (1 - keep) * THREE.MathUtils.smoothstep(off, 0, S.corridor);
+    };
   }
 
   /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there (see JUICE.sand.settle). */
