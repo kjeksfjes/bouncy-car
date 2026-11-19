@@ -135,6 +135,14 @@ const JUICE = {
   sandTrack: 0.45,
   /** How deep the tracks press into firm sand, as a share of loose sand's (see Car.sandSoft): a faint print. */
   trackFirm: 0.35,
+  /**
+   * And by the weight on the tyre (TyreState.load: 1 standing), kept within `trackLoad`: deep where
+   * it lands or the car compresses, shallow over crests and as it unloads before taking off. The
+   * load is followed at once as it grows and over `trackRelease` s as it falls (a landing's spike
+   * presses in fully).
+   */
+  trackLoad: [0.15, 1.6] as const,
+  trackRelease: 0.08,
   trackDrift: [0.75, 1.5] as const,
   trackHold: 0.3,
   /**
@@ -258,6 +266,8 @@ export class Juice implements CarEvents {
   private readonly heldSlip = new WeakMap<object, { slip: number; angle: number; skid: number }>();
   /** How long (s) each rear tyre's drift has stayed calm (see JUICE.trackDrift); Infinity before it ever drifted. */
   private readonly trackCalm = new WeakMap<object, number>();
+  /** Each tyre's load as its track presses it (see JUICE.trackLoad). */
+  private readonly trackLoad = new WeakMap<object, number>();
   /** Seconds of game time so far. */
   private time = 0;
 
@@ -504,7 +514,11 @@ export class Juice implements CarEvents {
         own = since < J.trackHold;
       }
       const inSand = rolling && own && !this.isRock(tyre.contact) && this.groundAt(tyre.contact).sand > 0.5;
-      this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand, J.trackFirm + (1 - J.trackFirm) * car.sandSoft);
+      const was = this.trackLoad.get(tyre) ?? 1;
+      const load = rolling ? (tyre.load >= was ? tyre.load : was + (tyre.load - was) * Math.min(1, dt / J.trackRelease)) : 0;
+      this.trackLoad.set(tyre, load);
+      const pressed = THREE.MathUtils.clamp(load, J.trackLoad[0], J.trackLoad[1]);
+      this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand, (J.trackFirm + (1 - J.trackFirm) * car.sandSoft) * pressed);
     }
   }
 

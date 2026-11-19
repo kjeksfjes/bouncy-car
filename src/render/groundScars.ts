@@ -72,7 +72,7 @@ export interface ScarLook {
   depthWander: number;
   rutRagged: number;
   taper: number;
-  sand?: { slope: number; shade: number; wander: number; fade: number };
+  sand?: { slope: number; shade: number; wander: number; fade: number; endFade: number };
 }
 
 /** Torn turf (see SCARS). */
@@ -84,8 +84,11 @@ export const TURF: ScarLook = SCARS;
  * sees it: the ground can't be dug into, so the track lies flat on it, but each half is lit as if it
  * sloped `slope`° down to a line along the middle. The sun lights one half and leaves the other in
  * shade, a light band beside a dark one, meeting in a sharp line. Coloured from the ground (`shade`
- * of its colour, ± `wander`: pressed sand is a little darker). Even and crisp, except at its outer
- * edges: over `fade` m outside each, its light and colour blend back into the sand's. Feel values.
+ * of its colour, ± `wander`: pressed sand is a little darker). Crisp, except at its outer edges:
+ * over `fade` m outside each, its light and colour blend back into the sand's. How deep it's pressed
+ * varies along it (see GroundScars.streak's depth). It keeps the tyre's full width to its ends,
+ * fading in over `taper` m where the tyre came down and out over `endFade` m past where it lifted
+ * off. Feel values.
  */
 export const SAND_TRACKS: ScarLook = {
   capacity: 60_000,
@@ -95,7 +98,7 @@ export const SAND_TRACKS: ScarLook = {
   depthWander: 0,
   rutRagged: 0,
   taper: 0.4,
-  sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12 },
+  sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12, endFade: 0.8 },
 };
 
 /** One cross-section of a rut: the lips' feet and tops and the floor's edges, left to right. */
@@ -104,8 +107,9 @@ interface Station {
   dir: THREE.Vector3;
   points: THREE.Vector3[];
   turf: THREE.Color;
-  /** How deep a sand track is pressed here (0..1, see streak). */
+  /** How deep a sand track is pressed here (see streak), and how opaque it is (fading in at its start). */
   depth: number;
+  alpha: number;
 }
 
 /** A rut under way: its last cross-section, how long it is so far (m), and its own waves' phases. */
@@ -246,8 +250,8 @@ export class GroundScars {
   /**
    * Carries the rut `key` (a tyre) on to `at`, `width` m wide, while `tearing`; when not, the rut
    * ends there and the next one starts afresh.
-   * @param depth for sand tracks: how deep it's pressed here (1: as SAND_TRACKS, less: a fainter
-   *   groove, its slope and darkening scaled down), blended along the track
+   * @param depth for sand tracks: how deep it's pressed here (1: as SAND_TRACKS; less a fainter,
+   *   more a deeper groove: its slope and darkening scaled), blended along the track
    * @returns whether a new piece of rut was laid
    */
   streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean, depth = 1): boolean {
@@ -274,7 +278,8 @@ export class GroundScars {
     const phases = rut?.phases ?? Array.from({ length: 7 }, () => Math.random() * Math.PI * 2);
     const wave = (k: number, f: number) => Math.sin(run * f + phases[k]);
     const taper = Math.min(1, run / L.taper);
-    const half = (width / 2) * (1 + L.widthWander * (0.7 * wave(0, 1.7) + 0.3 * wave(1, 4.3))) * taper;
+    // Torn ruts narrow in at their start; a sand track keeps the tyre's width and fades in instead.
+    const half = (width / 2) * (1 + L.widthWander * (0.7 * wave(0, 1.7) + 0.3 * wave(1, 4.3))) * (L.sand ? 1 : taper);
     const lipHeight = (k: number) => L.rutDepth * Math.max(0.1, 1 + L.depthWander * (0.6 * wave(k, 1.3) + 0.4 * wave(k + 1, 3.1))) * taper;
     const lip = Math.max(S.minLip, half * S.lip) * taper;
     const ragged = () => 1 + (Math.random() - 0.5) * 2 * L.rutRagged;
@@ -283,11 +288,11 @@ export class GroundScars {
     // fade's outer edge, all on the ground: see SAND_TRACKS).
     const T = L.sand;
     const offsets: [number, number][] = T ? [
-      [half + T.fade * taper, 0],
+      [half + T.fade, 0],
       [half, 0],
       [0, 0],
       [-half, 0],
-      [-half - T.fade * taper, 0],
+      [-half - T.fade, 0],
     ] : [
       [(half + S.wall * taper + lip) * ragged(), -S.lift],
       [(half + S.wall * taper + lip * 0.3) * ragged(), lipHeight(2)],
@@ -303,6 +308,7 @@ export class GroundScars {
       points: offsets.map(([out, up]) => this.onGround(at.clone().addScaledVector(_side, out), up + raise)),
       turf: this.grassColour(at.x, at.z, new THREE.Color()),
       depth,
+      alpha: L.sand ? taper : 1,
     };
     this.ruts.set(key, { last: station, run, phases, raise });
     if (!rut) return false;
@@ -321,10 +327,12 @@ export class GroundScars {
       const leftTo = _leanLeftTo.copy(_side).multiplyScalar(-this.trackLean(depth));
       const rightTo = _leanRightTo.copy(_side).multiplyScalar(this.trackLean(depth));
       // The fades go clear at their outer edge: over another track they let it show through.
-      this.blendQuad([a, b, B, A], [turf, pressed, pressedTo, turf], [null, left, leftTo, null], [0, 1, 1, 0]);
-      this.blendQuad([b, c, C, B], [pressed, pressed, pressedTo, pressedTo], [left, left, leftTo, leftTo], [1, 1, 1, 1]);
-      this.blendQuad([c, d, D, C], [pressed, pressed, pressedTo, pressedTo], [right, right, rightTo, rightTo], [1, 1, 1, 1]);
-      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressedTo], [right, null, null, rightTo], [1, 0, 0, 1]);
+      const o = rut.last.alpha;
+      const O = station.alpha;
+      this.blendQuad([a, b, B, A], [turf, pressed, pressedTo, turf], [null, left, leftTo, null], [0, o, O, 0]);
+      this.blendQuad([b, c, C, B], [pressed, pressed, pressedTo, pressedTo], [left, left, leftTo, leftTo], [o, o, O, O]);
+      this.blendQuad([c, d, D, C], [pressed, pressed, pressedTo, pressedTo], [right, right, rightTo, rightTo], [o, o, O, O]);
+      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressedTo], [right, null, null, rightTo], [o, 0, 0, O]);
       return true;
     }
     this.quad(a, b, B, A, this.turf(turf));
@@ -350,28 +358,30 @@ export class GroundScars {
     return this.ruts.has(key);
   }
 
-  /** Ends a rut in a point a taper's length on, where the tyre lifted out of it. */
+  /** Ends a rut where the tyre lifted out of it: a torn rut in a point a taper's length on, a sand track fading out. */
   private endRut(key: object, rut: Rut): void {
     this.ruts.delete(key);
-    const { at, dir, points, turf, depth } = rut.last;
+    const { at, dir, points, turf, depth, alpha } = rut.last;
     // A rut that never got past its start has nothing to close.
     if (rut.run === 0) return;
     const L = this.look;
-    const tip = this.onGround(at.clone().addScaledVector(dir, L.taper * 0.5), -SCARS.lift);
     const [a, b, c, d, e, f] = points;
     if (L.sand) {
+      // Carried on `endFade` m at its full width, fading out to nothing.
+      const [A, B, C, D, E] = points.map((p) => this.onGround(p.clone().addScaledVector(dir, L.sand!.endFade), 0));
       const pressed = this.pressedShade(turf, depth, 0, _pressed);
       const lean = this.trackLean(depth);
       _side.crossVectors(UP, dir);
       const left = _leanLeft.copy(_side).multiplyScalar(-lean);
       const right = _leanRight.copy(_side).multiplyScalar(lean);
-      // The end fades out to its tip.
-      this.blendTriangle([a, b, tip], [turf, pressed, turf], [null, left, null], [0, 1, 0]);
-      this.blendTriangle([b, c, tip], [pressed, pressed, turf], [left, left, null], [1, 1, 0]);
-      this.blendTriangle([c, d, tip], [pressed, pressed, turf], [right, right, null], [1, 1, 0]);
-      this.blendTriangle([d, e, tip], [pressed, turf, turf], [right, null, null], [1, 0, 0]);
+      const o = alpha;
+      this.blendQuad([a, b, B, A], [turf, pressed, pressed, turf], [null, left, left, null], [0, o, 0, 0]);
+      this.blendQuad([b, c, C, B], [pressed, pressed, pressed, pressed], [left, left, left, left], [o, o, 0, 0]);
+      this.blendQuad([c, d, D, C], [pressed, pressed, pressed, pressed], [right, right, right, right], [o, o, 0, 0]);
+      this.blendQuad([d, e, E, D], [pressed, turf, turf, pressed], [right, null, null, right], [o, 0, 0, 0]);
       return;
     }
+    const tip = this.onGround(at.clone().addScaledVector(dir, L.taper * 0.5), -SCARS.lift);
     this.triangle(a, b, tip, this.turf(turf));
     this.triangle(b, c, tip, this.soilShade(0.8));
     this.triangle(c, d, tip, this.soilShade(SCARS.floorShade));
