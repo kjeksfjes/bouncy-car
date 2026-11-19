@@ -16,7 +16,10 @@ import { SUN_DIR } from './stage';
 
 /** Feel values for all the feedback effects. */
 const JUICE = {
-  /** Only cars this close to the camera throw particles (m). */
+  /**
+   * Other cars throw particles and leave tracks only this close to the camera (m); the player's car
+   * always does, however far the camera is (the map, photo or helicopter view).
+   */
   effectRange: 120,
   /**
    * A boulder under snow (where the ground round it is snow): a hit throws `buriedRockSnow` puffs
@@ -305,7 +308,7 @@ export class Juice implements CarEvents {
   update(dt: number, cars: readonly Car[], halfHeight: number): void {
     this.time += dt;
     for (const car of cars) {
-      if (car.position.distanceTo(this.camera.position) > JUICE.effectRange) continue;
+      if (!this.inRange(car)) continue;
       this.tyreSpray(dt, car);
       this.carSnow.update(dt, car, car.model.pieces, car.model.root, car.velocity, car.tyreGround.snow, this.field.biome.warmth(car.position.z), this.snowfall);
       this.scrape(dt, car);
@@ -327,7 +330,7 @@ export class Juice implements CarEvents {
    * it has drifted `JUICE.puffClear` m past touching, so no flat sprite cuts through the paint.
    */
   private clearOfCars(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
-    const near = cars.filter((c) => c.position.distanceTo(this.camera.position) < JUICE.effectRange);
+    const near = cars.filter((c) => this.inRange(c));
     const toLocal = near.map((c) => new THREE.Matrix4().copy(c.model.root.matrixWorld).invert());
     const boxes = near.map((c) => this.bodyBox(c));
     return (x, y, z, radius) => {
@@ -366,7 +369,7 @@ export class Juice implements CarEvents {
   impact(car: Car, at: THREE.Vector3, severity: number, surface: ContactSurface): void {
     // A hit into snow packs it on round the hit.
     if (surface === 'ground' && !this.isHard(at) && this.groundAt(at).snow > 0.5) this.carSnow.hit(car, car.model.pieces, car.model.root, at, severity);
-    if (this.near(at)) {
+    if (this.inRange(car)) {
       const k = Math.min(1, severity / 12);
       if (surface === 'metal' || surface === 'rock' || (surface === 'ground' && this.isHard(at))) {
         this.burstSparks(at, car.velocity, JUICE.hitSparks + Math.round(JUICE.hitSparksPerSeverity * severity));
@@ -407,7 +410,7 @@ export class Juice implements CarEvents {
   clank(): void {}
 
   land(car: Car, _at: THREE.Vector3, strength: number): void {
-    if (this.near(car.position)) {
+    if (this.inRange(car)) {
       for (const tyre of car.tyres) {
         if (!tyre.attached || !tyre.grounded || this.isRock(tyre.contact)) continue;
         if (this.groundAt(tyre.contact).sand > 0.5) this.splashSand(tyre.contact, car.velocity, strength);
@@ -784,6 +787,11 @@ export class Juice implements CarEvents {
 
   private near(at: THREE.Vector3): boolean {
     return at.distanceTo(this.camera.position) < JUICE.effectRange;
+  }
+
+  /** Whether `car` makes its effects (see JUICE.effectRange). */
+  private inRange(car: Car): boolean {
+    return this.isPlayer(car) || this.near(car.position);
   }
 }
 
