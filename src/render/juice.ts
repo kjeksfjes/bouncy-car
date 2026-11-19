@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { GRAVITY } from '../constants';
 import type { Car, CarEvents, ContactSurface, Grind } from '../vehicle/car';
 import { SnowCover } from '../vehicle/snowCover';
-import type { GroundMix } from '../world/biome';
+import { DESERT_WIND, type GroundMix } from '../world/biome';
 import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
-import { GroundScars, SAND_TRACKS } from './groundScars';
+import { GroundScars, SAND_SPLATS, SAND_TRACKS, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
@@ -67,7 +68,68 @@ const JUICE = {
     alpha: 0.9,
     grains: 0.2,
     dust: 0.15,
+    /** On firm sand the tyres throw this share of the spray (coarse sand is loose sand's; see plume). */
+    firmSpray: 0.5,
+    /**
+     * The dust plume: firm desert ground holds fine dust (loose dune sand has had its dust blown
+     * away), so a car on it raises a long, dense tube of dust behind it, from about its own size at
+     * the rear wheels, swelling as it falls behind and hanging along the way it drove for many
+     * seconds before thinning away. Puffs leave from between the rear wheels (on sand, on the
+     * ground), `perMetre` per m driven on firm sand: the plume is full up to softness `soft[0]`
+     * (Car.sandSoft) and fades to loose sand's faint trace by `soft[1]`, `loose` as many puffs at
+     * `looseAlpha` of the opacity; eased in from `from[0]` to `from[1]` m/s. A puff starts `size` m across, `lift` m up, carried
+     * along at `carry` of the car's velocity, rising `up` m/s and `spread` m/s to the sides; it
+     * grows `grow` m/s and lives `life` s, at `alpha` for `hold` of it, then thins away; slowed by
+     * the air (`drag`, 1/s) toward the wind (`wind` m/s along DESERT_WIND), not falling (`gravity`,
+     * of g). Its colour is the ground's dust, each puff `shade` (min..max) of it, lit `light`
+     * lighter at its top and darker underneath, with a body `firm` of the way to solid (see
+     * ParticleOptions): billows in light and shade.
+     */
+    plume: {
+      perMetre: 1.5,
+      soft: [0.15, 0.4] as const,
+      loose: 0.15,
+      looseAlpha: 0.35,
+      from: [2, 8] as const,
+      size: [1.8, 2.6] as const,
+      lift: 0.8,
+      carry: 0.1,
+      up: [1, 2.5] as const,
+      spread: 0.6,
+      grow: [0.8, 1.2] as const,
+      life: [10, 14] as const,
+      alpha: 0.75,
+      hold: 0.35,
+      drag: 0.8,
+      wind: 0.3,
+      gravity: 0,
+      shade: [0.85, 1.05] as const,
+      light: 0.18,
+      firm: 0.35,
+    },
     splash: { count: 10, perSpeed: 2.5, max: 45, out: [0.25, 0.6] as const, up: [0.3, 0.7] as const },
+    /**
+     * Sand a slide throws (the wall, see `wall`) settles where it lands: now and then (`chance` of
+     * the wall's particles) one is followed through the air (as the sand pool flies it: `gravity`
+     * of g, `drag` 1/s) to where it comes down, and leaves a splat there (see GroundScars.splat):
+     * `length` m along the way it flew, longer by `skid` per m/s it was going, `width` of that
+     * across; with `bits` more small ones (`bitSize` of it) scattered `scatter` m round it now and
+     * then (`bitChance`). Big, soft and see-through, they overlap into one sheet of lighter, loose
+     * sand beside the track with an uneven edge, not separate flecks. Not on rock, nor off the sand.
+     */
+    settle: {
+      chance: 0.12,
+      gravity: 1,
+      drag: 0.8,
+      length: [1.2, 3] as const,
+      skid: 0.08,
+      width: [0.4, 0.8] as const,
+      bits: [1, 2] as const,
+      bitChance: 0.15,
+      bitSize: [0.3, 0.5] as const,
+      scatter: 0.8,
+      shape: { spokes: 7, ragged: 0.45, slope: 6, shade: 1.32, opacity: 0.75, core: 0.35 } satisfies SplatShape,
+    },
     /**
      * Thrown sand takes the ground's colour where it's thrown up (particles aren't lit, so that's
      * brightened to about how the sunlit ground looks, paled toward white and warmed toward a richer
@@ -215,12 +277,22 @@ const _light = new THREE.Color();
 const _sandTint = new THREE.Color();
 const _sandGrain = new THREE.Color();
 const _sandDust = new THREE.Color();
+const _plumeTint = new THREE.Color();
+const _land = new THREE.Vector3();
+const _flight = new THREE.Vector3();
 const _side = new THREE.Vector3();
 /** Each tyre's sand emitter key (its fractions carry over apart from its usual spray's). */
 const sandKeys = new WeakMap<object, object>();
 const _sandKey = (tyre: object): object => {
   let key = sandKeys.get(tyre);
   if (!key) sandKeys.set(tyre, (key = {}));
+  return key;
+};
+/** Each tyre's dust plume emitter key (see JUICE.sand.plume). */
+const plumeKeys = new WeakMap<object, object>();
+const _plumeKey = (tyre: object): object => {
+  let key = plumeKeys.get(tyre);
+  if (!key) plumeKeys.set(tyre, (key = {}));
   return key;
 };
 
@@ -255,6 +327,8 @@ export class Juice implements CarEvents {
   private readonly clods: Particles;
   /** Thrown sand: heavy, dense, falling back within a second. */
   private readonly sand: Particles;
+  /** The fine dust firm sand raises, hanging and drifting downwind (see JUICE.sand.plume). */
+  private readonly dust: Particles;
   private readonly sparks: Sparks;
   /** Fractional particles carried between frames, per emitter. */
   private readonly carry = new WeakMap<object, number>();
@@ -263,6 +337,10 @@ export class Juice implements CarEvents {
   private readonly scars: GroundScars;
   /** Tracks pressed into sand, kept apart from the torn turf (they last longer: see SAND_TRACKS). */
   private readonly tracks: GroundScars;
+  /** Sand thrown by slides, settled on the ground (see JUICE.sand.settle). */
+  private readonly splats: GroundScars;
+  /** Thrown sand still in the air: where and when it lands, and the splat it leaves (see settleSand). */
+  private landing: { at: THREE.Vector3; along: THREE.Vector3; length: number; width: number; due: number }[] = [];
   /** Each car's last gouge: where, how wide, and when (see `time`). */
   private readonly lastGouge = new WeakMap<Car, { at: THREE.Vector3; radius: number; time: number }>();
   /** Each tyre's slip (m/s), slip angle (°) and locked skid (m/s), held over JUICE.tearHold. */
@@ -294,10 +372,33 @@ export class Juice implements CarEvents {
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       SAND_TRACKS,
     );
+    this.splats = new GroundScars(
+      scene,
+      surfaceHeight,
+      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      SAND_SPLATS,
+    );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5 });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
     this.sand = new Particles(scene, field, { capacity: 3000, blending: THREE.NormalBlending, gravity: 1, drag: 0.8 });
+    const P = JUICE.sand.plume;
+    this.dust = new Particles(scene, field, {
+      capacity: 3000,
+      blending: THREE.NormalBlending,
+      gravity: P.gravity,
+      drag: P.drag,
+      hold: P.hold,
+      shade: P.light,
+      firm: P.firm,
+      quads: true,
+      // After the engine smoke (Smoke's puffs, renderOrder 11): the plume trails behind the car,
+      // between the chase camera and the smoke, so it should cover it; a smoking car seen from in
+      // front of its plume shows the plume over its smoke instead (one cloud can't be sorted against
+      // single puffs). Before the falling snow's near flakes (12).
+      renderOrder: 11.5,
+      wind: new THREE.Vector3(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(P.wind),
+    });
     this.sparks = new Sparks(scene, field, 1500);
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
   }
@@ -310,14 +411,19 @@ export class Juice implements CarEvents {
     for (const car of cars) {
       if (!this.inRange(car)) continue;
       this.tyreSpray(dt, car);
+      this.sandPlume(dt, car);
       this.carSnow.update(dt, car, car.model.pieces, car.model.root, car.velocity, car.tyreGround.snow, this.field.biome.warmth(car.position.z), this.snowfall);
       this.scrape(dt, car);
       this.tear(dt, car);
     }
     this.scars.update();
     this.tracks.update();
+    this.laySplats();
+    this.splats.update();
     this.snow.update(dt, halfHeight);
-    this.powder.update(dt, halfHeight, this.clearOfCars(cars));
+    const clear = this.clearOfCars(cars);
+    this.powder.update(dt, halfHeight, clear);
+    this.dust.update(dt, halfHeight, clear);
     this.ice.update(dt);
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
@@ -609,7 +715,8 @@ export class Juice implements CarEvents {
    */
   private sandSpray(car: Car, tyre: Car['tyres'][number], n: number): void {
     const S = JUICE.sand;
-    const count = this.take(_sandKey(tyre), n * S.rate * (tyre.driven ? 1 : S.undriven));
+    const firm = S.firmSpray + (1 - S.firmSpray) * car.sandSoft;
+    const count = this.take(_sandKey(tyre), n * S.rate * firm * (tyre.driven ? 1 : S.undriven));
     if (count === 0) return;
     _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     _fwd.y = 0;
@@ -624,11 +731,84 @@ export class Juice implements CarEvents {
     this.sandTint(tyre.contact);
     for (let i = 0; i < count; i++) {
       _v.copy(car.velocity).addScaledVector(_fwd, -speed * between(S.back) * Math.sign(car.forwardSpeed || 1));
-      if (drift > S.wallFrom && Math.random() < 0.5) _v.addScaledVector(_side, drift * between(S.wall));
+      const wall = drift > S.wallFrom && Math.random() < 0.5;
+      if (wall) _v.addScaledVector(_side, drift * between(S.wall));
       _v.x += (Math.random() - 0.5) * 2 * S.spread;
       _v.z += (Math.random() - 0.5) * 2 * S.spread;
       _v.y += between(S.up);
       this.emitSand(_p, _v, 1);
+      if (wall && Math.random() < S.settle.chance) this.settleSand(_p, _v);
+    }
+  }
+
+  /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there (see JUICE.sand.settle). */
+  private settleSand(from: THREE.Vector3, velocity: THREE.Vector3): void {
+    const D = JUICE.sand.settle;
+    const step = 0.04;
+    _land.copy(from);
+    _flight.copy(velocity);
+    let flying = 0;
+    for (let i = 0; i < 100; i++) {
+      _flight.y -= GRAVITY * D.gravity * step;
+      _flight.multiplyScalar(Math.max(0, 1 - D.drag * step));
+      _land.addScaledVector(_flight, step);
+      flying += step;
+      if (_land.y <= this.field.quickHeight(_land.x, _land.z)) break;
+    }
+    if (this.isRock(_land) || this.groundAt(_land).sand <= 0.5) return;
+    // Laid when the sand gets there, not when it's thrown.
+    const due = this.time + flying;
+    const along = new THREE.Vector3(_flight.x, 0, _flight.z);
+    const going = along.length();
+    const length = between(D.length) * (1 + D.skid * going);
+    this.landing.push({ at: _land.clone(), along, length, width: length * between(D.width), due });
+    if (Math.random() >= D.bitChance) return;
+    const bits = Math.round(between(D.bits));
+    for (let i = 0; i < bits; i++) {
+      const size = length * between(D.bitSize);
+      const at = new THREE.Vector3(_land.x + (Math.random() - 0.5) * 2 * D.scatter, 0, _land.z + (Math.random() - 0.5) * 2 * D.scatter);
+      this.landing.push({ at, along, length: size, width: size * between(D.width), due });
+    }
+  }
+
+  /** Lays the splats whose sand has landed by now (see settleSand). */
+  private laySplats(): void {
+    if (this.landing.length === 0) return;
+    const shape = JUICE.sand.settle.shape;
+    this.landing = this.landing.filter((s) => {
+      if (s.due > this.time) return true;
+      this.splats.splat(s.at, s.along, s.length, s.width, shape);
+      return false;
+    });
+  }
+
+  /** The dust plume a car raises on firm sand, from between its rear wheels (see JUICE.sand.plume). */
+  private sandPlume(dt: number, car: Car): void {
+    const P = JUICE.sand.plume;
+    const speed = Math.abs(car.forwardSpeed);
+    const pace = THREE.MathUtils.smoothstep(speed, P.from[0], P.from[1]);
+    if (pace <= 0 || car.tyreGround.sand <= 0) return;
+    // 1 on firm sand .. 0 on loose (see P.soft).
+    const firm = 1 - THREE.MathUtils.smoothstep(car.sandSoft, P.soft[0], P.soft[1]);
+    const rate = P.loose + (1 - P.loose) * firm;
+    const alpha = P.alpha * (P.looseAlpha + (1 - P.looseAlpha) * firm);
+    const n = this.take(_plumeKey(car), P.perMetre * speed * dt * pace * rate);
+    if (n === 0) return;
+    const rear = car.tyres.filter((t) => !t.front && t.attached && t.grounded && !this.isRock(t.contact) && this.groundAt(t.contact).sand > 0.5);
+    if (rear.length === 0) return;
+    for (let i = 0; i < n; i++) {
+      // Anywhere across the rear: between the two rear wheels when both are down.
+      const from = rear[i % rear.length].contact;
+      const to = rear[(i + 1) % rear.length].contact;
+      _p.lerpVectors(from, to, Math.random());
+      this.sandTint(_p);
+      _plumeTint.copy(_sandDust).multiplyScalar(between(P.shade));
+      _p.y += P.lift;
+      _v.copy(car.velocity).multiplyScalar(P.carry);
+      _v.x += (Math.random() - 0.5) * 2 * P.spread;
+      _v.z += (Math.random() - 0.5) * 2 * P.spread;
+      _v.y += between(P.up);
+      this.dust.emit({ position: _p, velocity: _v, size: between(P.size), grow: between(P.grow), life: between(P.life), color: _plumeTint, alpha });
     }
   }
 

@@ -10,6 +10,30 @@ export interface ParticleOptions {
   gravity: number;
   /** Air drag (1/s): high for powder snow, low for sparks. */
   drag: number;
+  /** The air they drift with (m/s): drag pulls them toward it rather than to a stop. */
+  wind?: THREE.Vector3;
+  /**
+   * Share of their life they stay fully opaque before fading out, eased in and out so they thin
+   * away gently to nothing (without it they fade all along).
+   */
+  hold?: number;
+  /**
+   * Billows: each puff lit `shade` lighter at its top and as much darker at its bottom (they're
+   * unlit otherwise: a lit top and shaded underside makes a round puff), and `firm` (0..1) of the
+   * way to a solid body with only a soft rim (else soft from the middle out: overlapping, they
+   * melt into an even haze). A fading puff loses its body as it thins (under half opaque), so it
+   * dissolves rather than fading as a blob.
+   */
+  shade?: number;
+  firm?: number;
+  /**
+   * Drawn as camera-facing quads instead of points: a GPU draws a point only up to a fixed size in
+   * pixels, so big puffs near the camera (a dust plume swelling to metres across) stop growing on
+   * screen. Quads cost a little more per particle.
+   */
+  quads?: boolean;
+  /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
+  renderOrder?: number;
 }
 
 export interface Emission {
@@ -22,6 +46,9 @@ export interface Emission {
   color: THREE.Color;
   alpha: number;
 }
+
+/** When particles are drawn among the see-through things (see the constructor). */
+const PARTICLES_ORDER = 1;
 
 const VERTEX = /* glsl */ `
   attribute float size;
@@ -41,15 +68,46 @@ const VERTEX = /* glsl */ `
     #include <fog_vertex>
   }`;
 
+/** For `quads`: one camera-facing square per particle, `size` m across round its centre. */
+const QUAD_VERTEX = /* glsl */ `
+  attribute vec3 center;
+  attribute float size;
+  attribute float alpha;
+  attribute vec3 tint;
+  varying float vAlpha;
+  varying vec3 vTint;
+  varying vec2 vCoord;
+  #include <fog_pars_vertex>
+  void main() {
+    vAlpha = alpha;
+    vTint = tint;
+    // As gl_PointCoord: 0..1 across, y from the top down.
+    vCoord = vec2(position.x + 0.5, 0.5 - position.y);
+    vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    mvPosition.xy += position.xy * size;
+    gl_Position = projectionMatrix * mvPosition;
+    #include <fog_vertex>
+  }`;
+
 const FRAGMENT = /* glsl */ `
+  #ifdef QUADS
+  varying vec2 vCoord;
+  #define COORD vCoord
+  #else
+  #define COORD gl_PointCoord
+  #endif
   uniform sampler2D map;
+  uniform float shade;
+  uniform float firm;
   varying float vAlpha;
   varying vec3 vTint;
   #include <fog_pars_fragment>
   void main() {
-    float a = texture2D(map, gl_PointCoord).a * vAlpha;
+    float a = texture2D(map, COORD).a;
+    a = mix(a, smoothstep(0.0, 0.5, a), firm * smoothstep(0.0, 0.5, vAlpha)) * vAlpha;
     if (a < 0.01) discard;
-    gl_FragColor = vec4(vTint, a);
+    // COORD.y runs from the sprite's top (0) to its bottom (1).
+    gl_FragColor = vec4(vTint * (1.0 + shade * (1.0 - 2.0 * COORD.y)), a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -70,8 +128,10 @@ export class Particles {
   private readonly alpha: Float32Array;
   private readonly baseAlpha: Float32Array;
   private readonly tint: Float32Array;
-  private readonly geometry = new THREE.BufferGeometry();
+  private readonly geometry: THREE.BufferGeometry | THREE.InstancedBufferGeometry;
   private readonly material: THREE.ShaderMaterial;
+  /** The attribute the particles' positions go in: `position` for points, `center` for quads. */
+  private readonly positionName: string;
 
   constructor(
     scene: THREE.Scene,
@@ -88,20 +148,33 @@ export class Particles {
     this.alpha = new Float32Array(n);
     this.baseAlpha = new Float32Array(n);
     this.tint = new Float32Array(n * 3);
+    const quads = !!opts.quads;
     const dynamic = (array: Float32Array, size: number) =>
-      new THREE.BufferAttribute(array, size).setUsage(THREE.DynamicDrawUsage);
-    this.geometry.setAttribute('position', dynamic(this.position, 3));
+      (quads ? new THREE.InstancedBufferAttribute(array, size) : new THREE.BufferAttribute(array, size)).setUsage(THREE.DynamicDrawUsage);
+    if (quads) {
+      const geometry = new THREE.InstancedBufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
+      geometry.setIndex([0, 1, 2, 0, 2, 3]);
+      geometry.instanceCount = 0;
+      this.geometry = geometry;
+      this.positionName = 'center';
+    } else {
+      this.geometry = new THREE.BufferGeometry();
+      this.geometry.setDrawRange(0, 0);
+      this.positionName = 'position';
+    }
+    this.geometry.setAttribute(this.positionName, dynamic(this.position, 3));
     this.geometry.setAttribute('size', dynamic(this.size, 1));
     this.geometry.setAttribute('alpha', dynamic(this.alpha, 1));
     this.geometry.setAttribute('tint', dynamic(this.tint, 3));
-    this.geometry.setDrawRange(0, 0);
 
     this.material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX,
+      defines: quads ? { QUADS: '' } : {},
+      vertexShader: quads ? QUAD_VERTEX : VERTEX,
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { map: { value: null }, halfHeight: { value: 400 } },
+        { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 } },
       ]),
       fog: true,
       transparent: true,
@@ -109,9 +182,14 @@ export class Particles {
       blending: opts.blending,
     });
     this.material.uniforms.map.value = softDotTexture();
-    const points = new THREE.Points(this.geometry, this.material);
-    points.frustumCulled = false;
-    scene.add(points);
+    const object = quads ? new THREE.Mesh(this.geometry, this.material) : new THREE.Points(this.geometry, this.material);
+    object.frustumCulled = false;
+    // After the other see-through things, the cars' glass above all: they're sorted by their
+    // object's origin, which for one cloud of particles lies at the world's middle, so they would
+    // count as furthest and go first, and glass in the cloud would be drawn over it. Glass keeps
+    // its depth, so particles behind it stay hidden. Before the falling snow (renderOrder 10).
+    object.renderOrder = opts.renderOrder ?? PARTICLES_ORDER;
+    scene.add(object);
   }
 
   emit(e: Emission): void {
@@ -136,6 +214,8 @@ export class Particles {
     this.material.uniforms.halfHeight.value = halfHeight;
     const g = GRAVITY * this.opts.gravity * dt;
     const keep = Math.max(0, 1 - this.opts.drag * dt);
+    const wind = this.opts.wind;
+    const hold = this.opts.hold;
     let i = 0;
     while (i < this.count) {
       this.age[i] += dt;
@@ -146,7 +226,8 @@ export class Particles {
       const o = i * 3;
       this.velocity[o + 1] -= g;
       for (let k = 0; k < 3; k++) {
-        this.velocity[o + k] *= keep;
+        const air = wind ? wind.getComponent(k) : 0;
+        this.velocity[o + k] = air + (this.velocity[o + k] - air) * keep;
         this.position[o + k] += this.velocity[o + k] * dt;
       }
       // Settle on the snow instead of falling through it.
@@ -159,12 +240,14 @@ export class Particles {
       }
       this.size[i] += this.grow[i] * dt;
       const t = this.age[i] / this.life[i];
-      this.alpha[i] = this.baseAlpha[i] * (1 - t) * Math.min(1, t * 10 + 0.3);
+      const fade = hold === undefined ? 1 - t : 1 - THREE.MathUtils.smoothstep(t, hold, 1);
+      this.alpha[i] = this.baseAlpha[i] * fade * Math.min(1, t * 10 + 0.3);
       if (clear) this.alpha[i] *= clear(this.position[o], this.position[o + 1], this.position[o + 2], this.size[i] / 2);
       i++;
     }
-    this.geometry.setDrawRange(0, this.count);
-    for (const name of ['position', 'size', 'alpha', 'tint']) this.geometry.getAttribute(name).needsUpdate = true;
+    if (this.geometry instanceof THREE.InstancedBufferGeometry) this.geometry.instanceCount = this.count;
+    else this.geometry.setDrawRange(0, this.count);
+    for (const name of [this.positionName, 'size', 'alpha', 'tint']) this.geometry.getAttribute(name).needsUpdate = true;
   }
 
   /** Removes particle i by moving the last live particle into its slot. */

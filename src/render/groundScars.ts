@@ -136,6 +136,28 @@ const _leanRightTo = new THREE.Vector3();
 const _pressedTo = new THREE.Color();
 const _leant = new THREE.Vector3();
 const _pressed = new THREE.Color();
+const _heap = new THREE.Color();
+const _ground = new THREE.Color();
+
+/**
+ * Sand thrown by a sliding tyre, settled where it landed (see GroundScars.splat): its own ring, as
+ * the tracks' (smooth shading, see-through edges). Only `capacity` matters for it.
+ */
+export const SAND_SPLATS: ScarLook = { ...SAND_TRACKS, capacity: 150_000 };
+
+/** How a splat is shaped (see GroundScars.splat). */
+export interface SplatShape {
+  /** Outline points round it; each `ragged` (±, share) further in or out, smoothed with its neighbours. */
+  spokes: number;
+  ragged: number;
+  /** Its sides lean this steep (°) for the light: a low heap, lit on the sun's side. */
+  slope: number;
+  /** Its colour, against the ground's: a little lighter, loose sand. */
+  shade: number;
+  /** Its middle's opacity, out to `core` of the way to its edge; from there it fades out. */
+  opacity: number;
+  core: number;
+}
 
 /**
  * Scars in the ground where the car tore up the turf: a heavy hit leaves a gouge (a hollow of
@@ -351,6 +373,50 @@ export class GroundScars {
   /** A sand track's colour at this depth: the ground's, darkened by `shade` (± `wander`) at full depth. */
   private pressedShade(turf: THREE.Color, depth: number, wander: number, out: THREE.Color): THREE.Color {
     return out.copy(turf).multiplyScalar(1 - (1 - this.look.sand!.shade - wander) * depth);
+  }
+
+  /**
+   * Sand landed at `at`: an uneven low heap `length` m along `along` (the way it was flying: it
+   * skids and smears out that way) and `width` m across, its outline ragged, so no two alike and
+   * none round. Coloured from the ground there; the middle opaque, fading out to its edge.
+   */
+  splat(at: THREE.Vector3, along: THREE.Vector3, length: number, width: number, shape: SplatShape): void {
+    _dir.set(along.x, 0, along.z);
+    if (_dir.lengthSq() < 1e-6) _dir.set(Math.cos(Math.random() * 6.3), 0, Math.sin(Math.random() * 6.3));
+    _dir.normalize();
+    _side.crossVectors(UP, _dir);
+    const n = shape.spokes;
+    const raw = Array.from({ length: n }, () => 1 + (Math.random() - 0.5) * 2 * shape.ragged);
+    const reach = raw.map((r, k) => (raw[(k + n - 1) % n] + 2 * r + raw[(k + 1) % n]) / 4);
+    // Lopsided: the front (where it skidded to) runs out further than the back.
+    const front = 1 + Math.random() * 0.6;
+    const lean = Math.tan((shape.slope * Math.PI) / 180);
+    const ground = this.grassColour(at.x, at.z, _ground);
+    const heap = _heap.copy(ground).multiplyScalar(shape.shade);
+    const middle = this.onGround(at.clone(), 0);
+    const inner: THREE.Vector3[] = [];
+    const outer: THREE.Vector3[] = [];
+    const leans: THREE.Vector3[] = [];
+    const spin = Math.random() * 2 * Math.PI;
+    for (let k = 0; k < n; k++) {
+      const angle = spin + ((k + (Math.random() - 0.5) * 0.5) / n) * 2 * Math.PI;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const fore = ((c * length) / 2) * (c > 0 ? front : 1) * reach[k];
+      const across = ((s * width) / 2) * reach[k];
+      const point = (share: number) =>
+        this.onGround(at.clone().addScaledVector(_dir, fore * share).addScaledVector(_side, across * share), 0);
+      inner.push(point(shape.core));
+      outer.push(point(1));
+      // Leaning out from the middle: the heap's side.
+      leans.push(new THREE.Vector3().addScaledVector(_dir, fore).addScaledVector(_side, across).setY(0).normalize().multiplyScalar(lean));
+    }
+    const o = shape.opacity;
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      this.blendTriangle([middle, inner[k], inner[j]], [heap, heap, heap], [null, leans[k], leans[j]], [o, o, o]);
+      this.blendQuad([inner[k], outer[k], outer[j], inner[j]], [heap, ground, ground, heap], [leans[k], leans[k], leans[j], leans[j]], [o, 0, 0, o]);
+    }
   }
 
   /** Whether the rut `key` is under way. */
