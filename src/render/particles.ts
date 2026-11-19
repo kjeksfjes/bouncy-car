@@ -21,17 +21,32 @@ export interface ParticleOptions {
    * Billows: each puff lit `shade` lighter at its top and as much darker at its bottom (they're
    * unlit otherwise: a lit top and shaded underside makes a round puff), and `firm` (0..1) of the
    * way to a solid body with only a soft rim (else soft from the middle out: overlapping, they
-   * melt into an even haze). A fading puff loses its body as it thins (under half opaque), so it
-   * dissolves rather than fading as a blob.
+   * melt into an even haze). With `dissolve`, a fading puff loses its body, its light and shade
+   * and its rounded middle as it thins (under half opaque): it turns into an even haze rather than
+   * fading as a puff.
    */
   shade?: number;
   firm?: number;
+  dissolve?: boolean;
   /**
    * Drawn as camera-facing quads instead of points: a GPU draws a point only up to a fixed size in
    * pixels, so big puffs near the camera (a dust plume swelling to metres across) stop growing on
    * screen. Quads cost a little more per particle.
    */
   quads?: boolean;
+  /**
+   * Older ones spread faster: growth × (1 + `swell` × age in s), so a puff keeps its size near where
+   * it started and later widens out into a thin haze.
+   */
+  swell?: number;
+  /**
+   * Drawn far to near from the eye given to update, by how far their near side is (their middle's
+   * distance less their radius), so nearer ones cover farther ones (else in the order they came).
+   * By the near side, not the middle: a big puff of haze wrapped round a small dense one is drawn
+   * after it and veils it, as the haze in front of it would, where by their middles the small one
+   * would count as nearer and show over the haze. Costs a sort per frame.
+   */
+  sort?: boolean;
   /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
   renderOrder?: number;
 }
@@ -99,15 +114,20 @@ const FRAGMENT = /* glsl */ `
   uniform sampler2D map;
   uniform float shade;
   uniform float firm;
+  uniform float dissolve;
   varying float vAlpha;
   varying vec3 vTint;
   #include <fog_pars_fragment>
   void main() {
     float a = texture2D(map, COORD).a;
-    a = mix(a, smoothstep(0.0, 0.5, a), firm * smoothstep(0.0, 0.5, vAlpha)) * vAlpha;
+    // How much of a puff it still is: thinning, it turns to haze.
+    float puff = mix(1.0, smoothstep(0.0, 0.5, vAlpha), dissolve);
+    // Haze: no rounded middle, a broad even spread with a long soft edge.
+    float haze = smoothstep(0.0, 0.7, a);
+    a = mix(haze, mix(a, smoothstep(0.0, 0.5, a), firm), puff) * vAlpha;
     if (a < 0.01) discard;
     // COORD.y runs from the sprite's top (0) to its bottom (1).
-    gl_FragColor = vec4(vTint * (1.0 + shade * (1.0 - 2.0 * COORD.y)), a);
+    gl_FragColor = vec4(vTint * (1.0 + shade * puff * (1.0 - 2.0 * COORD.y)), a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -132,6 +152,8 @@ export class Particles {
   private readonly material: THREE.ShaderMaterial;
   /** The attribute the particles' positions go in: `position` for points, `center` for quads. */
   private readonly positionName: string;
+  /** With `sort`: what's drawn, in drawing order (copied from the particles each frame), and the order. */
+  private readonly drawn?: { position: Float32Array; size: Float32Array; alpha: Float32Array; tint: Float32Array; far: Float32Array; order: number[] };
 
   constructor(
     scene: THREE.Scene,
@@ -163,10 +185,21 @@ export class Particles {
       this.geometry.setDrawRange(0, 0);
       this.positionName = 'position';
     }
-    this.geometry.setAttribute(this.positionName, dynamic(this.position, 3));
-    this.geometry.setAttribute('size', dynamic(this.size, 1));
-    this.geometry.setAttribute('alpha', dynamic(this.alpha, 1));
-    this.geometry.setAttribute('tint', dynamic(this.tint, 3));
+    if (opts.sort) {
+      this.drawn = {
+        position: new Float32Array(n * 3),
+        size: new Float32Array(n),
+        alpha: new Float32Array(n),
+        tint: new Float32Array(n * 3),
+        far: new Float32Array(n),
+        order: [],
+      };
+    }
+    const shown = this.drawn ?? { position: this.position, size: this.size, alpha: this.alpha, tint: this.tint };
+    this.geometry.setAttribute(this.positionName, dynamic(shown.position, 3));
+    this.geometry.setAttribute('size', dynamic(shown.size, 1));
+    this.geometry.setAttribute('alpha', dynamic(shown.alpha, 1));
+    this.geometry.setAttribute('tint', dynamic(shown.tint, 3));
 
     this.material = new THREE.ShaderMaterial({
       defines: quads ? { QUADS: '' } : {},
@@ -174,7 +207,7 @@ export class Particles {
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 } },
+        { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 }, dissolve: { value: opts.dissolve ? 1 : 0 } },
       ]),
       fog: true,
       transparent: true,
@@ -209,13 +242,15 @@ export class Particles {
    * @param halfHeight half the drawing-buffer height in pixels (for point sizing)
    * @param clear how clear of solid things a particle at (x, y, z), `radius` m round, is: 0 (into
    *   one) .. 1 (clear); it shows that much. A flat sprite cutting through a solid shows a hard edge.
+   * @param eye where they're seen from, for `sort`
    */
-  update(dt: number, halfHeight: number, clear?: (x: number, y: number, z: number, radius: number) => number): void {
+  update(dt: number, halfHeight: number, clear?: (x: number, y: number, z: number, radius: number) => number, eye?: THREE.Vector3): void {
     this.material.uniforms.halfHeight.value = halfHeight;
     const g = GRAVITY * this.opts.gravity * dt;
     const keep = Math.max(0, 1 - this.opts.drag * dt);
     const wind = this.opts.wind;
     const hold = this.opts.hold;
+    const swell = this.opts.swell ?? 0;
     let i = 0;
     while (i < this.count) {
       this.age[i] += dt;
@@ -238,16 +273,39 @@ export class Particles {
         this.velocity[o + 1] = 0;
         this.velocity[o + 2] *= 0.3;
       }
-      this.size[i] += this.grow[i] * dt;
+      this.size[i] += this.grow[i] * dt * (1 + swell * this.age[i]);
       const t = this.age[i] / this.life[i];
       const fade = hold === undefined ? 1 - t : 1 - THREE.MathUtils.smoothstep(t, hold, 1);
       this.alpha[i] = this.baseAlpha[i] * fade * Math.min(1, t * 10 + 0.3);
       if (clear) this.alpha[i] *= clear(this.position[o], this.position[o + 1], this.position[o + 2], this.size[i] / 2);
       i++;
     }
+    if (this.drawn && eye) this.drawFarToNear(eye);
     if (this.geometry instanceof THREE.InstancedBufferGeometry) this.geometry.instanceCount = this.count;
     else this.geometry.setDrawRange(0, this.count);
     for (const name of [this.positionName, 'size', 'alpha', 'tint']) this.geometry.getAttribute(name).needsUpdate = true;
+  }
+
+  /** Copies the particles into the drawn buffers, the farthest near side from `eye` first (see `sort`). */
+  private drawFarToNear(eye: THREE.Vector3): void {
+    const d = this.drawn!;
+    const order = d.order;
+    order.length = this.count;
+    for (let i = 0; i < this.count; i++) {
+      order[i] = i;
+      const o = i * 3;
+      d.far[i] = Math.hypot(this.position[o] - eye.x, this.position[o + 1] - eye.y, this.position[o + 2] - eye.z) - this.size[i] / 2;
+    }
+    order.sort((a, b) => d.far[b] - d.far[a]);
+    for (let k = 0; k < this.count; k++) {
+      const i = order[k];
+      for (let c = 0; c < 3; c++) {
+        d.position[k * 3 + c] = this.position[i * 3 + c];
+        d.tint[k * 3 + c] = this.tint[i * 3 + c];
+      }
+      d.size[k] = this.size[i];
+      d.alpha[k] = this.alpha[i];
+    }
   }
 
   /** Removes particle i by moving the last live particle into its slot. */

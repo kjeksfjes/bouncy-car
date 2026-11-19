@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GRAVITY } from '../constants';
 import type { Car, CarEvents, ContactSurface, Grind } from '../vehicle/car';
 import { SnowCover } from '../vehicle/snowCover';
-import { DESERT_WIND, type GroundMix } from '../world/biome';
+import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
 import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
@@ -79,7 +79,8 @@ const JUICE = {
      * (Car.sandSoft) and fades to loose sand's faint trace by `soft[1]`, `loose` as many puffs at
      * `looseAlpha` of the opacity; eased in from `from[0]` to `from[1]` m/s. A puff starts `size` m across, `lift` m up, carried
      * along at `carry` of the car's velocity, rising `up` m/s and `spread` m/s to the sides; it
-     * grows `grow` m/s and lives `life` s, at `alpha` for `hold` of it, then thins away; slowed by
+     * grows `grow` m/s, faster as it ages (by `swell`, see ParticleOptions: it widens into a local
+     * haze over where the cars drove), and lives `life` s, at `alpha` for `hold` of it, then thins away; slowed by
      * the air (`drag`, 1/s) toward the wind (`wind` m/s along DESERT_WIND), not falling (`gravity`,
      * of g). Its colour is the ground's dust, each puff `shade` (min..max) of it, lit `light`
      * lighter at its top and darker underneath, with a body `firm` of the way to solid (see
@@ -102,9 +103,10 @@ const JUICE = {
       up: [1, 2.5] as const,
       spread: 0.6,
       grow: [0.8, 1.2] as const,
-      life: [10, 14] as const,
+      swell: 0.2,
+      life: [16, 24] as const,
       alpha: 0.75,
-      hold: 0.35,
+      hold: 0.3,
       drag: 0.8,
       wind: 0.3,
       gravity: 0,
@@ -147,16 +149,13 @@ const JUICE = {
     grainShade: 0.85,
     dustShade: 0.95,
     /**
-     * And it's lit as the ground under it is: brighter on a slope facing the sun, darker and cooler
-     * on one turned from it or in a dune's shadow, against plain level ground. The ground's light is
-     * an `ambient` share from the sky, tinted `sky` (bluish: shade reads grey-olive on sand, not
-     * brown), plus the sun's share × how square it faces the sun; worked out per colour channel.
-     * The extra warmth (`warm`) only goes with the sunlight.
-     */
-    ambient: 0.45,
-    sky: new THREE.Color('#9fb6dc'),
-    /**
-     * In a shadow another dune casts, it gets only the `ambient` share, as the ground does: found by
+     * And it's lit as the ground under it is: brighter on a slope facing the sun, darker on one
+     * turned from it or in a dune's shadow, against plain level ground. In full shade it gets the
+     * desert look's shade light (DESERT_LOOKS' `plume.shade`, per colour channel: the golden look's
+     * shade is warm, red-brown), rising to full light × how square it faces the sun. The extra
+     * warmth (`warm`) only goes with the sunlight.
+     *
+     * In a shadow another dune casts, it gets only the shade light, as the ground does: found by
      * stepping from the spot toward the sun (`shadowStep` m first, each step `shadowGrowth` × the
      * last, out to `shadowReach` m: past the tallest dune's shadow) and seeing whether the ground
      * rises above the line. Not the car's own shadow.
@@ -284,6 +283,8 @@ const _sandTint = new THREE.Color();
 const _sandGrain = new THREE.Color();
 const _sandDust = new THREE.Color();
 const _plumeTint = new THREE.Color();
+const _shadeLight = new THREE.Color();
+const _stoneTint = new THREE.Color();
 const _land = new THREE.Vector3();
 const _flight = new THREE.Vector3();
 const _side = new THREE.Vector3();
@@ -395,6 +396,9 @@ export class Juice implements CarEvents {
       gravity: P.gravity,
       drag: P.drag,
       hold: P.hold,
+      swell: P.swell,
+      dissolve: true,
+      sort: true,
       shade: P.light,
       firm: P.firm,
       quads: true,
@@ -430,7 +434,7 @@ export class Juice implements CarEvents {
     const clear = this.clearOfCars(cars);
     this.powder.update(dt, halfHeight, clear);
     const sight = this.sightClear(cars);
-    this.dust.update(dt, halfHeight, (x, y, z, radius) => clear(x, y, z, radius) * sight(x, y, z, radius));
+    this.dust.update(dt, halfHeight, (x, y, z, radius) => clear(x, y, z, radius) * sight(x, y, z, radius), this.camera.position);
     this.ice.update(dt);
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
@@ -755,12 +759,9 @@ export class Juice implements CarEvents {
   private sightClear(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
     const player = cars.find((c) => this.isPlayer(c));
     if (!player) return () => 1;
-    const P = JUICE.sand.plume;
-    const S = P.sight;
-    // As firm as the plume reckons it (see sandPlume): thinned on firm sand only.
-    const firm = 1 - THREE.MathUtils.smoothstep(player.sandSoft, P.soft[0], P.soft[1]);
-    if (firm <= 0) return () => 1;
-    const keep = 1 - (1 - S.keep) * firm;
+    const S = JUICE.sand.plume.sight;
+    const keep = this.sightKeep(player);
+    if (keep >= 1) return () => 1;
     const from = this.camera.position;
     const ax = from.x;
     const ay = from.y;
@@ -779,6 +780,13 @@ export class Juice implements CarEvents {
       const off = Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) - radius * 2 * S.reach;
       return keep + (1 - keep) * THREE.MathUtils.smoothstep(off, 0, S.corridor);
     };
+  }
+
+  /** How much of the dust in the line of sight to `car` is kept (see JUICE.sand.plume.sight): thinned on firm sand only, as firm as the plume reckons it. */
+  private sightKeep(car: Car): number {
+    const P = JUICE.sand.plume;
+    const firm = 1 - THREE.MathUtils.smoothstep(car.sandSoft, P.soft[0], P.soft[1]);
+    return 1 - (1 - P.sight.keep) * firm;
   }
 
   /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there (see JUICE.sand.settle). */
@@ -877,16 +885,14 @@ export class Juice implements CarEvents {
     f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
     // How much sun falls here against plain level ground (0 in shadow), and the light per channel.
     const sun = this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y;
-    const direct = 1 - S.ambient;
-    const sky = S.sky;
-    _light.setRGB(
-      (S.ambient * sky.r + direct * sun) / (S.ambient * sky.r + direct),
-      (S.ambient * sky.g + direct * sun) / (S.ambient * sky.g + direct),
-      (S.ambient * sky.b + direct * sun) / (S.ambient * sky.b + direct),
-    );
-    // How it's brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
+    // How it's lit, brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
     const P = activeDesertLook().plume;
+    const [sr, sg, sb] = P.shade;
+    _light.setRGB(sr + (1 - sr) * sun, sg + (1 - sg) * sun, sb + (1 - sb) * sun);
     _sandTint.multiplyScalar(P.light).lerp(WHITE, P.pale).lerp(S.ochre, P.warm * Math.min(1, sun)).multiply(_light);
+    // Duller in shade: toward its own grey.
+    const grey = 0.2126 * _sandTint.r + 0.7152 * _sandTint.g + 0.0722 * _sandTint.b;
+    _sandTint.lerp(_shadeLight.setRGB(grey, grey, grey), P.shadeGrey * Math.max(0, 1 - sun));
     _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
   }
@@ -967,7 +973,12 @@ export class Juice implements CarEvents {
       this.sandTint(at);
       this.emitSand(at, velocity, size / 0.25);
     }
-    else r < 0.5 ? clod(COLOR.stoneChip) : powder(COLOR.rockDust, 0.9, 0.5, 0.9);
+    else {
+      // Grey rock, turning to sandstone toward the desert (as the ground's colour does).
+      const dry = this.field.biome.dryness(at.z);
+      if (r < 0.5) clod(_stoneTint.copy(COLOR.stoneChip).lerp(GROUND.sandstoneDark, dry));
+      else powder(_stoneTint.copy(COLOR.rockDust).lerp(GROUND.sandstone, dry), 0.9, 0.5, 0.9);
+    }
   }
 
   /** A hard hit's fan of sparks, carried on with the car and flung wide. */

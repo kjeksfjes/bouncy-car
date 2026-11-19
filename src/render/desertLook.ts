@@ -6,7 +6,10 @@ import { GROUND } from '../world/biome';
  * sun, less and warmer light filling the shade (warm shadows), distant dunes leaning pink-lavender.
  * `previous` is the look before it. What the light's values do: see Stage's DESERT; `plume` is the
  * thrown sand's colour from the ground's (see JUICE.sand: brightened `light`, paled `pale` toward
- * white, warmed `warm` of the way toward JUICE.sand.ochre).
+ * white, warmed `warm` of the way toward JUICE.sand.ochre), and `shade` the light it gets in full
+ * shade, per colour channel as plain multipliers (r, g, b; 1: full sunlight): a touch warm in the
+ * golden look, cooler in the previous one; there it also loses `shadeGrey` of its colour toward
+ * grey (lit by the sky, not the sun, it's duller), less as more sun reaches it.
  */
 export const DESERT_LOOKS = {
   reference: {
@@ -18,7 +21,7 @@ export const DESERT_LOOKS = {
     bounce: '#c98a52',
     sandPale: '#eba55c',
     sandRed: '#dd8644',
-    plume: { light: 1.15, pale: 0.04, warm: 0.2 },
+    plume: { light: 1.15, pale: 0.04, warm: 0.2, shade: [0.45, 0.36, 0.33] as const, shadeGrey: 0.2 },
   },
   previous: {
     sunLight: 1.15,
@@ -29,7 +32,7 @@ export const DESERT_LOOKS = {
     bounce: '#a88b66',
     sandPale: '#e2b06e',
     sandRed: '#cf8a4c',
-    plume: { light: 1.2, pale: 0.08, warm: 0.4 },
+    plume: { light: 1.2, pale: 0.08, warm: 0.4, shade: [0.38, 0.4, 0.45] as const, shadeGrey: 0.2 },
   },
 };
 
