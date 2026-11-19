@@ -157,6 +157,15 @@ export interface SplatShape {
   /** Its middle's opacity, out to `core` of the way to its edge; from there it fades out. */
   opacity: number;
   core: number;
+  /**
+   * A comet: it reaches `head` × half its length back from where it landed and `tail` (min..max) ×
+   * half its length on the way it was flying, the tail narrowing by `narrow` and its opacity
+   * dropping by `fade` toward its tip, so it thins out ahead instead of stopping.
+   */
+  head: number;
+  tail: readonly [number, number];
+  narrow: number;
+  fade: number;
 }
 
 /**
@@ -377,8 +386,9 @@ export class GroundScars {
 
   /**
    * Sand landed at `at`: an uneven low heap `length` m along `along` (the way it was flying: it
-   * skids and smears out that way) and `width` m across, its outline ragged, so no two alike and
-   * none round. Coloured from the ground there; the middle opaque, fading out to its edge.
+   * skids and smears out that way, a comet thinning out ahead: see SplatShape) and `width` m
+   * across, its outline ragged, so no two alike and none round. Coloured from the ground there; the
+   * middle opaque, fading out to its edge.
    */
   splat(at: THREE.Vector3, along: THREE.Vector3, length: number, width: number, shape: SplatShape): void {
     _dir.set(along.x, 0, along.z);
@@ -388,8 +398,8 @@ export class GroundScars {
     const n = shape.spokes;
     const raw = Array.from({ length: n }, () => 1 + (Math.random() - 0.5) * 2 * shape.ragged);
     const reach = raw.map((r, k) => (raw[(k + n - 1) % n] + 2 * r + raw[(k + 1) % n]) / 4);
-    // Lopsided: the front (where it skidded to) runs out further than the back.
-    const front = 1 + Math.random() * 0.6;
+    // A comet: a short head behind where it landed, a long tail where it skidded on to.
+    const tail = shape.tail[0] + Math.random() * (shape.tail[1] - shape.tail[0]);
     const lean = Math.tan((shape.slope * Math.PI) / 180);
     const ground = this.grassColour(at.x, at.z, _ground);
     const heap = _heap.copy(ground).multiplyScalar(shape.shade);
@@ -397,25 +407,28 @@ export class GroundScars {
     const inner: THREE.Vector3[] = [];
     const outer: THREE.Vector3[] = [];
     const leans: THREE.Vector3[] = [];
+    const fades: number[] = [];
     const spin = Math.random() * 2 * Math.PI;
     for (let k = 0; k < n; k++) {
       const angle = spin + ((k + (Math.random() - 0.5) * 0.5) / n) * 2 * Math.PI;
       const c = Math.cos(angle);
       const s = Math.sin(angle);
-      const fore = ((c * length) / 2) * (c > 0 ? front : 1) * reach[k];
-      const across = ((s * width) / 2) * reach[k];
+      const ahead = Math.max(0, c);
+      const fore = ((c * length) / 2) * (c > 0 ? tail : shape.head) * reach[k];
+      const across = ((s * width) / 2) * reach[k] * (1 - shape.narrow * ahead);
       const point = (share: number) =>
         this.onGround(at.clone().addScaledVector(_dir, fore * share).addScaledVector(_side, across * share), 0);
       inner.push(point(shape.core));
       outer.push(point(1));
+      fades.push(1 - shape.fade * ahead);
       // Leaning out from the middle: the heap's side.
       leans.push(new THREE.Vector3().addScaledVector(_dir, fore).addScaledVector(_side, across).setY(0).normalize().multiplyScalar(lean));
     }
     const o = shape.opacity;
     for (let k = 0; k < n; k++) {
       const j = (k + 1) % n;
-      this.blendTriangle([middle, inner[k], inner[j]], [heap, heap, heap], [null, leans[k], leans[j]], [o, o, o]);
-      this.blendQuad([inner[k], outer[k], outer[j], inner[j]], [heap, ground, ground, heap], [leans[k], leans[k], leans[j], leans[j]], [o, 0, 0, o]);
+      this.blendTriangle([middle, inner[k], inner[j]], [heap, heap, heap], [null, leans[k], leans[j]], [o, o * fades[k], o * fades[j]]);
+      this.blendQuad([inner[k], outer[k], outer[j], inner[j]], [heap, ground, ground, heap], [leans[k], leans[k], leans[j], leans[j]], [o * fades[k], 0, 0, o * fades[j]]);
     }
   }
 

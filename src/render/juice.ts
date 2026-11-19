@@ -123,20 +123,35 @@ const JUICE = {
      * `length` m along the way it flew, longer by `skid` per m/s it was going, `width` of that
      * across; with `bits` more small ones (`bitSize` of it) scattered `scatter` m round it now and
      * then (`bitChance`). Big, soft and see-through, they overlap into one sheet of lighter, loose
-     * sand beside the track with an uneven edge, not separate flecks. Not on rock, nor off the sand.
+     * sand beside the track with an uneven edge, not separate flecks. Some of the wall (`fling` of
+     * it) is flung further, `flingBy` × as hard, and leaves fewer and smaller splats in proportion,
+     * so the spray thins out at its edge instead of stopping. Not on rock, nor off the sand.
      */
     settle: {
-      chance: 0.12,
+      chance: 0.09,
       gravity: 1,
       drag: 0.8,
       length: [1.2, 3] as const,
-      skid: 0.08,
+      skid: 0.11,
       width: [0.4, 0.8] as const,
       bits: [1, 2] as const,
       bitChance: 0.15,
       bitSize: [0.3, 0.5] as const,
       scatter: 0.8,
-      shape: { spokes: 7, ragged: 0.45, slope: 6, shade: 1.32, opacity: 0.75, core: 0.35 } satisfies SplatShape,
+      fling: 0.12,
+      flingBy: [1.2, 1.6] as const,
+      shape: {
+        spokes: 9,
+        ragged: 0.45,
+        slope: 6,
+        shade: 1.32,
+        opacity: 0.75,
+        core: 0.35,
+        head: 0.6,
+        tail: [1.3, 2] as const,
+        narrow: 0.4,
+        fade: 0.85,
+      } satisfies SplatShape,
     },
     /**
      * Thrown sand takes the ground's colour where it's thrown up (particles aren't lit, so that's
@@ -743,12 +758,14 @@ export class Juice implements CarEvents {
     for (let i = 0; i < count; i++) {
       _v.copy(car.velocity).addScaledVector(_fwd, -speed * between(S.back) * Math.sign(car.forwardSpeed || 1));
       const wall = drift > S.wallFrom && Math.random() < 0.5;
-      if (wall) _v.addScaledVector(_side, drift * between(S.wall));
+      // Some of it flung further, settling sparser and smaller (see settle.fling).
+      const flung = wall && Math.random() < S.settle.fling ? between(S.settle.flingBy) : 1;
+      if (wall) _v.addScaledVector(_side, drift * between(S.wall) * flung);
       _v.x += (Math.random() - 0.5) * 2 * S.spread;
       _v.z += (Math.random() - 0.5) * 2 * S.spread;
       _v.y += between(S.up);
       this.emitSand(_p, _v, 1);
-      if (wall && Math.random() < S.settle.chance) this.settleSand(_p, _v);
+      if (wall && Math.random() < S.settle.chance / flung) this.settleSand(_p, _v, 1 / flung);
     }
   }
 
@@ -789,8 +806,8 @@ export class Juice implements CarEvents {
     return 1 - (1 - P.sight.keep) * firm;
   }
 
-  /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there (see JUICE.sand.settle). */
-  private settleSand(from: THREE.Vector3, velocity: THREE.Vector3): void {
+  /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there, `scale` × the usual size (see JUICE.sand.settle). */
+  private settleSand(from: THREE.Vector3, velocity: THREE.Vector3, scale = 1): void {
     const D = JUICE.sand.settle;
     const step = 0.04;
     _land.copy(from);
@@ -808,7 +825,7 @@ export class Juice implements CarEvents {
     const due = this.time + flying;
     const along = new THREE.Vector3(_flight.x, 0, _flight.z);
     const going = along.length();
-    const length = between(D.length) * (1 + D.skid * going);
+    const length = between(D.length) * (1 + D.skid * going) * scale;
     this.landing.push({ at: _land.clone(), along, length, width: length * between(D.width), due });
     if (Math.random() >= D.bitChance) return;
     const bits = Math.round(between(D.bits));
