@@ -59,9 +59,11 @@ export class Debris {
     private readonly scene: THREE.Scene,
     private readonly world: RAPIER.World,
     readonly field: TerrainField,
+    /** The drawn ground's height at (x, z) (see Terrain.surfaceHeight), for laying stains on it. */
+    surfaceHeight: (x: number, z: number) => number,
   ) {
     this.shards = new Shards(scene, field);
-    this.fluids = new Fluids(scene, field);
+    this.fluids = new Fluids(scene, surfaceHeight);
   }
 
   /** Compiles the glass shards' shaders in the next render (see Shards.warmUp). */
