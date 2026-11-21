@@ -86,6 +86,8 @@ const JUICE = {
       cloud: { size: 0.025, shade: 0.22, near: [3, 7] as const },
     },
     dust: 0.15,
+    /** Thrown sand come to rest on the ground fades into it over this many s (see ParticleOptions.landFade). */
+    landFade: 0.25,
     /** On firm sand the tyres throw this share of the spray (coarse sand is loose sand's; see plume). */
     firmSpray: 0.5,
     /**
@@ -133,7 +135,8 @@ const JUICE = {
       light: 0.18,
       firm: 0.35,
     },
-    splash: { count: 10, perSpeed: 2.5, max: 45, out: [0.25, 0.6] as const, up: [0.3, 0.7] as const },
+    /** Thrown from `lift` m above the tyre's contact, so the sand doesn't start half sunk in the ground. */
+    splash: { count: 10, perSpeed: 2.5, max: 45, out: [0.25, 0.6] as const, up: [0.3, 0.7] as const, lift: 0.35 },
     /**
      * Sand a slide throws (the wall, see `wall`) settles where it lands: now and then (`chance` of
      * the wall's particles) one is followed through the air (as the sand pool flies it: `gravity`
@@ -248,12 +251,31 @@ const JUICE = {
   sparkLift: 2,
   /** Sparks on a hard hit: a base count plus more per m/s of severity, flung in a wide fan. */
   /**
-   * A hit shaking dust off the car (see DUST_COVER.hit) puffs it out once more than `dustShakeFrom`
-   * came off (summed over the car's vertices): `dustShakePer` puffs per unit, at most `dustShakeMax`.
+   * Dust puffs meeting the ground slide over it, their middle this far above it (m, see
+   * ParticleOptions.glide): small puffs (landings, knocks), and the sand's dust plume (as high as
+   * it starts, see sand.plume.lift).
    */
-  dustShakeFrom: 2,
-  dustShakePer: 1,
-  dustShakeMax: 30,
+  dustGlide: { small: 0.3, plume: 0.8 },
+  /**
+   * A hit shaking dust off the car (see DUST_COVER.hit) puffs it out once more than `from` came off
+   * (summed over the car's vertices): `per` puffs per unit, at most `max`, from all over the car
+   * (anywhere from the hit to its middle, `spread` m either way), billowing as the plume's dust
+   * does (and carried off by a sandstorm's wind with it): `size` m across, growing `grow` m/s,
+   * living `life` s, at `alpha`; thrown `out` m/s every way and `up` m/s up, on 0.3 of the car's
+   * velocity. Few and faint, in all sizes, so they make an uneven cloud, not a ball.
+   */
+  dustShake: {
+    from: 2,
+    per: 0.4,
+    max: 12,
+    spread: 1,
+    size: [0.7, 1.6] as const,
+    grow: [0.8, 1.5] as const,
+    life: [2.5, 4.5] as const,
+    alpha: 0.4,
+    out: 1.5,
+    up: [0.3, 1.2] as const,
+  },
   hitSparks: 15,
   hitSparksPerSeverity: 6,
   /**
@@ -343,6 +365,8 @@ const _sandTint = new THREE.Color();
 const _sandGrain = new THREE.Color();
 const _sandDust = new THREE.Color();
 const _plumeTint = new THREE.Color();
+const _puffTint = new THREE.Color();
+const _splashAt = new THREE.Vector3();
 const _grainV = new THREE.Vector3();
 const _grainTint = new THREE.Color();
 const _shadeLight = new THREE.Color();
@@ -486,7 +510,7 @@ export class Juice implements CarEvents {
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       SAND_SPLATS,
     );
-    this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5 });
+    this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
     this.sand = new Particles(scene, field, {
@@ -494,6 +518,7 @@ export class Juice implements CarEvents {
       blending: THREE.NormalBlending,
       gravity: 1,
       drag: 0.8,
+      landFade: JUICE.sand.landFade,
       grainy: { ...JUICE.sand.grain.cloud, depth: GRAIN_LOOKS[this.grainLook].cloud },
     });
     // Crisp little dots, after the dust plume (11.5) and before the falling snow's near flakes (12).
@@ -525,6 +550,7 @@ export class Juice implements CarEvents {
       // single puffs). Before the falling snow's near flakes (12).
       renderOrder: 11.5,
       wind: this.plumeWind,
+      glide: JUICE.dustGlide.plume,
     });
     this.sparks = new Sparks(scene, field, 1500);
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
@@ -665,9 +691,7 @@ export class Juice implements CarEvents {
     if (surface === 'ground' && !this.isHard(at) && this.groundAt(at).snow > 0.5) this.carSnow.hit(car, car.model.pieces, car.model.root, at, severity);
     // A hard hit shakes dust off the car, as a puff (see DUST_COVER.hit).
     const shaken = this.carDust.hit(car.model.pieces, car.model.root, at, severity, this.lampsOf(car));
-    if (shaken > JUICE.dustShakeFrom && this.inRange(car)) {
-      this.burstDust(at, car.velocity, Math.min(JUICE.dustShakeMax, Math.round(shaken * JUICE.dustShakePer)), 1.2, DUST_PUFF_COLOR);
-    }
+    if (shaken > JUICE.dustShake.from && this.inRange(car)) this.shakeDust(car, at, shaken);
     if (this.inRange(car)) {
       const k = Math.min(1, severity / 12);
       if (surface === 'metal' || surface === 'rock' || (surface === 'ground' && this.isHard(at))) {
@@ -1061,6 +1085,8 @@ export class Juice implements CarEvents {
     const S = JUICE.sand.splash;
     const count = Math.min(S.max, S.count + Math.round(S.perSpeed * strength));
     this.sandTint(at);
+    _splashAt.copy(at);
+    _splashAt.y += S.lift;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const out = strength * between(S.out);
@@ -1068,7 +1094,7 @@ export class Juice implements CarEvents {
       _v.x += Math.cos(a) * out;
       _v.z += Math.sin(a) * out;
       _v.y += 1 + strength * between(S.up);
-      this.emitSand(at, _v, 1.2);
+      this.emitSand(_splashAt, _v, 1.2);
     }
   }
 
@@ -1076,15 +1102,12 @@ export class Juice implements CarEvents {
   private sandTint(at: THREE.Vector3): void {
     const S = JUICE.sand;
     const f = this.field;
-    // The normal over a mesh cell, as the ground's faces are lit.
-    f.normal(at.x, at.z, _n, 1);
+    // The normal over a mesh cell, as the ground's faces are lit (sunAt sets it).
+    const sun = this.sunAt(at);
     f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
-    // How much sun falls here against plain level ground (0 in shadow), and the light per channel.
-    const sun = (this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y) * (1 - this.stormDust);
     // How it's lit, brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
     const P = activeDesertLook().plume;
-    const [sr, sg, sb] = P.shade;
-    _light.setRGB(sr + (1 - sr) * sun, sg + (1 - sg) * sun, sb + (1 - sb) * sun);
+    this.lightAt(sun);
     _sandTint.multiplyScalar(P.light).lerp(WHITE, P.pale).lerp(S.ochre, P.warm * Math.min(1, sun)).multiply(_light);
     // Duller in shade: toward its own grey.
     const grey = 0.2126 * _sandTint.r + 0.7152 * _sandTint.g + 0.0722 * _sandTint.b;
@@ -1093,6 +1116,24 @@ export class Juice implements CarEvents {
     _sandTint.multiplyScalar(1 - STORM_DIM * this.stormDust);
     _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
+  }
+
+  /** How much sun falls at `at` against plain level ground (0 in shadow or under a sandstorm's dust); sets _n to the ground's normal there. */
+  private sunAt(at: THREE.Vector3): number {
+    this.field.normal(at.x, at.z, _n, 1);
+    return (this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y) * (1 - this.stormDust);
+  }
+
+  /** Sets _light to the light per channel on unlit particles with `sun` of the sun (see DESERT_LOOKS' plume shade). */
+  private lightAt(sun: number): void {
+    const [sr, sg, sb] = activeDesertLook().plume.shade;
+    _light.setRGB(sr + (1 - sr) * sun, sg + (1 - sg) * sun, sb + (1 - sb) * sun);
+  }
+
+  /** `colour` (a surface's own, as dust) as particles at `at` show it: lit as the ground is there, dimmed in a sandstorm. */
+  private lit(at: THREE.Vector3, colour: THREE.Color, out: THREE.Color): THREE.Color {
+    this.lightAt(this.sunAt(at));
+    return out.copy(colour).multiply(_light).multiplyScalar(1 - STORM_DIM * this.stormDust);
   }
 
   /** Whether the ground hides the sun from `at` (see JUICE.sand.shadowStep). */
@@ -1154,6 +1195,25 @@ export class Juice implements CarEvents {
       _v.y += Math.random() * spread;
       _v.z += (Math.random() - 0.5) * 2 * spread;
       this.emitGround(pickGround(), at, _v, 0.3);
+    }
+  }
+
+  /** Dust shaken off the car by a hit at `at` (see JUICE.dustShake), `shaken` the amount that came off. */
+  private shakeDust(car: Car, at: THREE.Vector3, shaken: number): void {
+    const S = JUICE.dustShake;
+    const count = Math.min(S.max, Math.round(shaken * S.per));
+    this.lit(at, DUST_PUFF_COLOR, _puffTint);
+    for (let i = 0; i < count; i++) {
+      _p.lerpVectors(at, car.position, Math.random());
+      _p.x += (Math.random() - 0.5) * 2 * S.spread;
+      _p.y += (Math.random() - 0.5) * S.spread;
+      _p.z += (Math.random() - 0.5) * 2 * S.spread;
+      _v.copy(car.velocity).multiplyScalar(0.3);
+      _v.x += (Math.random() - 0.5) * 2 * S.out;
+      _v.z += (Math.random() - 0.5) * 2 * S.out;
+      _v.y += between(S.up);
+      _plumeTint.copy(_puffTint).multiplyScalar(between(JUICE.sand.plume.shade));
+      this.dust.emit({ position: _p, velocity: _v, size: between(S.size), grow: between(S.grow), life: between(S.life), color: _plumeTint, alpha: S.alpha });
     }
   }
 

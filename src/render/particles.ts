@@ -13,6 +13,18 @@ export interface ParticleOptions {
   /** The air they drift with (m/s): drag pulls them toward it rather than to a stop. */
   wind?: THREE.Vector3;
   /**
+   * Floating dust: meeting the ground, it slides on over it (keeping its sideways speed, so a wind
+   * up a slope carries it up the slope) instead of stopping there, its middle kept `glide` m above
+   * it, so the ground doesn't cut a puff through the middle in a hard line (only its soft rim).
+   * Without it, a particle comes to rest on the ground.
+   */
+  glide?: number;
+  /**
+   * Heavy bits (thrown sand): once come to rest on the ground they're part of it, so they fade out
+   * over this many s (else they'd sit there as discs, half sunk into it, for the rest of their life).
+   */
+  landFade?: number;
+  /**
    * Share of their life they stay fully opaque before fading out, eased in and out so they thin
    * away gently to nothing (without it they fade all along).
    */
@@ -229,6 +241,8 @@ export class Particles {
    */
   private readonly ground: Float32Array;
   private readonly groundAt: Float32Array;
+  /** How long (s) each has rested on the ground, or −1 while it hasn't (see landFade). */
+  private readonly rested: Float32Array;
   private readonly alpha: Float32Array;
   private readonly baseAlpha: Float32Array;
   private readonly tint: Float32Array;
@@ -255,6 +269,7 @@ export class Particles {
     this.life = new Float32Array(n);
     this.ground = new Float32Array(n);
     this.groundAt = new Float32Array(n * 2);
+    this.rested = new Float32Array(n);
     this.alpha = new Float32Array(n);
     this.baseAlpha = new Float32Array(n);
     this.tint = new Float32Array(n * 3);
@@ -333,6 +348,7 @@ export class Particles {
     this.age[i] = 0;
     this.life[i] = e.life;
     this.baseAlpha[i] = e.alpha;
+    this.rested[i] = -1;
     if (this.seed) this.seed[i] = Math.random();
     this.lookUpGround(i);
   }
@@ -367,12 +383,15 @@ export class Particles {
     const airY = wind ? wind.y : 0;
     const airZ = wind ? wind.z : 0;
     const recheck = GROUND_RECHECK * GROUND_RECHECK;
+    const glide = this.opts.glide;
+    const landFade = this.opts.landFade;
+    const rested = this.rested;
     const ground = this.ground;
     const groundAt = this.groundAt;
     let i = 0;
     while (i < this.count) {
       this.age[i] += dt;
-      if (this.age[i] >= this.life[i]) {
+      if (this.age[i] >= this.life[i] || (landFade !== undefined && rested[i] >= landFade)) {
         this.moveLast(i);
         continue;
       }
@@ -389,16 +408,26 @@ export class Particles {
       const dx = pos[o] - groundAt[i * 2];
       const dz = pos[o + 2] - groundAt[i * 2 + 1];
       if (dx * dx + dz * dz > recheck) this.lookUpGround(i);
-      if (pos[o + 1] < ground[i]) {
-        pos[o + 1] = ground[i];
-        this.velocity[o] *= 0.3;
-        this.velocity[o + 1] = 0;
-        this.velocity[o + 2] *= 0.3;
+      const floor = glide === undefined ? ground[i] : ground[i] + glide;
+      if (pos[o + 1] < floor) {
+        pos[o + 1] = floor;
+        if (glide !== undefined) {
+          if (v[o + 1] < 0) v[o + 1] = 0;
+        } else {
+          v[o] *= 0.3;
+          v[o + 1] = 0;
+          v[o + 2] *= 0.3;
+          if (rested[i] < 0) rested[i] = 0;
+        }
       }
       this.size[i] += this.grow[i] * dt * (1 + swell * this.age[i]);
       const t = this.age[i] / this.life[i];
       const fade = hold === undefined ? 1 - t : 1 - THREE.MathUtils.smoothstep(t, hold, 1);
       this.alpha[i] = this.baseAlpha[i] * fade * Math.min(1, t * 10 + 0.3);
+      if (landFade !== undefined && rested[i] >= 0) {
+        rested[i] += dt;
+        this.alpha[i] *= Math.max(0, 1 - rested[i] / landFade);
+      }
       if (clear) this.alpha[i] *= clear(this.position[o], this.position[o + 1], this.position[o + 2], this.size[i] / 2);
       i++;
     }
@@ -452,6 +481,7 @@ export class Particles {
     this.life[i] = this.life[last];
     this.alpha[i] = this.alpha[last];
     this.baseAlpha[i] = this.baseAlpha[last];
+    this.rested[i] = this.rested[last];
     this.ground[i] = this.ground[last];
     this.groundAt[i * 2] = this.groundAt[last * 2];
     this.groundAt[i * 2 + 1] = this.groundAt[last * 2 + 1];
