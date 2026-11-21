@@ -89,6 +89,10 @@ interface Fixture extends LightFixtureDef {
   half: THREE.Vector3;
   /** Size of the sphere kept outside the body while dangling (m). */
   radius: number;
+  /** The socket patch's shape as built (socket-local positions), bent onto the panel from it (see bendSocket). */
+  socketShape?: Float32Array;
+  /** The shell's triangles near the empty socket (their first index), found when it's first laid (see bendSocket). */
+  nearTris?: number[];
 }
 
 /** Shards per smashed lens and their tint by kind. */
@@ -116,6 +120,14 @@ const TENSION_SMOOTHING = 0.05;
 const SOCKET_RAY_START = 0.4;
 /** An empty socket sits this far (m) proud of the surface it's snapped to. */
 const SOCKET_LIFT = 0.004;
+/** The shell's triangles within this (m) of an empty socket, when it's first laid, are the ones its patch is bent onto. */
+const SOCKET_NEAR = 0.35;
+const _ray = new THREE.Ray();
+const _toSocket = new THREE.Matrix4();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _hit = new THREE.Vector3();
 
 const wireMaterial = new THREE.LineBasicMaterial({ color: '#141416' });
 
@@ -186,6 +198,7 @@ export class CarLights {
         half,
         // Vertical half size: the lamp hangs face-down, so this is roughly its footprint.
         radius: half.y,
+        socketShape: def.socket && Float32Array.from(def.socket.geometry.getAttribute('position').array),
       };
     });
   }
@@ -424,6 +437,59 @@ export class CarLights {
     f.socketNow.copy(this.root.worldToLocal(hit.point)).addScaledVector(normal, SOCKET_LIFT);
     f.socket.position.copy(f.socketNow);
     f.socket.quaternion.setFromUnitVectors(f.normal, normal);
+    this.bendSocket(f, normal);
+  }
+
+  /**
+   * Bends an empty socket patch onto the panel under it, so it follows a curved or dented panel
+   * instead of lying flat across it: each of its points is laid SOCKET_LIFT over the panel straight
+   * under it (along `out`, car-local). Only the shell's triangles near the socket are tried
+   * (found once), so it's a few rays against a few dozen triangles.
+   */
+  private bendSocket(f: Fixture, out: THREE.Vector3): void {
+    const socket = f.socket!;
+    const shape = f.socketShape!;
+    const geometry = this.shell.geometry;
+    const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+    const index = geometry.getIndex();
+    const corner = (t: number, k: number) => (index ? index.getX(t + k) : t + k);
+    const offset = this.shell.position;
+    if (!f.nearTris) {
+      f.nearTris = [];
+      // By each triangle's box, not its corners: the side panels are long strips.
+      const corners = index ? index.count : pos.count;
+      for (let t = 0; t + 2 < corners; t += 3) {
+        _box.makeEmpty();
+        for (let k = 0; k < 3; k++) _box.expandByPoint(_v.fromBufferAttribute(pos, corner(t, k)).add(offset));
+        if (_box.distanceToPoint(f.socketNow) < SOCKET_NEAR) f.nearTris.push(t);
+      }
+    }
+    socket.updateMatrix();
+    _toSocket.copy(socket.matrix).invert();
+    const attr = socket.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) {
+      // The point as built, where the patch lies now, car-local; a ray down onto the panel.
+      _v.fromArray(shape, i * 3).applyMatrix4(socket.matrix);
+      _ray.origin.copy(_v).addScaledVector(out, SOCKET_RAY_START);
+      _ray.direction.copy(out).negate();
+      let best = Infinity;
+      for (const t of f.nearTris) {
+        _a.fromBufferAttribute(pos, corner(t, 0)).add(offset);
+        _b.fromBufferAttribute(pos, corner(t, 1)).add(offset);
+        _c.fromBufferAttribute(pos, corner(t, 2)).add(offset);
+        if (!_ray.intersectTriangle(_a, _b, _c, false, _hit)) continue;
+        const d = _hit.distanceTo(_ray.origin);
+        if (d < best) {
+          best = d;
+          _w.copy(_hit);
+        }
+      }
+      if (best <= SOCKET_RAY_START * 2) _v.copy(_w).addScaledVector(out, SOCKET_LIFT);
+      _v.applyMatrix4(_toSocket);
+      attr.setXYZ(i, _v.x, _v.y, _v.z);
+    }
+    attr.needsUpdate = true;
+    socket.geometry.computeBoundingSphere();
   }
 
   /** Keeps a dangling fixture out of its own car's body and above the snow (it has no collider). */

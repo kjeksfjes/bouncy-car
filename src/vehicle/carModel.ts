@@ -182,6 +182,8 @@ interface CarMaterials {
   recess: THREE.Material;
   /** The nose's recessed surround and the grille's backing: dark; dust settles on them, snow doesn't. */
   surround: THREE.Material;
+  /** An empty light socket: a hole, so unlit and near black (a lit dark face catches the sky's sheen). */
+  hole: THREE.Material;
   tire: THREE.Material;
   headlight: THREE.Material;
   taillight: THREE.Material;
@@ -321,6 +323,7 @@ function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
       dark: std('#1c1d20', { roughness: 0.7 }),
       recess: std('#1c1d20', { roughness: 0.7 }),
       surround: std('#1c1d20', { roughness: 0.7 }),
+      hole: new THREE.MeshBasicMaterial({ color: '#0b0b0c' }),
       tire: std('#1a1a1c', { roughness: 0.9 }),
       headlight: std('#ffffff', { map: headlampTexture(), emissive: '#ffe9bd', emissiveMap: headlampTexture(), emissiveIntensity: 0.7, roughness: 0.25 }),
       taillight: std('#a3121b', { emissive: '#7a0a10', emissiveIntensity: 0.5 }),
@@ -618,7 +621,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
 
   // Lights are rigid fixtures (see CarLights), posed relative to their mount point. Headlights sit
   // in the nose's recessed surround and taillights in their own openings (see the blueprint's
-  // openings); side markers get a dark socket patch just proud of the body surface instead, and
+  // openings); side markers get a flat dark socket patch just proud of the body surface instead, and
   // headlights one down in the bucket (laid on the surround's back wall once the lamp is out, so
   // it leaves a hole there rather than the dusty wall).
   const lights: LightFixtureDef[] = [];
@@ -644,7 +647,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     root.add(group);
     let socket: THREE.Mesh | undefined;
     if (socketGeometry) {
-      socket = new THREE.Mesh(socketGeometry, mat.recess);
+      socket = new THREE.Mesh(socketGeometry, mat.hole);
       socket.position.copy(mount).addScaledVector(normal, socketAt);
       root.add(socket);
     }
@@ -771,10 +774,10 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const zr = bp.rear - 0.25;
     fixture(`marker-front-${side}`, 'marker', onEnd(side * sideHalfWidth(bp, zf, 0.72), 0.72, zf), out, [
       [box(0.02, 0.05, 0.14), frontMarker, new THREE.Vector3(side * 0.01, 0, 0)],
-    ], box(0.01, 0.045, 0.13));
+    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2));
     fixture(`marker-rear-${side}`, 'tail', onEnd(side * sideHalfWidth(bp, zr, 0.74), 0.74, zr), out, [
       [box(0.02, 0.05, 0.14), rearMarker, new THREE.Vector3(side * 0.01, 0, 0)],
-    ], box(0.01, 0.045, 0.13));
+    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2));
   }
 
   /** Merges positioned primitives into one dentable piece with a material group each. */
