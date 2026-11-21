@@ -356,6 +356,10 @@ export class Game {
       this.terrain.refreshBeyond(Infinity);
       this.hud.toast(this.desertLook === 'reference' ? 'Desert look: new (reference)' : 'Desert look: previous');
     }
+    // Dev: switch the sand spray's grains (Y), to compare them over a while; kept for the next visit.
+    if (this.devMode && this.input.consume('KeyY')) {
+      this.hud.toast(this.juice.toggleGrainLook() === 'fine' ? 'Sand grains: fine and many' : 'Sand grains: coarse dots');
+    }
     // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
     if (this.devMode) {
       const wipe = this.input.consume('shift:KeyU');

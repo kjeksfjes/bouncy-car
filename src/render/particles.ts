@@ -47,6 +47,8 @@ export interface ParticleOptions {
    * would count as nearer and show over the haze. Costs a sort per frame.
    */
   sort?: boolean;
+  /** Faded out nearer the camera than the second distance (m), gone by the first (they'd show as big specks on the lens). */
+  nearFade?: readonly [number, number];
   /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
   renderOrder?: number;
 }
@@ -70,6 +72,7 @@ const VERTEX = /* glsl */ `
   attribute float alpha;
   attribute vec3 tint;
   uniform float halfHeight;
+  uniform vec2 nearFade;
   varying float vAlpha;
   varying vec3 vTint;
   #include <fog_pars_vertex>
@@ -77,6 +80,8 @@ const VERTEX = /* glsl */ `
     vAlpha = alpha;
     vTint = tint;
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    // Near the camera, faded out (see nearFade; none set: 0, 0).
+    if ( nearFade.y > 0.0 ) vAlpha *= smoothstep( nearFade.x, nearFade.y, -mvPosition.z );
     // World-space size → pixels for this perspective camera.
     gl_PointSize = size * projectionMatrix[1][1] * halfHeight / -mvPosition.z;
     gl_Position = projectionMatrix * mvPosition;
@@ -207,7 +212,9 @@ export class Particles {
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 }, dissolve: { value: opts.dissolve ? 1 : 0 } },
+        { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 }, dissolve: { value: opts.dissolve ? 1 : 0 },
+          nearFade: { value: new THREE.Vector2(...(opts.nearFade ?? [0, 0])) },
+        },
       ]),
       fog: true,
       transparent: true,

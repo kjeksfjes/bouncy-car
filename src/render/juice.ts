@@ -69,18 +69,15 @@ const JUICE = {
     alpha: 0.9,
     grains: 0.2,
     /**
-     * Grains you can see fly: besides the rest, each particle of thrown sand sends `extra` grains
-     * (on average) flying, `size` m across with crisp edges, thrown a little faster (× `faster`,
-     * min..max), falling straight back (little drag) within `life` s; each `shade` (min..max) of
-     * the sand's colour, so some show darker and some catch the sun. Drawn after the dust plume so
-     * they show at the edge of the cloud.
+     * Grains you can see fly: besides the rest, each particle of thrown sand sends grains flying,
+     * crisp-edged, falling straight back (little drag) within `life` s; how many, how big, how fast
+     * and in what shade by the kind in use (see GRAIN_LOOKS). Faded out closer to the camera than `nearFade[1]` m, gone by
+     * `nearFade[0]` (else big specks on the lens). Drawn after the dust plume so they show at the
+     * edge of the cloud.
      */
     grain: {
-      extra: 0.6,
-      size: [0.025, 0.06] as const,
-      faster: [1, 1.35] as const,
       life: [0.6, 1.2] as const,
-      shade: [0.6, 1.2] as const,
+      nearFade: [1.5, 4] as const,
     },
     dust: 0.15,
     /** On firm sand the tyres throw this share of the spray (coarse sand is loose sand's; see plume). */
@@ -359,6 +356,31 @@ const _plumeKey = (tyre: object): object => {
   return key;
 };
 
+/**
+ * Two kinds of grain in the sand spray (see JUICE.sand.grain), to compare over a while (dev: Y
+ * switches; the choice is kept in the browser): `fine`, many tiny grains in soft contrast, so the
+ * spray reads grainy; `coarse`, fewer, bigger grains in stronger contrast, read as dots. Each:
+ * grains per particle of thrown sand (`extra`), their size (m), speed (× the sand's) and shade
+ * (× the sand's colour), min..max.
+ */
+const GRAIN_LOOKS = {
+  fine: { extra: 4, size: [0.012, 0.028] as const, faster: [0.8, 1.4] as const, shade: [0.78, 1.12] as const },
+  coarse: { extra: 0.6, size: [0.025, 0.06] as const, faster: [1, 1.35] as const, shade: [0.6, 1.2] as const },
+};
+
+type GrainLook = keyof typeof GRAIN_LOOKS;
+
+const GRAIN_STORE = 'bouncy.sandGrains';
+
+/** The grains chosen last time (fine if none, or if the browser keeps nothing). */
+function storedGrainLook(): GrainLook {
+  try {
+    return localStorage.getItem(GRAIN_STORE) === 'coarse' ? 'coarse' : 'fine';
+  } catch {
+    return 'fine';
+  }
+}
+
 /** A random number in [lo, hi). */
 function between([lo, hi]: readonly [number, number]): number {
   return lo + Math.random() * (hi - lo);
@@ -452,7 +474,15 @@ export class Juice implements CarEvents {
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
     this.sand = new Particles(scene, field, { capacity: 3000, blending: THREE.NormalBlending, gravity: 1, drag: 0.8 });
     // Crisp little dots, after the dust plume (11.5) and before the falling snow's near flakes (12).
-    this.grains = new Particles(scene, field, { capacity: 4000, blending: THREE.NormalBlending, gravity: 1, drag: 0.25, firm: 1, renderOrder: 11.7 });
+    this.grains = new Particles(scene, field, {
+      capacity: 16000,
+      blending: THREE.NormalBlending,
+      gravity: 1,
+      drag: 0.25,
+      firm: 1,
+      renderOrder: 11.7,
+      nearFade: JUICE.sand.grain.nearFade,
+    });
     const P = JUICE.sand.plume;
     this.dust = new Particles(scene, field, {
       capacity: 3000,
@@ -561,6 +591,20 @@ export class Juice implements CarEvents {
       this.dustyLamps.set(car, lamps);
     }
     return lamps;
+  }
+
+  /** Which grains the sand spray throws (see GRAIN_LOOKS); dev: Y switches. */
+  private grainLook: GrainLook = storedGrainLook();
+
+  /** Dev: switches the sand spray's grains (see GRAIN_LOOKS), kept for the next visit; returns the one now in use. */
+  toggleGrainLook(): GrainLook {
+    this.grainLook = this.grainLook === 'fine' ? 'coarse' : 'fine';
+    try {
+      localStorage.setItem(GRAIN_STORE, this.grainLook);
+    } catch {
+      // Not kept: it applies until the page reloads.
+    }
+    return this.grainLook;
   }
 
   /** Dev: covers `car` in dust, or wipes it off (see DustCover.coat). */
@@ -1027,11 +1071,11 @@ export class Juice implements CarEvents {
       this.sand.emit({ position: at, velocity, size: between(S.size) * scale, grow: 0.5, life: between(S.life), color: Math.random() < 0.5 ? _sandGrain : _sandTint, alpha: S.alpha });
     }
     // Grains you can see fly (see grain).
-    const G = S.grain;
+    const G = GRAIN_LOOKS[this.grainLook];
     for (let n = G.extra; n > 0 && Math.random() < n; n--) {
       _grainV.copy(velocity).multiplyScalar(between(G.faster));
       _grainTint.copy(_sandTint).multiplyScalar(between(G.shade));
-      this.grains.emit({ position: at, velocity: _grainV, size: between(G.size), grow: 0, life: between(G.life), color: _grainTint, alpha: 1 });
+      this.grains.emit({ position: at, velocity: _grainV, size: between(G.size), grow: 0, life: between(S.grain.life), color: _grainTint, alpha: 1 });
     }
   }
 
