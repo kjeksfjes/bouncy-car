@@ -14,7 +14,7 @@ import { stormFront } from './stormFront';
  * to Stage's far plane, past its flanks' far end.) Its shader: billows rolling up its face (a few octaves of
  * noise, warped by slower noise so they churn), a ragged, soft top `top` m over the camera
  * (± `ragged`), darker and browner low down (`low`), paler up where the light catches it (`high`),
- * nearly opaque. Its foot sits `below` m under the camera, deeper than the ground can
+ * solid below its top: nothing behind it shows through. Its foot sits `below` m under the camera, deeper than the ground can
  * fall away (downhill from high up, the land at its distance lies far below), so the ground in
  * front hides it and there's never a gap under it. Out of
  * the scene's haze (it would turn the wall toward the sky's own colour above the horizon, a faint
@@ -37,7 +37,7 @@ const WALL = {
   climb: 3,
   low: new THREE.Color('#5e4130'),
   high: new THREE.Color('#c99c6c'),
-  opacity: 0.97,
+  opacity: 1,
   /** Faded out nearer the camera than this (m): the haze does the rest. */
   near: 60,
   /**
@@ -130,8 +130,7 @@ const FRAGMENT = /* glsl */ `
     // The ragged top, and the face thinning toward it.
     float top = ${f(WALL.top)} + ${f(WALL.ragged)} * ( fbm( vec2( w.x / 500.0, t * 0.5 ) ) - 0.5 ) * 2.0;
     float height = vWall.y;
-    float a = 1.0 - smoothstep( top - 140.0 * billows - 40.0, top, height );
-    a *= mix( 0.75, 1.0, billows ) * opacity;
+    float a = ( 1.0 - smoothstep( top - 140.0 * billows - 40.0, top, height ) ) * opacity;
     // Seen edge-on (its normal is out from the circle's middle), it thins out: never an edge. Its
     // back (far along a flank, where the circle turns away and doubles back behind its front) isn't
     // drawn at all: it isn't in the depth buffer, so it would show over the front.

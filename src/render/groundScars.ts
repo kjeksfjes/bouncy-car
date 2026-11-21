@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { IMPRINT } from '../world/imprints';
+import { replaceOnce } from './shaderPatch';
 
 /**
  * Torn-up turf where the car gouged or slid through grass. The terrain can't be dug into cheaply,
@@ -72,7 +73,7 @@ export interface ScarLook {
   depthWander: number;
   rutRagged: number;
   taper: number;
-  sand?: { slope: number; shade: number; wander: number; fade: number; endFade: number };
+  sand?: { slope: number; shade: number; wander: number; fade: number; endFade: number; storm: number };
 }
 
 /** Torn turf (see SCARS). */
@@ -88,7 +89,8 @@ export const TURF: ScarLook = SCARS;
  * over `fade` m outside each, its light and colour blend back into the sand's. How deep it's pressed
  * varies along it (see GroundScars.streak's depth). It keeps the tyre's full width to its ends,
  * fading in over `taper` m where the tyre came down and out over `endFade` m past where it lifted
- * off. Feel values.
+ * off. In a sandstorm's flat light (the sun hidden), `storm` of the halves' lean is lost at its
+ * thickest: still a V, softer. Feel values.
  */
 export const SAND_TRACKS: ScarLook = {
   capacity: 60_000,
@@ -98,7 +100,7 @@ export const SAND_TRACKS: ScarLook = {
   depthWander: 0,
   rutRagged: 0,
   taper: 0.4,
-  sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12, endFade: 0.8 },
+  sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12, endFade: 0.8, storm: 0.6 },
 };
 
 /** One cross-section of a rut: the lips' feet and tops and the floor's edges, left to right. */
@@ -185,6 +187,11 @@ export class GroundScars {
   /** Triangles written since the last flush (from `dirtyFrom`, wrapping), to upload. */
   private dirtyFrom = 0;
   private dirty = 0;
+  /**
+   * For sand tracks and splats: how much of their halves' lean is lost (0: leaning as SAND_TRACKS'
+   * slope .. 1: lit as the ground around them), as a sandstorm hides the sun (see flatten).
+   */
+  private readonly flat = { value: 0 };
   private readonly ruts = new WeakMap<object, Rut>();
   /** Ruts started so far, for each new one's layer (see SCARS.layers). */
   private started = 0;
@@ -227,11 +234,34 @@ export class GroundScars {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    if (look.sand) {
+      material.onBeforeCompile = (shader, renderer) => {
+        // The haze's shared uniforms come through the prototype's hook (see installFogFade).
+        THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
+        shader.uniforms.scarFlat = this.flat;
+        shader.fragmentShader = replaceOnce(
+          replaceOnce(shader.fragmentShader, '#include <common>', '#include <common>\nuniform float scarFlat;', 'Sand track'),
+          '#include <normal_fragment_begin>',
+          // Leaning less: toward the face's own normal (the ground's slope under it, from the
+          // screen-space derivatives as flat shading takes it; view space, as `normal` is).
+          '#include <normal_fragment_begin>\nnormal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), scarFlat ) );',
+          'Sand track',
+        );
+      };
+    }
     const mesh = new THREE.Mesh(this.geometry, material);
     // Scars lie all along the descent: one bounding sphere can't cover them usefully.
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
     scene.add(mesh);
+  }
+
+  /**
+   * How thick a sandstorm's gloom is now (0..1): the sun hidden and the light coming from all round,
+   * sand tracks' and splats' halves lose `storm` of their lean (see SAND_TRACKS), a softer V.
+   */
+  flatten(amount: number): void {
+    this.flat.value = amount * (this.look.sand?.storm ?? 0);
   }
 
   /**

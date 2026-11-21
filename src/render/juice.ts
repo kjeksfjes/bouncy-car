@@ -534,12 +534,15 @@ export class Juice implements CarEvents {
   sandstorm = 0;
   /**
    * How thick a sandstorm's dust is in the air (0..1, see Sandstorm.haze): it hides the sun, so the
-   * sand the cars throw is lit as in shade, and dims it `STORM_DIM` in the flat light (see sandTint).
+   * sand the cars throw is lit as in shade, and dims it `STORM_DIM` in the flat light (see sandTint);
+   * the tracks in the sand lose their lit and shaded halves (see GroundScars.flatten).
    */
   stormDust = 0;
 
   update(dt: number, cars: readonly Car[], halfHeight: number): void {
     this.time += dt;
+    this.tracks.flatten(this.stormDust);
+    this.splats.flatten(this.stormDust);
     for (const car of cars) {
       if (!this.inRange(car)) continue;
       this.tyreSpray(dt, car);

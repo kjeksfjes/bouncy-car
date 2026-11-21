@@ -93,23 +93,24 @@ const OVERCAST = {
  * orange-brown (`skyTop`, `horizon`, `belowHorizon`, `curve`), the sun dims to `sunLight` of its
  * light and warms toward `sunWarm` (its disc, glow and flare gone), the light all round to
  * `ambient` ×, shadows soft (`shadowRadius`); the haze starts `near` m from the camera, builds
- * over `hazeScale` m to full, and everything is gone by `far` m (eased in by distance on a log
- * scale, so the view shrinks steadily as the dust thickens). Ahead of the storm (its tint without
+ * over `hazeScale` m toward `hazeReach` of the way, and the rest by `far` m (well past, so
+ * the view fades out rather than stopping at a line; eased in by distance on a log scale, so the
+ * view shrinks steadily as the dust thickens). Ahead of the storm (its tint without
  * the dust, see setDust) the distance haze thins by up to `clearAhead`. Feel values: scary to start with.
  */
 const DUST = {
-  skyTop: '#8f6a4b',
-  horizon: '#b0835b',
-  belowHorizon: '#9d7350',
+  skyTop: '#735540',
+  horizon: '#8e6a4b',
+  belowHorizon: '#7f5d42',
   curve: 1.2,
-  sunLight: 0.22,
+  sunLight: 0.16,
   sunWarm: '#ffa860',
-  ambient: 0.75,
+  ambient: 0.6,
   shadowRadius: 12,
   near: 6,
-  far: 45,
+  far: 90,
   hazeScale: 18,
-  hazeReach: 1,
+  hazeReach: 0.95,
   /** The air ahead of a storm front is clear: the distance haze thins by this share at full tint (see setDust). */
   clearAhead: 0.65,
 };
