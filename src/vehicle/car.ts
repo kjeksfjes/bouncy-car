@@ -1440,6 +1440,8 @@ export class Car {
     this.model.brakeLight.dispose();
     this.model.headLight.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
+    // Each wheel's own materials (see WheelVisual.dusty).
+    for (const wheel of this.model.wheels) for (const material of wheel.dusty) material.dispose();
   }
 
   private captureTransform(): void {

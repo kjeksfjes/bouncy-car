@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRAVITY } from '../constants';
 import type { Car, CarEvents, ContactSurface, Grind } from '../vehicle/car';
 import { SnowCover } from '../vehicle/snowCover';
+import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
 import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
 import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
@@ -226,6 +227,13 @@ const JUICE = {
   sparkSpread: 2,
   sparkLift: 2,
   /** Sparks on a hard hit: a base count plus more per m/s of severity, flung in a wide fan. */
+  /**
+   * A hit shaking dust off the car (see DUST_COVER.hit) puffs it out once more than `dustShakeFrom`
+   * came off (summed over the car's vertices): `dustShakePer` puffs per unit, at most `dustShakeMax`.
+   */
+  dustShakeFrom: 2,
+  dustShakePer: 1,
+  dustShakeMax: 30,
   hitSparks: 15,
   hitSparksPerSeverity: 6,
   /**
@@ -360,6 +368,10 @@ export class Juice implements CarEvents {
   private readonly ice: IceGlints;
   /** Snow building up on the cars' paint. */
   private readonly carSnow = new SnowCover();
+  /** Dust from driving in sand on the cars (see DustCover). */
+  private readonly carDust = new DustCover();
+  /** Each car's lamps, for their dust (see lampsOf). */
+  private readonly dustyLamps = new WeakMap<Car, DustyLamps>();
   /** Each car's body box in its own space (see bodyBox). */
   private readonly bodyBoxes = new WeakMap<Car, THREE.Box3>();
   /** Heavy bits that fall straight back: turf, soil clods, stone chips. */
@@ -455,6 +467,7 @@ export class Juice implements CarEvents {
       this.tyreSpray(dt, car);
       this.sandPlume(dt, car);
       this.carSnow.update(dt, car, car.model.pieces, car.model.root, car.velocity, car.tyreGround.snow, this.field.biome.warmth(car.position.z), this.snowfall);
+      this.carDust.update(dt, car, car.model.pieces, car.model.root, car.velocity, this.lampsOf(car));
       this.scrape(dt, car);
       this.tear(dt, car);
     }
@@ -513,11 +526,37 @@ export class Juice implements CarEvents {
     return box;
   }
 
+  /** A car's lamps, for the dust on them (see DustyLamps): headlights at the front, taillights at the back. */
+  private lampsOf(car: Car): DustyLamps {
+    let lamps = this.dustyLamps.get(car);
+    if (!lamps) {
+      const m = car.model;
+      lamps = {
+        front: [m.headLight],
+        back: [m.brakeLight],
+        glows: m.lampGlows.map(({ glow, brake }) => ({ glow, front: !brake })),
+        wheels: m.wheels.map((w) => ({ at: w.pivot.position.clone(), materials: w.dusty })),
+      };
+      this.dustyLamps.set(car, lamps);
+    }
+    return lamps;
+  }
+
+  /** Dev: covers `car` in dust, or wipes it off (see DustCover.coat). */
+  dustCar(car: Car, full: boolean): void {
+    this.carDust.coat(car.model.pieces, full, this.lampsOf(car));
+  }
+
   // --- CarEvents
 
   impact(car: Car, at: THREE.Vector3, severity: number, surface: ContactSurface): void {
     // A hit into snow packs it on round the hit.
     if (surface === 'ground' && !this.isHard(at) && this.groundAt(at).snow > 0.5) this.carSnow.hit(car, car.model.pieces, car.model.root, at, severity);
+    // A hard hit shakes dust off the car, as a puff (see DUST_COVER.hit).
+    const shaken = this.carDust.hit(car.model.pieces, car.model.root, at, severity, this.lampsOf(car));
+    if (shaken > JUICE.dustShakeFrom && this.inRange(car)) {
+      this.burstDust(at, car.velocity, Math.min(JUICE.dustShakeMax, Math.round(shaken * JUICE.dustShakePer)), 1.2, DUST_PUFF_COLOR);
+    }
     if (this.inRange(car)) {
       const k = Math.min(1, severity / 12);
       if (surface === 'metal' || surface === 'rock' || (surface === 'ground' && this.isHard(at))) {
@@ -761,6 +800,7 @@ export class Juice implements CarEvents {
     const firm = S.firmSpray + (1 - S.firmSpray) * car.sandSoft;
     const count = this.take(_sandKey(tyre), n * S.rate * firm * (tyre.driven ? 1 : S.undriven));
     if (count === 0) return;
+    this.carDust.spray(car, car.model.root, tyre.contact, count);
     _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     _fwd.y = 0;
     _fwd.normalize();
@@ -886,6 +926,7 @@ export class Juice implements CarEvents {
     const alpha = P.alpha * (P.looseAlpha + (1 - P.looseAlpha) * firm);
     const n = this.take(_plumeKey(car), P.perMetre * speed * dt * pace * rate);
     if (n === 0) return;
+    this.carDust.plume(car, n);
     const rear = car.tyres.filter((t) => !t.front && t.attached && t.grounded && !this.isRock(t.contact) && this.groundAt(t.contact).sand > 0.5);
     if (rear.length === 0) return;
     for (let i = 0; i < n; i++) {

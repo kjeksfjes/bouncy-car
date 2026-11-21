@@ -6,6 +6,7 @@ import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
 import { addWearAttributes, paintWithWear } from './paintWear';
 import { addSnowAttributes, withSnow } from './snowCover';
+import { withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
 
@@ -134,6 +135,8 @@ export interface WheelVisual {
   spin: THREE.Group;
   /** Chrome cover on the outer face (child of spin); pops off on hard knocks. */
   hubcap: THREE.Mesh;
+  /** This wheel's own tyre, steel and hubcap materials, for the dust on them (see withWheelDust). */
+  dusty: THREE.Material[];
 }
 
 export interface CarModel {
@@ -168,7 +171,7 @@ interface CarMaterials {
   chrome: THREE.Material;
   steel: THREE.Material;
   dark: THREE.Material;
-  /** Inside the lamp openings (recess walls, side marker sockets, headlight buckets): dark, but snow doesn't settle down there. */
+  /** Openings (lamp recess walls, side marker sockets, headlight buckets, the grille's backing, exhaust mouths): dark, and neither snow nor dust settles in them. */
   recess: THREE.Material;
   tire: THREE.Material;
   headlight: THREE.Material;
@@ -677,6 +680,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // On the flat surround, behind the lens and ring (so they cover its middle): nothing to win against.
   // This car's own, so its headlights switch on and off by themselves (see Car.syncVisual).
   const headLight = (mat.headlight as THREE.MeshStandardMaterial).clone();
+  withLampDust(headLight);
   const headGlow = glowMaterial(HEAD_GLOW);
   headGlow.polygonOffset = false;
   // Headlights at the surround's face: a dark bucket reaching back to the recess's back wall (so
@@ -703,6 +707,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   const tail = bp.openings.tail;
   const origin = new THREE.Vector3();
   const brakeLight = (mat.taillight as THREE.MeshStandardMaterial).clone();
+  withLampDust(brakeLight);
   const brakeGlow = glowMaterial(BRAKE_GLOW);
   const SEAM = 0.006;
   for (const side of [-1, 1]) {
@@ -746,7 +751,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   const grille = bp.openings.grille;
   const barLength = grille.width + 0.02;
   const grilleParts: [THREE.BufferGeometry, THREE.Material][] = [
-    [box(grille.width + 0.04, grille.height + 0.03, 0.015, 8).translate(0, grille.h + gy, bp.front + 0.035), mat.dark],
+    // The backing is the hole into the bay: dark, and nothing settles on it.
+    [box(grille.width + 0.04, grille.height + 0.03, 0.015, 8).translate(0, grille.h + gy, bp.front + 0.035), mat.recess],
   ];
   for (let i = 0; i < 5; i++) {
     const h = grille.h + (i - 2) * (grille.height / 5);
@@ -840,14 +846,14 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     assemble(`exhaust-${name}`, [
       [new THREE.TubeGeometry(curve, Math.ceil(curve.getLength() / 0.08), ex.pipeRadius, 6), mat.steel],
       [put(new THREE.CylinderGeometry(0.5, 0.5, m.z[1] - m.z[0], 12, 4).scale(m.width, 1, m.height), side * m.x, m.h, (m.z[0] + m.z[1]) / 2, Math.PI / 2), mat.steel],
-      [new THREE.CylinderGeometry(ex.pipeRadius * 0.9, ex.pipeRadius * 0.9, 0.004, 6).applyQuaternion(facing).translate(end.x, end.y, end.z).translate(-dir.x * 0.005, -dir.y * 0.005, -dir.z * 0.005), mat.dark],
+      [new THREE.CylinderGeometry(ex.pipeRadius * 0.9, ex.pipeRadius * 0.9, 0.004, 6).applyQuaternion(facing).translate(end.x, end.y, end.z).translate(-dir.x * 0.005, -dir.y * 0.005, -dir.z * 0.005), mat.recess],
     ]);
     // The tip flares toward its mouth; a dark disc just proud of the mouth reads as the opening.
     const tipCentre = end.clone().addScaledVector(dir, ex.tip.length / 2 - 0.04);
     const mouth = end.clone().addScaledVector(dir, ex.tip.length - 0.04 + 0.002);
     assemble(`exhaust-tip-${name}`, [
       [new THREE.CylinderGeometry(ex.tip.radius, ex.tip.radius * 0.85, ex.tip.length, 10).applyQuaternion(facing).translate(tipCentre.x, tipCentre.y, tipCentre.z), mat.chrome],
-      [new THREE.CylinderGeometry(ex.tip.radius * 0.8, ex.tip.radius * 0.8, 0.004, 10).applyQuaternion(facing).translate(mouth.x, mouth.y, mouth.z), mat.dark],
+      [new THREE.CylinderGeometry(ex.tip.radius * 0.8, ex.tip.radius * 0.8, 0.004, 10).applyQuaternion(facing).translate(mouth.x, mouth.y, mouth.z), mat.recess],
     ]);
   }
 
@@ -859,11 +865,18 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
       const pivot = new THREE.Group();
       pivot.position.set(side * W.halfTrack, W.mountY - cfg.suspension.restLength, z);
       const spin = new THREE.Group();
+      // Its own tyre, steel and hubcap materials, for the dust on this wheel (see withWheelDust).
+      const tireMat = (mat.tire as THREE.MeshStandardMaterial).clone();
+      const steelMat = (mat.steel as THREE.MeshStandardMaterial).clone();
+      const capMat = (mat.chrome as THREE.MeshStandardMaterial).clone();
+      withWheelDust(tireMat, true, W.radius);
+      withWheelDust(steelMat, false);
+      withWheelDust(capMat, false);
       // Per-wheel geometry: a lost wheel takes (and later disposes) its own buffers.
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(W.radius, W.radius, W.width, 16).rotateZ(Math.PI / 2), mat.tire);
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(W.radius, W.radius, W.width, 16).rotateZ(Math.PI / 2), tireMat);
       const steel = new THREE.Mesh(
         new THREE.CylinderGeometry(W.radius * 0.6, W.radius * 0.6, W.width + 0.01, 10).rotateZ(Math.PI / 2),
-        mat.steel,
+        steelMat,
       );
       spin.add(tire, steel);
       for (let i = 0; i < 5; i++) {
@@ -873,14 +886,14 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
         spin.add(lug);
       }
       // Its own geometry centred on the mesh, so it flies off spinning about its middle.
-      const hubcap = new THREE.Mesh(hubcapGeometry(W.radius * 0.62, side), mat.chrome);
+      const hubcap = new THREE.Mesh(hubcapGeometry(W.radius * 0.62, side), capMat);
       // Its base sits against the tyre face; the spokes and cap stand out from there.
       hubcap.position.x = side * (W.width / 2 + 0.002);
       spin.add(hubcap);
       spin.traverse((o) => (o.castShadow = true));
       pivot.add(spin);
       root.add(pivot);
-      wheels.push({ pivot, spin, hubcap });
+      wheels.push({ pivot, spin, hubcap, dusty: [tireMat, steelMat, capMat] });
     }
   }
 

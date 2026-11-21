@@ -356,6 +356,15 @@ export class Game {
       this.terrain.refreshBeyond(Infinity);
       this.hud.toast(this.desertLook === 'reference' ? 'Desert look: new (reference)' : 'Desert look: previous');
     }
+    // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
+    if (this.devMode) {
+      const wipe = this.input.consume('shift:KeyU');
+      const coat = this.input.consume('KeyU');
+      if (wipe || coat) {
+        this.juice.dustCar(this.car, !wipe);
+        this.hud.toast(wipe ? 'Dust wiped off' : 'Car covered in dust');
+      }
+    }
     // Dev: switch the desert's descents (O). The ground's shape can't change under built chunks and
     // their colliders, so it reloads with the other style (kept for the next visit), the address as
     // it is: it starts over where it started.
