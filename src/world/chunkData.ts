@@ -4,6 +4,7 @@ import { hash2 } from './noise';
 import { rippleFirmness } from '../render/sandRipples';
 import type { DesertLookName } from '../render/desertLook';
 import type { DescentStyle } from './descents';
+import type { FarTileData } from './farTileData';
 import type { TerrainPreset } from './features';
 import type { TerrainField } from './terrainField';
 
@@ -34,16 +35,19 @@ export interface ChunkData {
 /**
  * What the main thread tells the terrain worker (see TerrainWorker): how to build its own copy of
  * the terrain field, every change made to the field since (it must stay the same as the main
- * thread's), and which chunks to work out. `version` counts the changes: a chunk's data comes back
- * with the version it was worked out at.
+ * thread's), and which chunks and far tiles (see FarTerrain) to work out. `version` counts the
+ * changes: a chunk's or tile's data comes back with the version it was worked out at.
  */
 export type ToWorker =
   | { type: 'init'; seed: number; preset: TerrainPreset; descentStyle: DescentStyle; look: DesertLookName }
   | { type: 'shift'; from: number; amount: number; ramp: number }
   | { type: 'look'; look: DesertLookName }
-  | { type: 'chunk'; cx: number; cz: number; version: number };
+  | { type: 'chunk'; cx: number; cz: number; version: number }
+  | { type: 'tile'; tx: number; tz: number; version: number };
 
-export type FromWorker = { type: 'chunk'; version: number; data: ChunkData };
+export type FromWorker = { type: 'chunk'; version: number; data: ChunkData } | FarTileReply;
+
+export type FarTileReply = { type: 'tile'; version: number; data: FarTileData };
 
 /** The buffers of a chunk's data, to hand across to or from a worker without copying. */
 export function chunkBuffers(d: ChunkData): ArrayBuffer[] {

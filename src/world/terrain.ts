@@ -56,7 +56,7 @@ export class Terrain {
   /** Chunks asked of the worker and not yet back (by key). */
   private readonly asked = new Set<string>();
   /** Chunks' data back from the worker, waiting to be built. */
-  private readonly arrived: FromWorker[] = [];
+  private readonly arrived: Extract<FromWorker, { type: 'chunk' }>[] = [];
   /** How many changes the field has had (see fieldChanged): data worked out before the last is thrown away. */
   private version = 0;
 
@@ -70,10 +70,20 @@ export class Terrain {
     addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
     this.details = new DetailScatter(field, trees, rocks, world);
-    this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE);
+    this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE, {
+      ask: (tx, tz) => {
+        if (!this.worker) return false;
+        this.post({ type: 'tile', tx, tz, version: this.version });
+        return true;
+      },
+      version: () => this.version,
+    });
     if (typeof Worker !== 'undefined') {
       const worker = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (e: MessageEvent<FromWorker>) => this.arrived.push(e.data);
+      worker.onmessage = (e: MessageEvent<FromWorker>) => {
+        if (e.data.type === 'chunk') this.arrived.push(e.data);
+        else this.far.arrive(e.data);
+      };
       // Loudly, and the chunks are built here from then on (as without workers), never left unbuilt.
       worker.onerror = (e) => {
         console.error(`Terrain worker failed (${e.message}): building chunks on the main thread`);
@@ -81,6 +91,7 @@ export class Terrain {
         this.worker = null;
         this.asked.clear();
         this.arrived.length = 0;
+        this.far.forgetAsked();
       };
       this.worker = worker;
       this.post({ type: 'init', seed: field.seed, preset: field.preset, descentStyle: field.descentStyle, look: activeDesertLookName() });
@@ -96,7 +107,7 @@ export class Terrain {
    * same, and throws away data worked out before. Call it right after every change to the field
    * that the ground's shape or colours read (the biomes shifting, the sand's colours).
    */
-  fieldChanged(change: Exclude<ToWorker, { type: 'init' } | { type: 'chunk' }>): void {
+  fieldChanged(change: Exclude<ToWorker, { type: 'init' } | { type: 'chunk' } | { type: 'tile' }>): void {
     this.post(change);
     this.version++;
   }
