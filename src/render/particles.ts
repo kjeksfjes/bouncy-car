@@ -51,6 +51,14 @@ export interface ParticleOptions {
   nearFade?: readonly [number, number];
   /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
   renderOrder?: number;
+  /**
+   * Sand's texture rather than a smooth blob: grain-sized light and dark over each particle, grains
+   * about `size` m across (staying that size as it grows), `shade` lighter or darker, and a grainy
+   * fringe where it thins; `depth` (0..1) of it in all (settable later, see grainDepth). Only up
+   * close: full nearer the camera than `near[0]` m, gone by `near[1]` (and where the grains come
+   * out under a pixel, else they'd shimmer).
+   */
+  grainy?: { size: number; depth: number; shade: number; near: readonly [number, number] };
 }
 
 export interface Emission {
@@ -75,11 +83,25 @@ const VERTEX = /* glsl */ `
   uniform vec2 nearFade;
   varying float vAlpha;
   varying vec3 vTint;
+  #ifdef GRAINY
+  attribute float seed;
+  uniform vec3 grainy;
+  varying float vCells;
+  varying float vSeed;
+  varying float vDepth;
+  #endif
   #include <fog_pars_vertex>
   void main() {
     vAlpha = alpha;
     vTint = tint;
+    #ifdef GRAINY
+    vCells = size / grainy.x;
+    vSeed = seed;
+    #endif
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    #ifdef GRAINY
+    vDepth = -mvPosition.z;
+    #endif
     // Near the camera, faded out (see nearFade; none set: 0, 0).
     if ( nearFade.y > 0.0 ) vAlpha *= smoothstep( nearFade.x, nearFade.y, -mvPosition.z );
     // World-space size → pixels for this perspective camera.
@@ -97,13 +119,27 @@ const QUAD_VERTEX = /* glsl */ `
   varying float vAlpha;
   varying vec3 vTint;
   varying vec2 vCoord;
+  #ifdef GRAINY
+  attribute float seed;
+  uniform vec3 grainy;
+  varying float vCells;
+  varying float vSeed;
+  varying float vDepth;
+  #endif
   #include <fog_pars_vertex>
   void main() {
     vAlpha = alpha;
     vTint = tint;
+    #ifdef GRAINY
+    vCells = size / grainy.x;
+    vSeed = seed;
+    #endif
     // As gl_PointCoord: 0..1 across, y from the top down.
     vCoord = vec2(position.x + 0.5, 0.5 - position.y);
     vec4 mvPosition = modelViewMatrix * vec4(center, 1.0);
+    #ifdef GRAINY
+    vDepth = -mvPosition.z;
+    #endif
     mvPosition.xy += position.xy * size;
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -122,6 +158,25 @@ const FRAGMENT = /* glsl */ `
   uniform float dissolve;
   varying float vAlpha;
   varying vec3 vTint;
+  #ifdef GRAINY
+  uniform vec3 grainy;
+  uniform vec2 grainNear;
+  varying float vCells;
+  varying float vSeed;
+  varying float vDepth;
+  float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+  // Smooth random 0..1 over a grid (one value per grain, blended between them).
+  float grainNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + 1.0), f.x), f.y);
+  }
+  #endif
   #include <fog_pars_fragment>
   void main() {
     float a = texture2D(map, COORD).a;
@@ -130,9 +185,23 @@ const FRAGMENT = /* glsl */ `
     // Haze: no rounded middle, a broad even spread with a long soft edge.
     float haze = smoothstep(0.0, 0.7, a);
     a = mix(haze, mix(a, smoothstep(0.0, 0.5, a), firm), puff) * vAlpha;
+    vec3 tint = vTint;
+    #ifdef GRAINY
+    // Sand's texture over the sprite, shifted per particle: grain-sized light and dark, a finer
+    // turned layer over it so no rows show.
+    vec2 gp = COORD * vCells + vSeed * vec2(71.3, 37.9);
+    float n = 0.6 * grainNoise(gp) + 0.4 * grainNoise(mat2(0.8, -0.6, 0.6, 0.8) * gp * 2.3 + 13.7);
+    n = clamp((n - 0.5) * 2.2, -1.0, 1.0);
+    // Grains under a pixel would shimmer: smooth there.
+    float px = 1.0 / max(fwidth(gp.x), 1e-4);
+    float g = grainy.y * smoothstep(0.7, 1.5, px) * (1.0 - smoothstep(grainNear.x, grainNear.y, vDepth));
+    tint *= 1.0 + grainy.z * g * n;
+    // A grainy fringe rather than a smooth blur: where it thins, it thins in grains.
+    a = clamp(a * (1.0 + 0.6 * g * n * (1.0 - smoothstep(0.3, 0.8, a / max(vAlpha, 1e-3)))), 0.0, 1.0);
+    #endif
     if (a < 0.01) discard;
     // COORD.y runs from the sprite's top (0) to its bottom (1).
-    gl_FragColor = vec4(vTint * (1.0 + shade * puff * (1.0 - 2.0 * COORD.y)), a);
+    gl_FragColor = vec4(tint * (1.0 + shade * puff * (1.0 - 2.0 * COORD.y)), a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -153,6 +222,8 @@ export class Particles {
   private readonly alpha: Float32Array;
   private readonly baseAlpha: Float32Array;
   private readonly tint: Float32Array;
+  /** With `grainy`: each particle's own random shift of its grains. */
+  private readonly seed?: Float32Array;
   private readonly geometry: THREE.BufferGeometry | THREE.InstancedBufferGeometry;
   private readonly material: THREE.ShaderMaterial;
   /** The attribute the particles' positions go in: `position` for points, `center` for quads. */
@@ -175,6 +246,10 @@ export class Particles {
     this.alpha = new Float32Array(n);
     this.baseAlpha = new Float32Array(n);
     this.tint = new Float32Array(n * 3);
+    if (opts.grainy) {
+      if (opts.sort) throw new Error('grainy particles are not sorted');
+      this.seed = new Float32Array(n);
+    }
     const quads = !!opts.quads;
     const dynamic = (array: Float32Array, size: number) =>
       (quads ? new THREE.InstancedBufferAttribute(array, size) : new THREE.BufferAttribute(array, size)).setUsage(THREE.DynamicDrawUsage);
@@ -205,15 +280,18 @@ export class Particles {
     this.geometry.setAttribute('size', dynamic(shown.size, 1));
     this.geometry.setAttribute('alpha', dynamic(shown.alpha, 1));
     this.geometry.setAttribute('tint', dynamic(shown.tint, 3));
+    if (this.seed) this.geometry.setAttribute('seed', dynamic(this.seed, 1));
 
     this.material = new THREE.ShaderMaterial({
-      defines: quads ? { QUADS: '' } : {},
+      defines: { ...(quads ? { QUADS: '' } : {}), ...(opts.grainy ? { GRAINY: '' } : {}) },
       vertexShader: quads ? QUAD_VERTEX : VERTEX,
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
         { map: { value: null }, halfHeight: { value: 400 }, shade: { value: opts.shade ?? 0 }, firm: { value: opts.firm ?? 0 }, dissolve: { value: opts.dissolve ? 1 : 0 },
           nearFade: { value: new THREE.Vector2(...(opts.nearFade ?? [0, 0])) },
+          grainy: { value: new THREE.Vector3(opts.grainy?.size ?? 1, opts.grainy?.depth ?? 0, opts.grainy?.shade ?? 0) },
+          grainNear: { value: new THREE.Vector2(...(opts.grainy?.near ?? [0, 0])) },
         },
       ]),
       fog: true,
@@ -243,6 +321,12 @@ export class Particles {
     this.age[i] = 0;
     this.life[i] = e.life;
     this.baseAlpha[i] = e.alpha;
+    if (this.seed) this.seed[i] = Math.random();
+  }
+
+  /** With `grainy`: how much (0..1) of sand's texture the particles show. */
+  set grainDepth(depth: number) {
+    this.material.uniforms.grainy.value.y = depth;
   }
 
   /**
@@ -291,6 +375,7 @@ export class Particles {
     if (this.geometry instanceof THREE.InstancedBufferGeometry) this.geometry.instanceCount = this.count;
     else this.geometry.setDrawRange(0, this.count);
     for (const name of [this.positionName, 'size', 'alpha', 'tint']) this.geometry.getAttribute(name).needsUpdate = true;
+    if (this.seed) this.geometry.getAttribute('seed').needsUpdate = true;
   }
 
   /** Copies the particles into the drawn buffers, the farthest near side from `eye` first (see `sort`). */
@@ -330,5 +415,6 @@ export class Particles {
     this.life[i] = this.life[last];
     this.alpha[i] = this.alpha[last];
     this.baseAlpha[i] = this.baseAlpha[last];
+    if (this.seed) this.seed[i] = this.seed[last];
   }
 }

@@ -78,6 +78,12 @@ const JUICE = {
     grain: {
       life: [0.6, 1.2] as const,
       nearFade: [1.5, 4] as const,
+      /**
+       * The heavy sand's texture (see ParticleOptions' grainy): grains `size` m across, `shade`
+       * lighter or darker, only on sand nearer the camera than `near` (full..gone, m); how much of
+       * it by the kind in use (GRAIN_LOOKS' `cloud`).
+       */
+      cloud: { size: 0.025, shade: 0.22, near: [3, 7] as const },
     },
     dust: 0.15,
     /** On firm sand the tyres throw this share of the spray (coarse sand is loose sand's; see plume). */
@@ -361,11 +367,12 @@ const _plumeKey = (tyre: object): object => {
  * switches; the choice is kept in the browser): `fine`, many tiny grains in soft contrast, so the
  * spray reads grainy; `coarse`, fewer, bigger grains in stronger contrast, read as dots. Each:
  * grains per particle of thrown sand (`extra`), their size (m), speed (× the sand's) and shade
- * (× the sand's colour), min..max.
+ * (× the sand's colour), min..max; and how much of sand's texture the heavy sand shows (`cloud`, 0
+ * smooth .. 1; see JUICE.sand.grain.cloud).
  */
 const GRAIN_LOOKS = {
-  fine: { extra: 4, size: [0.012, 0.028] as const, faster: [0.8, 1.4] as const, shade: [0.78, 1.12] as const },
-  coarse: { extra: 0.6, size: [0.025, 0.06] as const, faster: [1, 1.35] as const, shade: [0.6, 1.2] as const },
+  fine: { extra: 4, size: [0.012, 0.028] as const, faster: [0.8, 1.4] as const, shade: [0.78, 1.12] as const, cloud: 1 },
+  coarse: { extra: 0.6, size: [0.025, 0.06] as const, faster: [1, 1.35] as const, shade: [0.6, 1.2] as const, cloud: 0 },
 };
 
 type GrainLook = keyof typeof GRAIN_LOOKS;
@@ -472,7 +479,13 @@ export class Juice implements CarEvents {
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5 });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
-    this.sand = new Particles(scene, field, { capacity: 3000, blending: THREE.NormalBlending, gravity: 1, drag: 0.8 });
+    this.sand = new Particles(scene, field, {
+      capacity: 3000,
+      blending: THREE.NormalBlending,
+      gravity: 1,
+      drag: 0.8,
+      grainy: { ...JUICE.sand.grain.cloud, depth: GRAIN_LOOKS[this.grainLook].cloud },
+    });
     // Crisp little dots, after the dust plume (11.5) and before the falling snow's near flakes (12).
     this.grains = new Particles(scene, field, {
       capacity: 16000,
@@ -599,6 +612,7 @@ export class Juice implements CarEvents {
   /** Dev: switches the sand spray's grains (see GRAIN_LOOKS), kept for the next visit; returns the one now in use. */
   toggleGrainLook(): GrainLook {
     this.grainLook = this.grainLook === 'fine' ? 'coarse' : 'fine';
+    this.sand.grainDepth = GRAIN_LOOKS[this.grainLook].cloud;
     try {
       localStorage.setItem(GRAIN_STORE, this.grainLook);
     } catch {
