@@ -388,6 +388,11 @@ function storedGrainLook(): GrainLook {
   }
 }
 
+/** A sandstorm's dust on the cars, as puffs of their own plume per second at its worst (see Juice.sandstorm): a full coat in about a minute. */
+const STORM_DUST = 40;
+/** How much darker the thrown sand is in a sandstorm's light at its thickest (see Juice.stormDust). */
+const STORM_DIM = 0.3;
+
 /** A random number in [lo, hi). */
 function between([lo, hi]: readonly [number, number]): number {
   return lo + Math.random() * (hi - lo);
@@ -522,6 +527,16 @@ export class Juice implements CarEvents {
 
   /** How hard it snows now (0..1): falling snow settles on the cars (see SNOW_FALL). */
   snowfall = 0;
+  /**
+   * How hard a sandstorm blows now (0..1, see Sandstorm): its dust settles on the cars as fast as
+   * `STORM_DUST` puffs of their own plume a second would (see DustCover.plume), at its worst.
+   */
+  sandstorm = 0;
+  /**
+   * How thick a sandstorm's dust is in the air (0..1, see Sandstorm.haze): it hides the sun, so the
+   * sand the cars throw is lit as in shade, and dims it `STORM_DIM` in the flat light (see sandTint).
+   */
+  stormDust = 0;
 
   update(dt: number, cars: readonly Car[], halfHeight: number): void {
     this.time += dt;
@@ -530,6 +545,7 @@ export class Juice implements CarEvents {
       this.tyreSpray(dt, car);
       this.sandPlume(dt, car);
       this.carSnow.update(dt, car, car.model.pieces, car.model.root, car.velocity, car.tyreGround.snow, this.field.biome.warmth(car.position.z), this.snowfall);
+      if (this.sandstorm > 0) this.carDust.plume(car, STORM_DUST * this.sandstorm * dt);
       this.carDust.update(dt, car, car.model.pieces, car.model.root, car.velocity, this.lampsOf(car));
       this.scrape(dt, car);
       this.tear(dt, car);
@@ -1049,7 +1065,7 @@ export class Juice implements CarEvents {
     f.normal(at.x, at.z, _n, 1);
     f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
     // How much sun falls here against plain level ground (0 in shadow), and the light per channel.
-    const sun = this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y;
+    const sun = (this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y) * (1 - this.stormDust);
     // How it's lit, brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
     const P = activeDesertLook().plume;
     const [sr, sg, sb] = P.shade;
@@ -1058,6 +1074,8 @@ export class Juice implements CarEvents {
     // Duller in shade: toward its own grey.
     const grey = 0.2126 * _sandTint.r + 0.7152 * _sandTint.g + 0.0722 * _sandTint.b;
     _sandTint.lerp(_shadeLight.setRGB(grey, grey, grey), P.shadeGrey * Math.max(0, 1 - sun));
+    // In a sandstorm's flat, dim light.
+    _sandTint.multiplyScalar(1 - STORM_DIM * this.stormDust);
     _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
   }

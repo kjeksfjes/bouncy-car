@@ -88,6 +88,28 @@ const OVERCAST = {
   hazeScale: 70,
   hazeReach: 1,
 };
+/**
+ * A sandstorm's dust in the air (Stage.setDust, see Sandstorm): the sky and the haze turn a murky
+ * orange-brown (`skyTop`, `horizon`, `belowHorizon`, `curve`), the sun dims to `sunLight` of its
+ * light and warms toward `sunWarm` (its disc, glow and flare gone), the light all round to
+ * `ambient` ×, shadows soft (`shadowRadius`); the haze starts `near` m from the camera, builds
+ * over `hazeScale` m to full, and everything is gone by `far` m (eased in by distance on a log
+ * scale, so the view shrinks steadily as the dust thickens). Feel values: scary to start with.
+ */
+const DUST = {
+  skyTop: '#8f6a4b',
+  horizon: '#b0835b',
+  belowHorizon: '#9d7350',
+  curve: 1.2,
+  sunLight: 0.22,
+  sunWarm: '#ffa860',
+  ambient: 0.75,
+  shadowRadius: 12,
+  near: 3,
+  far: 28,
+  hazeScale: 10,
+  hazeReach: 1,
+};
 /** The renderer's exposure, looking anywhere but into the sun. */
 const EXPOSURE = 1.05;
 /**
@@ -216,6 +238,9 @@ export class Stage {
   private readonly envSky: THREE.Mesh;
   private bakedWarmth = 0;
   private bakedOvercast = 0;
+  private bakedDust = 0;
+  /** How thick a sandstorm's dust is (0 .. 1: see setDust). */
+  private dust = 0;
   private bakedDryness = 0;
   /** How far toward the desert the atmosphere is (0 .. 1: see setDryness). */
   private dryness = 0;
@@ -303,11 +328,17 @@ export class Stage {
       u.below.value.set(PALETTE.belowHorizon).lerp(_warm.set(WARM.belowHorizon), t).lerp(_warm.set(DESERT.belowHorizon), d).lerp(_warm.set(OVERCAST.belowHorizon), k);
       const curve = THREE.MathUtils.lerp(THREE.MathUtils.lerp(COOL_CURVE, WARM.curve, t), DESERT.curve, d);
       u.curve.value = THREE.MathUtils.lerp(curve, OVERCAST.curve, k);
-      u.overcast.value = k;
+      // A sandstorm's dust over all of it.
+      const s = this.dust;
+      u.top.value.lerp(_warm.set(DUST.skyTop), s);
+      u.horizon.value.lerp(_warm.set(DUST.horizon), s);
+      u.below.value.lerp(_warm.set(DUST.belowHorizon), s);
+      u.curve.value = THREE.MathUtils.lerp(u.curve.value, DUST.curve, s);
+      u.overcast.value = Math.max(k, s);
     }
     // The light filling the shade in the desert: warmed, as the sand bounces its colour all round.
     const env = (this.envSky.material as THREE.ShaderMaterial).uniforms;
-    const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast);
+    const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast) * (1 - this.dust);
     env.top.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     env.horizon.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     // The ambient light sees the ground below the horizon, not the haze.
@@ -318,7 +349,7 @@ export class Stage {
     const fog = this.scene.fog as THREE.Fog;
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
     // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
-    fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast));
+    fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast) * (1 - this.dust));
     // In output colour space, as three hands the fog its own colour (the haze mixes after it).
     sky.top.value.getRGB(fogSky.top.value, THREE.SRGBColorSpace);
     sky.below.value.getRGB(fogSky.below.value, THREE.SRGBColorSpace);
@@ -326,7 +357,8 @@ export class Stage {
     fogFade.value = t * THREE.MathUtils.lerp(1, DESERT.drain, this.dryness);
     const k = this.overcast;
     const settled = (now: number, baked: number) => Math.abs(now - baked) < REBAKE_STEP && (now === baked || (now !== 0 && now !== 1));
-    if (!settled(t, this.bakedWarmth) || !settled(k, this.bakedOvercast) || !settled(this.dryness, this.bakedDryness)) {
+    if (!settled(t, this.bakedWarmth) || !settled(k, this.bakedOvercast) || !settled(this.dryness, this.bakedDryness) || !settled(this.dust, this.bakedDust)) {
+      this.bakedDust = this.dust;
       this.bakedWarmth = t;
       this.bakedOvercast = k;
       this.bakedDryness = this.dryness;
@@ -360,7 +392,18 @@ export class Stage {
     this.setStrengths();
   }
 
-  /** The sun's light, glow, flare and shadows, and the haze, for how overcast it is. */
+  /**
+   * How thick a sandstorm's dust is, 0 (none) .. 1 (at its worst): see DUST. Takes effect in the
+   * sky's colours at the next setWarmth.
+   */
+  setDust(dust: number): void {
+    const s = THREE.MathUtils.clamp(dust, 0, 1);
+    if (s === this.dust) return;
+    this.dust = s;
+    this.setStrengths();
+  }
+
+  /** The sun's light, glow, flare and shadows, and the haze, for how overcast it is and how thick the dust. */
   private setStrengths(): void {
     const O = OVERCAST;
     const k = this.overcast;
@@ -383,6 +426,27 @@ export class Stage {
     if (fog.near !== CLEAR_AIR) {
       fog.near = THREE.MathUtils.lerp(HAZE_NEAR, O.hazeNear, k);
       fog.far = this.viewDistance * THREE.MathUtils.lerp(1, O.fogFar, k);
+    }
+    // A sandstorm's dust: the sun dims and warms, the light goes flat and the view closes in.
+    const s = this.dust;
+    if (s > 0) {
+      const D = DUST;
+      const murk = (1 - s) * (1 - s);
+      this.sun.intensity *= lerp(1, D.sunLight, s);
+      this.sun.color.lerp(_warm.set(D.sunWarm), s);
+      this.sun.shadow.radius = lerp(this.sun.shadow.radius, D.shadowRadius, s);
+      this.scene.environmentIntensity *= lerp(1, D.ambient, s);
+      this.flare.setStrength(clear * clear * clear * murk * (1 - s));
+      (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.multiplyScalar(murk);
+      fogSun.color.value.multiplyScalar(murk);
+      fogThick.scale.value = lerp(fogThick.scale.value, D.hazeScale, s);
+      fogThick.reach.value = lerp(fogThick.reach.value, D.hazeReach, s);
+      if (fog.near !== CLEAR_AIR) {
+        // On a log scale, so the view shrinks steadily rather than all at the end.
+        const toward = (from: number, to: number) => Math.exp(lerp(Math.log(from), Math.log(to), s));
+        fog.near = toward(fog.near, D.near);
+        fog.far = toward(fog.far, D.far);
+      }
     }
   }
 
@@ -439,7 +503,7 @@ export class Stage {
     const toward = THREE.MathUtils.smoothstep(_view.dot(SUN_DIR), Math.cos(G.outer), Math.cos(G.inner));
     const into = toward > 0 && this.sunAbove(groundAt) ? toward : 0;
     // Behind cloud there's no sun to glare.
-    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast));
+    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dust));
     const now = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = goal + (now - goal) * Math.exp(-dt / (goal < now ? G.darken : G.recover));
   }

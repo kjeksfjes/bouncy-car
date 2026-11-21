@@ -32,7 +32,8 @@ import { TerrainField } from './world/terrainField';
 import { Boulders } from './world/boulders';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
-import { Snowfall } from './render/snowfall';
+import { SAND_GRIT, Snowfall } from './render/snowfall';
+import { Sandstorm } from './world/sandstorm';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -151,6 +152,9 @@ export class Game {
   private readonly litter: Litter;
   /** Falling snow round the camera. */
   private readonly snowfall: Snowfall;
+  /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
+  private readonly sandstorm = new Sandstorm();
+  private readonly grit: Snowfall;
   private readonly wind = new THREE.Vector3();
   /** Game time for the wind's turning (s). */
   private snowClock = 0;
@@ -206,6 +210,7 @@ export class Game {
     });
     this.litter = new Litter(this.stage.scene, this.trees, ground);
     this.snowfall = new Snowfall(this.stage.scene);
+    this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -360,6 +365,10 @@ export class Game {
     if (this.devMode && this.input.consume('KeyY')) {
       this.hud.toast(this.juice.toggleGrainLook() === 'fine' ? 'Sand grains: fine and many' : 'Sand grains: coarse dots');
     }
+    // Dev: start a sandstorm (X), or send one on its way.
+    if (this.devMode && this.input.consume('KeyX')) {
+      this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
+    }
     // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
     if (this.devMode) {
       const wipe = this.input.consume('shift:KeyU');
@@ -484,8 +493,12 @@ export class Game {
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);
     this.snowClock += gt;
-    this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), this.windNow());
+    this.sandstorm.update(gt, this.dryness);
+    const wind = this.windNow();
+    this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());
+    this.grit.update(gt, this.stage.camera.position, this.sandstorm.level, wind);
+    this.grit.smokeAt(this.nearestSmoke());
     this.traffic.update(gt, pos, this.view);
     this.stage.follow(pos);
     this.updateWarmth(dt);
@@ -494,6 +507,8 @@ export class Game {
     // Traffic may have despawned cars just now; again use a fresh list.
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
+    this.juice.sandstorm = this.sandstorm.level;
+    this.juice.stormDust = this.sandstorm.haze;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
@@ -558,6 +573,8 @@ export class Game {
     const heading = 0.25 + W.veer * Math.sin(t / 23);
     const gale = _gale.set(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(W.speed * gust);
     this.wind.copy(breeze).lerp(gale, storm);
+    // A sandstorm's wind over it (see Sandstorm).
+    if (this.sandstorm.level > 0) this.wind.lerp(this.sandstorm.wind(), this.sandstorm.level);
     this.audio.setWind(this.wind.length());
     return this.wind;
   }
@@ -578,6 +595,7 @@ export class Game {
     this.dryness += (dry - this.dryness) * (1 - Math.exp(-WARMTH_EASE * dt));
     if (Math.abs(dry - this.dryness) < 0.002) this.dryness = dry;
     this.stage.setDryness(this.dryness);
+    this.stage.setDust(this.sandstorm.haze);
     this.stage.setWarmth(this.warmth);
   }
 
