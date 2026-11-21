@@ -596,8 +596,8 @@ export class Juice implements CarEvents {
     if (!lamps) {
       const m = car.model;
       lamps = {
-        front: [m.headLight],
-        back: [m.brakeLight],
+        front: [m.headLight, ...m.dustyFixtures.front],
+        back: [m.brakeLight, ...m.dustyFixtures.back],
         glows: m.lampGlows.map(({ glow, brake }) => ({ glow, front: !brake })),
         wheels: m.wheels.map((w) => ({ at: w.pivot.position.clone(), materials: w.dusty })),
       };

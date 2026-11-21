@@ -42,8 +42,9 @@ export interface LightFixtureDef {
   /** The glowing part; goes dark when smashed. */
   lens: THREE.Mesh;
   /**
-   * Dark patch left behind where the body has no real opening (side markers); child of the car
-   * root, hidden by the fixture while it's there. Head- and taillights sit in real openings instead.
+   * Dark patch left behind where the body has no real opening (side markers; headlights, whose
+   * surround has a back wall); child of the car root, hidden by the fixture while it's there, and
+   * laid on the body's surface once it's out (see snapSocket). Taillights sit in real openings instead.
    */
   socket?: THREE.Mesh;
   /** Car-local direction the light faces. */

@@ -5,8 +5,8 @@ import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
 import { addWearAttributes, paintWithWear } from './paintWear';
-import { addSnowAttributes, withSnow } from './snowCover';
-import { withLampDust, withWheelDust } from './dustCover';
+import { addDustAttribute, addSnowAttributes, withSnow } from './snowCover';
+import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
 
@@ -150,6 +150,8 @@ export interface CarModel {
   brakeLight: THREE.MeshStandardMaterial;
   /** The headlight lenses' own lamp, this car's alone, lit while its headlights are on. */
   headLight: THREE.MeshStandardMaterial;
+  /** The headlights' chrome rings and the side markers' lenses, this car's own, for the dust at each end (see withFixtureDust). */
+  dustyFixtures: { front: THREE.MeshStandardMaterial[]; back: THREE.MeshStandardMaterial[] };
   /**
    * A glow round each lamp, with its lens and the lens's lit material (it glows only while the lens
    * has that: not once smashed); the brake lights' only while braking, the headlights' while on.
@@ -171,8 +173,13 @@ interface CarMaterials {
   chrome: THREE.Material;
   steel: THREE.Material;
   dark: THREE.Material;
-  /** Openings (lamp recess walls, side marker sockets, headlight buckets, the grille's backing, exhaust mouths): dark, and neither snow nor dust settles in them. */
+  /**
+   * Openings (the taillight and plate recesses, side marker sockets, headlight buckets, exhaust
+   * mouths): dark, and neither snow nor dust settles in them (they're holes once a lamp is gone).
+   */
   recess: THREE.Material;
+  /** The nose's recessed surround and the grille's backing: dark; dust settles on them, snow doesn't. */
+  surround: THREE.Material;
   tire: THREE.Material;
   headlight: THREE.Material;
   taillight: THREE.Material;
@@ -311,6 +318,7 @@ function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
       steel: std('#4b5056', { roughness: 0.5, metalness: 0.6 }),
       dark: std('#1c1d20', { roughness: 0.7 }),
       recess: std('#1c1d20', { roughness: 0.7 }),
+      surround: std('#1c1d20', { roughness: 0.7 }),
       tire: std('#1a1a1c', { roughness: 0.9 }),
       headlight: std('#ffffff', { map: headlampTexture(), emissive: '#ffe9bd', emissiveMap: headlampTexture(), emissiveIntensity: 0.7, roughness: 0.25 }),
       taillight: std('#a3121b', { emissive: '#7a0a10', emissiveIntensity: 0.5 }),
@@ -330,6 +338,18 @@ function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
     };
     // Snow settles on the outside's other surfaces too (the paint has it built in).
     for (const outside of [m.glass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
+    // The grille's dark bars show the dust's light film more strongly (see DUST_VEIL).
+    m.steel.userData.dustVeil = 0.65;
+    // Dust on the surround, as on the grille's bars: a light film shows faintly on dark.
+    m.surround.userData.dustVeil = 0.5;
+    // Dark and deep red show a light film faintly too: the floor, the dash, the seats.
+    m.dark.userData.dustVeil = 0.6;
+    m.upholstery.userData.dustVeil = 0.55;
+    withSnow(m.surround as THREE.MeshStandardMaterial, false);
+    // The cabin's, the engine bay's and the boot's own: dust gets in once they're open (see DustCover).
+    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank, m.bay]) {
+      withSnow(inside as THREE.MeshStandardMaterial, false);
+    }
     byPaint.set(paint, m);
   }
   return m;
@@ -533,6 +553,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const original = Float32Array.from(geometry.getAttribute('position').array);
     if (Array.isArray(material) ? material.includes(mat.paint) : material === mat.paint) addWearAttributes(geometry, original);
     if (!SNOW_INSIDE.test(name)) addSnowAttributes(geometry, original);
+    else addDustAttribute(geometry, original);
     pieces.push({
       name,
       mesh,
@@ -595,7 +616,9 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
 
   // Lights are rigid fixtures (see CarLights), posed relative to their mount point. Headlights sit
   // in the nose's recessed surround and taillights in their own openings (see the blueprint's
-  // openings); side markers get a dark socket patch just proud of the body surface instead.
+  // openings); side markers get a dark socket patch just proud of the body surface instead, and
+  // headlights one down in the bucket (laid on the surround's back wall once the lamp is out, so
+  // it leaves a hole there rather than the dusty wall).
   const lights: LightFixtureDef[] = [];
   const fixture = (
     name: string,
@@ -604,6 +627,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     normal: THREE.Vector3,
     parts: [THREE.BufferGeometry, THREE.Material, THREE.Vector3][],
     socketGeometry?: THREE.BufferGeometry,
+    /** How far in front of the mount (m, along `normal`) the socket starts; negative is behind it. */
+    socketAt = 0.003,
   ) => {
     const group = new THREE.Group();
     group.position.copy(mount);
@@ -618,7 +643,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     let socket: THREE.Mesh | undefined;
     if (socketGeometry) {
       socket = new THREE.Mesh(socketGeometry, mat.recess);
-      socket.position.copy(mount).addScaledVector(normal, 0.003);
+      socket.position.copy(mount).addScaledVector(normal, socketAt);
       root.add(socket);
     }
     // The lens is the last part (the ring, if any, comes first).
@@ -681,6 +706,15 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // This car's own, so its headlights switch on and off by themselves (see Car.syncVisual).
   const headLight = (mat.headlight as THREE.MeshStandardMaterial).clone();
   withLampDust(headLight);
+  // This car's own (for the dust at each end): the headlights' rings and the markers' lenses.
+  const own = (material: THREE.Material, chrome: boolean) => {
+    const copy = (material as THREE.MeshStandardMaterial).clone();
+    withFixtureDust(copy, chrome);
+    return copy;
+  };
+  const headRing = own(mat.chrome, true);
+  const frontMarker = own(mat.marker, false);
+  const rearMarker = own(mat.taillight, false);
   const headGlow = glowMaterial(HEAD_GLOW);
   headGlow.polygonOffset = false;
   // Headlights at the surround's face: a dark bucket reaching back to the recess's back wall (so
@@ -693,9 +727,9 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
       const r = head.radius;
       fixture(`headlight-${x}`, 'head', onEnd(x, head.h, bp.front), forward, [
         [new THREE.CylinderGeometry(r * 1.05, r * 1.05, 0.045, 10).rotateX(Math.PI / 2), mat.recess, new THREE.Vector3(0, 0, 0.035)],
-        [new THREE.TorusGeometry(r * 1.08, 0.009, 4, 10), mat.chrome, new THREE.Vector3(0, 0, -0.004)],
+        [new THREE.TorusGeometry(r * 1.08, 0.009, 4, 10), headRing, new THREE.Vector3(0, 0, -0.004)],
         [disc(r * 0.98, 0.03), headLight, new THREE.Vector3(0, 0, 0.01)],
-      ]);
+      ], new THREE.CircleGeometry(r * 1.02, 12).rotateY(Math.PI), -0.05);
       // Facing forward (−Z), just in front of the surround's face, behind the lens's.
       addGlow(new THREE.PlaneGeometry(r * HEAD_GLOW.size, r * HEAD_GLOW.size).rotateY(Math.PI).translate(0, 0, -0.002), headGlow, false);
     }
@@ -732,10 +766,10 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const zf = bp.front + 0.25;
     const zr = bp.rear - 0.25;
     fixture(`marker-front-${side}`, 'marker', onEnd(side * sideHalfWidth(bp, zf, 0.72), 0.72, zf), out, [
-      [box(0.02, 0.05, 0.14), mat.marker, new THREE.Vector3(side * 0.01, 0, 0)],
+      [box(0.02, 0.05, 0.14), frontMarker, new THREE.Vector3(side * 0.01, 0, 0)],
     ], box(0.01, 0.045, 0.13));
     fixture(`marker-rear-${side}`, 'tail', onEnd(side * sideHalfWidth(bp, zr, 0.74), 0.74, zr), out, [
-      [box(0.02, 0.05, 0.14), mat.taillight, new THREE.Vector3(side * 0.01, 0, 0)],
+      [box(0.02, 0.05, 0.14), rearMarker, new THREE.Vector3(side * 0.01, 0, 0)],
     ], box(0.01, 0.045, 0.13));
   }
 
@@ -751,8 +785,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   const grille = bp.openings.grille;
   const barLength = grille.width + 0.02;
   const grilleParts: [THREE.BufferGeometry, THREE.Material][] = [
-    // The backing is the hole into the bay: dark, and nothing settles on it.
-    [box(grille.width + 0.04, grille.height + 0.03, 0.015, 8).translate(0, grille.h + gy, bp.front + 0.035), mat.recess],
+    // The backing covers the hole into the bay: dark, and dusty with the surround.
+    [box(grille.width + 0.04, grille.height + 0.03, 0.015, 8).translate(0, grille.h + gy, bp.front + 0.035), mat.surround],
   ];
   for (let i = 0; i < 5; i++) {
     const h = grille.h + (i - 2) * (grille.height / 5);
@@ -869,9 +903,11 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
       const tireMat = (mat.tire as THREE.MeshStandardMaterial).clone();
       const steelMat = (mat.steel as THREE.MeshStandardMaterial).clone();
       const capMat = (mat.chrome as THREE.MeshStandardMaterial).clone();
-      withWheelDust(tireMat, true, W.radius);
-      withWheelDust(steelMat, false);
-      withWheelDust(capMat, false);
+      const lugMat = (mat.dark as THREE.MeshStandardMaterial).clone();
+      withWheelDust(tireMat, 'tyre', W.radius);
+      withWheelDust(steelMat, 'rim');
+      withWheelDust(capMat, 'cap');
+      withWheelDust(lugMat, 'lug');
       // Per-wheel geometry: a lost wheel takes (and later disposes) its own buffers.
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(W.radius, W.radius, W.width, 16).rotateZ(Math.PI / 2), tireMat);
       const steel = new THREE.Mesh(
@@ -881,7 +917,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
       spin.add(tire, steel);
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2;
-        const lug = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.035), mat.dark);
+        const lug = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.035, 0.035), lugMat);
         lug.position.set(side * (W.width / 2 + 0.012), Math.cos(a) * W.radius * 0.28, Math.sin(a) * W.radius * 0.28);
         spin.add(lug);
       }
@@ -893,7 +929,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
       spin.traverse((o) => (o.castShadow = true));
       pivot.add(spin);
       root.add(pivot);
-      wheels.push({ pivot, spin, hubcap, dusty: [tireMat, steelMat, capMat] });
+      wheels.push({ pivot, spin, hubcap, dusty: [tireMat, steelMat, capMat, lugMat] });
     }
   }
 
@@ -905,6 +941,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     smashedLens: { head: mat.brokenHead, tail: mat.brokenTail, marker: mat.brokenMarker },
     brakeLight,
     headLight,
+    dustyFixtures: { front: [headRing, frontMarker], back: [rearMarker] },
     lampGlows,
     linkage,
   };

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../render/stage';
 import type { CarPiece } from './carModel';
-import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
+import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VEIL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
 import { NOISE_GLSL } from './shaderNoise';
 
 /**
@@ -108,26 +108,35 @@ export function addSnowAttributes(geometry: THREE.BufferGeometry, rest: Float32A
   if (!geometry.hasAttribute('aRest')) geometry.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
 }
 
+/** Just the dust (see DustCover's inside), for pieces inside the car that snow never reaches. */
+export function addDustAttribute(geometry: THREE.BufferGeometry, rest: Float32Array): void {
+  geometry.setAttribute('aDust', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1));
+  if (!geometry.hasAttribute('aRest')) geometry.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
+}
+
 /**
  * Makes a material other than the paint (which has it built in, see paintWithWear) draw the snow
- * lying on it. Geometry without the attributes reads them as zero and shows none.
+ * and the dust lying on it, or with `snow` false the dust alone (snow doesn't settle down in a
+ * recess). Geometry without the attributes reads them as zero and shows none.
  */
-export function withSnow(material: THREE.MeshStandardMaterial): void {
-  material.customProgramCacheKey = () => 'snow';
+export function withSnow(material: THREE.MeshStandardMaterial, snow = true): void {
+  const s = (chunk: string) => (snow ? chunk : '');
+  material.customProgramCacheKey = () => (snow ? 'snow' : 'dust');
   material.onBeforeCompile = (shader, renderer) => {
     THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
     shader.uniforms.snowColor = { value: LOOK.color };
     shader.uniforms.snowSun = { value: SUN_DIR };
     shader.uniforms.dustFilmColor = { value: DUST_LOOK_COLOR };
+    shader.uniforms.dustVeil = { value: (material.userData.dustVeil as number | undefined) ?? DUST_VEIL };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute vec3 aRest;\nvarying vec3 vWearRest;\n${SNOW_VERTEX_DECL}\n${DUST_VERTEX_DECL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWearRest = aRest;\n${SNOW_VERTEX}\n${DUST_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vWearRest;\n${NOISE_GLSL}\n${SNOW_FRAGMENT_DECL}\n${DUST_FRAGMENT_DECL}`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${DUST_COLOR}\n${SNOW_COLOR}`)
-      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${DUST_METAL}\n${SNOW_METAL}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SNOW_NORMAL}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${SNOW_GLITTER}`);
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${DUST_COLOR}\n${s(SNOW_COLOR)}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${DUST_METAL}\n${s(SNOW_METAL)}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${s(SNOW_NORMAL)}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${s(SNOW_GLITTER)}`);
   };
 }
 
@@ -604,23 +613,27 @@ function creep(pieces: CarPiece[]): void {
  */
 export function each(
   pieces: CarPiece[],
-  visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number) => void,
+  visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number, piece: CarPiece) => void,
   name = 'aSnow',
   tops = false,
+  riders = false,
 ): void {
   for (const piece of pieces) {
-    if (piece.rides || piece.state !== 'closed') continue;
+    if (piece.state !== 'closed') continue;
+    if (piece.rides && (!riders || pieces.find((p) => p.name === piece.rides)?.state !== 'closed')) continue;
     const geometry = piece.mesh.geometry;
     const snow = geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
-    if (!snow) continue;
+    // Pieces inside the car (no snow at all) take only the dust that gets in (see DustCover's inside).
+    if (!snow || !geometry.hasAttribute('aSnow')) continue;
     const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
     // Rest normals: the mesh's normals aren't recomputed as it deforms.
     const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
     const open = exposureOf(piece, pieces, tops);
-    const offset = piece.mesh.position;
+    // A rider's mesh hangs on its host's (a mirror on its door): where it was built, car-local.
+    const offset = piece.rides ? piece.origin : piece.mesh.position;
     for (let i = 0; i < pos.count; i++) {
       if (open[i] <= 0) continue;
-      visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i]);
+      visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i], piece);
     }
     snow.needsUpdate = true;
   }

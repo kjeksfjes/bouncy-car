@@ -14,23 +14,50 @@ import { each } from './snowCover';
  *   more on faces turned toward it: wheel arches, sills, the bumper behind;
  * - the lower body all round: `sprayLow` per particle of all four tyres' (none higher than
  *   `lowTop` m above their contacts);
+ * - the faces turned up, at any height (the roof, the bonnet, the boot lid, the glass), as the
+ *   thrown sand's fine dust settles back down: `settle` per particle of all four tyres', × how far
+ *   up they face;
  * - the plume of fine dust a car raises on firm sand (see Juice's sand plume): `plume` per puff
  *   all over, × (`plumeAll` + the rest on faces turned back): heaviest at the back.
- * It builds ever more slowly toward a `ceiling`, `top` on the upper body rising to `low` on the
- * lower (see `lowTop`). A hit shakes off `hit` per m/s of severity within `hitReach` m (falling
+ * It builds ever more slowly toward a `ceiling`, `top` on the upper body (`glass` on its windows)
+ * rising to `low` on the lower (see `lowTop`). A hit shakes off `hit` per m/s of severity within `hitReach` m (falling
  * off), leaving the spot cleaner. Applied every `every` s.
  */
 export const DUST_COVER = {
   sprayTyre: 0.00015,
   tyreReach: 1.8,
   sprayLow: 0.00004,
+  settle: 0.00002,
   lowTop: 1.3,
   plume: 0.0004,
   plumeAll: 0.35,
-  ceiling: { top: 0.45, low: 1 },
+  ceiling: { top: 0.55, glass: 0.7, low: 1 },
+  /**
+   * The windscreen takes `share` of the dust the rest does (the air over the bonnet sweeps it), and
+   * graded up it: all of that at its bottom edge, `top` of it at its top.
+   */
+  windshield: { share: 0.85, top: 0.35 },
   coatBack: 0.35,
   hit: 0.06,
   hitReach: 1.2,
+  /**
+   * Inside the car, once it's open to the air (the cabin with a pane broken or a door open or
+   * gone, the engine bay without its bonnet, the boot without its lid): a little dust, evenly,
+   * `inside` per particle the tyres throw and per plume puff × `insidePlume`, more on what faces
+   * up (`insideUp`), toward a low `insideCeiling` (a faint matte film, not a coat).
+   */
+  inside: 0.000012,
+  insidePlume: 10,
+  insideUp: 0.6,
+  insideCeiling: 0.7,
+  /**
+   * Sand on the cabin's floor (the body's floor inside, facing up), once the cabin is open: it
+   * gathers `floor` × as fast as the rest inside, up to `floorCeiling`; inside the seats' box
+   * (car-local, x and z) and no higher than `floorTop` m over its bottom.
+   */
+  floor: 3,
+  floorCeiling: 1,
+  floorTop: 0.25,
   every: 0.1,
 };
 
@@ -69,6 +96,15 @@ const LOOK = {
   wheelMottle: 0.3,
   wheelMottleScale: 3,
   tyreBand: [0.4, 1.35] as const,
+  /**
+   * The hubcap's chrome is bright already, so a light film hardly shows on it: it takes more
+   * (`capFilm`, `capFade`, `capShine`), going matte and warm. The lug nuts are dark, so they take
+   * more still (`lugFilm`).
+   */
+  capFilm: 0.5,
+  capFade: 0.45,
+  capShine: 0.85,
+  lugFilm: 0.55,
   /** Glass shows its dust `glassBoost` × as strongly as the paint does at the same level (a film on clear glass shows at once). */
   glassBoost: 1.8,
   /** Glass is less uneven than the paint (± `glassMottle`): more reads as stains. */
@@ -79,9 +115,10 @@ const LOOK = {
 
 /**
  * Lamps take the dust of the body at their end: the mean over its vertices within `lampEnd` of the
- * car's length from that end (the lamps aren't panels with dust of their own).
+ * car's length from that end (the lamps aren't panels with dust of their own), × `lampBoost` (the
+ * mean takes in the clean faces there too; a lens shows a film at once).
  */
-const LAMPS = { lampEnd: 0.15, wheelReach: 0.75 };
+const LAMPS = { lampEnd: 0.15, lampBoost: 1.6, wheelReach: 0.75 };
 
 /**
  * A car's lamps and wheels, for the dust on them: the lamp materials at its front and back (this
@@ -149,6 +186,7 @@ export class DustCover {
       },
       'aDust',
       true,
+      true,
     );
     if (off > 0 && lamps) dustLamps(pieces, lamps);
     return off;
@@ -174,18 +212,21 @@ export class DustCover {
       },
       'aDust',
       true,
+      true,
     );
     each(
       pieces,
-      (dust, i, p, _n, open) => {
+      (dust, i, p, _n, open, piece) => {
         const lowness = THREE.MathUtils.clamp(1 - (p.y - bottom) / C.lowTop, 0, 1);
         const rear = back > front ? (p.z - front) / (back - front) : 1;
-        const ceiling = C.ceiling.top + (C.ceiling.low - C.ceiling.top) * lowness;
+        const ceiling = ceilingAt(piece, lowness, p.y);
         dust.setX(i, full ? open * ceiling * (1 - C.coatBack * (1 - rear)) : 0);
       },
       'aDust',
       true,
+      true,
     );
+    fillInside(pieces, full);
     if (lamps) dustLamps(pieces, lamps);
   }
 
@@ -208,7 +249,7 @@ export class DustCover {
     const sprayed = spray.reduce((sum, e) => sum + e.amount, 0);
     each(
       pieces,
-      (dust, i, p, n, open) => {
+      (dust, i, p, n, open, piece) => {
         let add = 0;
         for (const e of spray) {
           const d = p.distanceTo(e.at);
@@ -218,17 +259,130 @@ export class DustCover {
         }
         const lowness = spray.length > 0 ? THREE.MathUtils.clamp(1 - (p.y - groundY) / C.lowTop, 0, 1) : 0;
         add += C.sprayLow * sprayed * lowness;
+        add += C.settle * sprayed * Math.max(0, n.y);
         add += C.plume * plume * (C.plumeAll + (1 - C.plumeAll) * Math.max(0, -n.dot(way)));
         const was = dust.getX(i);
-        const ceiling = C.ceiling.top + (C.ceiling.low - C.ceiling.top) * lowness;
+        const ceiling = ceilingAt(piece, lowness, p.y);
         add *= open * Math.max(0, 1 - was / ceiling);
         if (add > 0) dust.setX(i, Math.min(1, was + add));
       },
       'aDust',
       true,
+      true,
     );
+    dustInside(pieces, C.inside * (sprayed + C.insidePlume * plume));
     if (lamps) dustLamps(pieces, lamps);
   }
+}
+
+/** The inside pieces (by name) and whether the car is open to the air there (see DUST_COVER.inside); the cabin first (see sandFloor). */
+const INSIDES: [RegExp, (pieces: CarPiece[]) => boolean][] = [
+  [/^interior/, (pieces) => pieces.some((p) => (p.glass || p.name.startsWith('door-')) && p.state !== 'closed')],
+  [/^engine/, (pieces) => pieces.some((p) => p.name === 'hood' && p.state !== 'closed')],
+  [/^spare/, (pieces) => pieces.some((p) => p.name === 'trunk' && p.state !== 'closed')],
+];
+
+/** Dev (see DustCover.coat): the inside pieces where the car is open filled to their ceiling, or all of them wiped. */
+function fillInside(pieces: CarPiece[], full: boolean): void {
+  if (full) dustInside(pieces, Infinity);
+  else {
+    for (const piece of pieces) clearDust(piece);
+    sandFloor(pieces, 0, true);
+  }
+}
+
+function clearDust(piece: CarPiece): void {
+  if (piece.mesh.geometry.hasAttribute('aSnow')) return;
+  const dust = piece.mesh.geometry.getAttribute('aDust') as THREE.BufferAttribute | undefined;
+  if (!dust) return;
+  (dust.array as Float32Array).fill(0);
+  dust.needsUpdate = true;
+}
+
+/** Lays `amount` × DUST_COVER.floor of sand on the cabin's floor, if the cabin is open (Infinity: up to its ceiling at once), or sweeps it off (`sweep`). */
+function sandFloor(pieces: CarPiece[], amount: number, sweep = false): void {
+  const C = DUST_COVER;
+  const cabin = pieces.find((p) => p.name === 'interior');
+  const shell = pieces.find((p) => p.name === 'shell');
+  if (!cabin || !shell || (!sweep && !INSIDES[0][1](pieces))) return;
+  const box = cabin.bounds;
+  const geometry = shell.mesh.geometry;
+  const dust = geometry.getAttribute('aDust') as THREE.BufferAttribute | undefined;
+  if (!dust) return;
+  const rest = geometry.getAttribute('aRest') as THREE.BufferAttribute;
+  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const o = shell.origin;
+  for (let i = 0; i < dust.count; i++) {
+    if (normals.getY(i) < 0.8) continue;
+    const x = rest.getX(i) + o.x;
+    const y = rest.getY(i) + o.y;
+    const z = rest.getZ(i) + o.z;
+    if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z || y > box.min.y + C.floorTop) continue;
+    const was = dust.getX(i);
+    if (sweep) dust.setX(i, 0);
+    else if (amount === Infinity) dust.setX(i, C.floorCeiling);
+    else dust.setX(i, Math.min(C.floorCeiling, was + amount * C.floor * Math.max(0, 1 - was / C.floorCeiling)));
+  }
+  dust.needsUpdate = true;
+}
+
+/** Lays `amount` of dust on the inside pieces where the car is open (see DUST_COVER.inside; Infinity: up to the ceiling at once). */
+function dustInside(pieces: CarPiece[], amount: number): void {
+  if (amount <= 0) return;
+  const C = DUST_COVER;
+  sandFloor(pieces, amount);
+  for (const [name, open] of INSIDES) {
+    if (!open(pieces)) continue;
+    for (const piece of pieces) {
+      if (!name.test(piece.name) || piece.state === 'gone') continue;
+      const geometry = piece.mesh.geometry;
+      const dust = geometry.getAttribute('aDust') as THREE.BufferAttribute | undefined;
+      if (!dust) continue;
+      const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+      for (let i = 0; i < dust.count; i++) {
+        const was = dust.getX(i);
+        const up = Math.max(0, normals.getY(i));
+        const share = 1 - C.insideUp + C.insideUp * up;
+        if (amount === Infinity) {
+          dust.setX(i, C.insideCeiling * share);
+          continue;
+        }
+        const add = amount * share * Math.max(0, 1 - was / C.insideCeiling);
+        if (add > 0) dust.setX(i, was + add);
+      }
+      dust.needsUpdate = true;
+    }
+  }
+}
+
+/** How much dust a vertex of `piece` at height `y` (car-local), `lowness` low on the car, builds toward (see DUST_COVER's ceiling and windshield). */
+function ceilingAt(piece: CarPiece, lowness: number, y: number): number {
+  const C = DUST_COVER.ceiling;
+  const top = piece.glass ? C.glass : C.top;
+  return (top + (C.low - top) * lowness) * paneGrade(piece, y);
+}
+
+/** Each windscreen's height (car-local, bottom..top), by its geometry. */
+const paneHeights = new WeakMap<THREE.BufferGeometry, [number, number]>();
+
+/** How much of the dust a vertex at height `y` (car-local) of `piece` holds: graded up the windscreen (see DUST_COVER.windshield), all of it elsewhere. */
+function paneGrade(piece: CarPiece, y: number): number {
+  if (piece.name !== 'windshield') return 1;
+  const geometry = piece.mesh.geometry;
+  let span = paneHeights.get(geometry);
+  if (!span) {
+    const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      lo = Math.min(lo, pos.getY(i));
+      hi = Math.max(hi, pos.getY(i));
+    }
+    paneHeights.set(geometry, (span = [lo + piece.mesh.position.y, hi + piece.mesh.position.y]));
+  }
+  const W = DUST_COVER.windshield;
+  const up = span[1] > span[0] ? THREE.MathUtils.clamp((y - span[0]) / (span[1] - span[0]), 0, 1) : 0;
+  return W.share * (1 - (1 - W.top) * up);
 }
 
 /** Sets the lamps' dust from the body's at each end (see LAMPS), and dims their glows to match. */
@@ -242,6 +396,7 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
       back = Math.max(back, p.z);
     },
     'aDust',
+    true,
     true,
   );
   const reach = (back - front) * LAMPS.lampEnd;
@@ -267,11 +422,13 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
     },
     'aDust',
     true,
+    true,
   );
   lamps.wheels.forEach(({ materials }, w) => {
     for (const m of materials) lampUniform(m).value = wheelCount[w] ? wheelSum[w] / wheelCount[w] : 0;
   });
-  const level = { front: count.front ? sum.front / count.front : 0, back: count.back ? sum.back / count.back : 0 };
+  const mean = (end: 'front' | 'back') => (count[end] ? Math.min(1, (LAMPS.lampBoost * sum[end]) / count[end]) : 0);
+  const level = { front: mean('front'), back: mean('back') };
   for (const m of lamps.front) lampUniform(m).value = level.front;
   for (const m of lamps.back) lampUniform(m).value = level.back;
   for (const { glow, front: atFront } of lamps.glows) {
@@ -294,12 +451,24 @@ export function withLampDust(material: THREE.MeshStandardMaterial): void {
 }
 
 /**
+ * Makes a lamp's chrome or a marker's lens show the dust at its end of the car (its uniform set per
+ * car, see dustLamps): a lens as a lamp's is, chrome as the wheels' steel. For this car's own
+ * materials (the uniform is per material).
+ */
+export function withFixtureDust(material: THREE.MeshStandardMaterial, chrome: boolean): void {
+  if (chrome) withPartDust(material, 'chrome', L.rimFilm, L.rimFade, L.rimShine, 0, 0, 0);
+  else withLampDust(material);
+}
+
+/**
  * Makes a wheel's part show the dust on it (its uniform set per wheel, see dustLamps): the tyre
  * veiled toward the dust's colour, the steel and hubcap as the paint is (paler, flatter, without
  * their shine). For this wheel's own materials (the uniform is per material).
  */
-export function withWheelDust(material: THREE.MeshStandardMaterial, tyre: boolean, radius = 0): void {
-  if (tyre) withPartDust(material, 'tyre', L.tyreFilm, 0, 0, 0, L.wheelMottle, radius);
+export function withWheelDust(material: THREE.MeshStandardMaterial, part: 'tyre' | 'rim' | 'cap' | 'lug', radius = 0): void {
+  if (part === 'tyre') withPartDust(material, 'tyre', L.tyreFilm, 0, 0, 0, L.wheelMottle, radius);
+  else if (part === 'cap') withPartDust(material, 'cap', L.capFilm, L.capFade, L.capShine, 0, L.wheelMottle, 0);
+  else if (part === 'lug') withPartDust(material, 'lug', L.lugFilm, L.rimFade, L.rimShine, 0, 0, 0);
   else withPartDust(material, 'rim', L.rimFilm, L.rimFade, L.rimShine, 0, L.wheelMottle, 0);
 }
 
@@ -358,6 +527,7 @@ vDust = aDust;`;
 /** Fragment declarations; needs the shared noise (NOISE_GLSL) and vWearRest before it. */
 export const DUST_FRAGMENT_DECL = /* glsl */ `
 uniform vec3 dustFilmColor;
+uniform float dustVeil;
 varying float vDust;
 // How dusty it looks here (0..1), for 'amount' of it, uneven by ± 'mottle'.
 float dustFilmAt( vec3 p, float amount, float mottle ) {
@@ -375,7 +545,7 @@ dustFilm = mix( dustFilm, min( 1.0, dustFilm * ${f(L.glassBoost)} ), dustGlass )
 if ( dustFilm > 0.0 ) {
   float dustGrey = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
   vec3 veiled = mix( diffuseColor.rgb, vec3( dustGrey ), ${f(L.fade)} * dustFilm );
-  veiled = mix( veiled, dustFilmColor, ${f(L.film)} * dustFilm );
+  veiled = mix( veiled, dustFilmColor, dustVeil * dustFilm );
   vec3 milky = mix( diffuseColor.rgb, vec3( ${f(L.glassColor.r)}, ${f(L.glassColor.g)}, ${f(L.glassColor.b)} ), ${f(L.glassFilm)} * dustFilm );
   diffuseColor.rgb = mix( veiled, milky, dustGlass );
   // Glass hazes over: more opaque (paint stays as it is).
@@ -386,6 +556,13 @@ if ( dustFilm > 0.0 ) {
 /** After metalnessmap_fragment (before the snow's): dust takes the metal's shine. */
 export const DUST_METAL = /* glsl */ `
 metalnessFactor = mix( metalnessFactor, 0.0, ${f(L.metalLoss)} * dustFilm );`;
+
+/**
+ * How far the paint's veil goes toward the dust's colour at full dust, for the shader's uniform
+ * (a material can set its own as `userData.dustVeil` before it's drawn: dark metal shows a light
+ * film faintly, so the grille's bars take more).
+ */
+export const DUST_VEIL = LOOK.film;
 
 /** The look's colour, for the shader's uniform. */
 export const DUST_LOOK_COLOR = LOOK.color;

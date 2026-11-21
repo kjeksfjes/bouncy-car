@@ -5,7 +5,7 @@ import { SUN_DIR } from '../render/stage';
 import type { CarPiece } from './carModel';
 import { NOISE_GLSL } from './shaderNoise';
 import { SNOW_COLOR, SNOW_FRAGMENT_DECL, SNOW_GLITTER, SNOW_LOOK_COLOR, SNOW_METAL, SNOW_NORMAL, SNOW_VERTEX, SNOW_VERTEX_DECL } from './snowCover';
-import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
+import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VEIL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
 
 /** Paint wear feel values (part of the car's damage config). */
 export interface WearTuning {
@@ -399,6 +399,7 @@ export function paintWithWear(material: THREE.MeshStandardMaterial): void {
     shader.uniforms.snowColor = { value: SNOW_LOOK_COLOR };
     shader.uniforms.snowSun = { value: SUN_DIR };
     shader.uniforms.dustFilmColor = { value: DUST_LOOK_COLOR };
+    shader.uniforms.dustVeil = { value: DUST_VEIL };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
