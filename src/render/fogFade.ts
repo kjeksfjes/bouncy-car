@@ -19,6 +19,24 @@ export const fogSun = { dir: { value: new THREE.Vector3(0, 1, 0) }, color: { val
  */
 export const fogThick = { scale: { value: 0 }, reach: { value: 0 } };
 export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value: new THREE.Color(1, 1, 1) }, curve: { value: 1 } };
+/**
+ * A sandstorm's wall out there (StormWall sets it: see its WALL for the meaning of each): the haze
+ * in front of it takes on the colour the wall shows behind each spot (where the view's line, seen
+ * from above, meets the wall's circle, `centre` and `radius`, facing it, under its `top`) instead of
+ * the sky's, `amount` of the way (0 with none), so far land fades into the storm rather than
+ * standing pale against it; where the wall thins out edge-on, back toward the sky's haze.
+ */
+export const fogStorm = {
+  centre: { value: new THREE.Vector2() },
+  radius: { value: 1 },
+  top: { value: 0 },
+  low: { value: new THREE.Color() },
+  high: { value: new THREE.Color() },
+  edgeOn: { value: new THREE.Vector2() },
+  hazeFar: { value: new THREE.Vector2() },
+  hazeMax: { value: 0 },
+  amount: { value: 0 },
+};
 
 /**
  * Aerial perspective: distance lifts colours toward the pale haze gently, clear near the camera and
@@ -80,7 +98,7 @@ export function installFogFade(): void {
   replace(
     'fog_pars_fragment',
     'uniform vec3 fogColor;',
-    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tvarying vec3 vFogPosition;',
+    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tvarying vec3 vFogPosition;',
   );
   replace(
     'fog_fragment',
@@ -102,6 +120,30 @@ export function installFogFade(): void {
 	vec3 fogSkyColor = mix( fogColor, fogSkyTop, pow( fogUp, fogSkyCurve ) * smoothstep( 0.0, 0.06, fogUp ) );
 	fogSkyColor = mix( fogSkyColor, fogSkyBelow, smoothstep( 0.0, -0.2, fogWorldDir.y ) );
 	vec3 fogHaze = mix( fogColor, fogSkyColor, fogEdge ) + fogSunColor * pow( fogSun, ${SUN_GLOW.power.toFixed(1)} ) * ${SUN_GLOW.amount.toFixed(3)};
+	// In front of a sandstorm's wall, the colour it shows behind (see fogStorm; as StormWall's shader
+	// colours it). Where the view's line meets its circle from outside, seen from above (relative to
+	// the circle's middle: its radius is km, so squares would lose the metres).
+	if ( fogStormAmount > 0.001 ) {
+		float fogFlatLength = max( length( fogWorldDir.xz ), 1e-4 );
+		vec2 fogFlat = fogWorldDir.xz / fogFlatLength;
+		vec2 fogFromCentre = cameraPosition.xz - fogStormCentre;
+		float fogOut = length( fogFromCentre );
+		float fogB = dot( fogFromCentre, fogFlat );
+		float fogDisc = fogB * fogB - ( fogOut - fogStormRadius ) * ( fogOut + fogStormRadius );
+		float fogWallAt = - fogB - sqrt( max( fogDisc, 0.0 ) );
+		if ( fogDisc > 0.0 && fogWallAt > 0.0 ) {
+			float fogFacing = dot( ( fogFromCentre + fogFlat * fogWallAt ) / fogStormRadius, - fogFlat );
+			float fogWallUp = fogWorldDir.y * fogWallAt / fogFlatLength;
+			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
+			vec3 fogWall = mix( fogStormLow, fogStormHigh, 0.25 + 0.6 * clamp( fogWallUp / fogStormTop, 0.0, 1.0 ) );
+			#ifdef TONE_MAPPING
+			fogWall = toneMapping( fogWall );
+			#endif
+			fogWall = linearToOutputTexel( vec4( fogWall, 1.0 ) ).rgb;
+			fogWall = mix( fogWall, fogColor, fogStormHazeMax * smoothstep( fogStormHazeFar.x, fogStormHazeFar.y, fogWallAt ) );
+			fogHaze = mix( fogHaze, fogWall, fogBehind );
+		}
+	}
 	float fogLuma = dot( gl_FragColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
 	vec3 fogDrained = mix( gl_FragColor.rgb, vec3( fogLuma ), fogFactor * fogFade * ${H.desaturate.toFixed(3)} );
 	gl_FragColor.rgb = mix( fogDrained, fogHaze, fogFactor );`,
@@ -116,5 +158,14 @@ export function installFogFade(): void {
     shader.uniforms.fogSkyTop = fogSky.top;
     shader.uniforms.fogSkyBelow = fogSky.below;
     shader.uniforms.fogSkyCurve = fogSky.curve;
+    shader.uniforms.fogStormCentre = fogStorm.centre;
+    shader.uniforms.fogStormRadius = fogStorm.radius;
+    shader.uniforms.fogStormTop = fogStorm.top;
+    shader.uniforms.fogStormLow = fogStorm.low;
+    shader.uniforms.fogStormHigh = fogStorm.high;
+    shader.uniforms.fogStormEdgeOn = fogStorm.edgeOn;
+    shader.uniforms.fogStormHazeFar = fogStorm.hazeFar;
+    shader.uniforms.fogStormHazeMax = fogStorm.hazeMax;
+    shader.uniforms.fogStormAmount = fogStorm.amount;
   };
 }

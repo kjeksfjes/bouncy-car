@@ -34,6 +34,7 @@ import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { Sandstorm } from './world/sandstorm';
+import { StormWall } from './render/stormWall';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -155,6 +156,7 @@ export class Game {
   /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
   private readonly sandstorm = new Sandstorm();
   private readonly grit: Snowfall;
+  private readonly stormWall: StormWall;
   private readonly wind = new THREE.Vector3();
   /** Game time for the wind's turning (s). */
   private snowClock = 0;
@@ -211,6 +213,7 @@ export class Game {
     this.litter = new Litter(this.stage.scene, this.trees, ground);
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
+    this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -499,6 +502,8 @@ export class Game {
     this.snowfall.smokeAt(this.nearestSmoke());
     this.grit.update(gt, this.stage.camera.position, this.sandstorm.level, wind);
     this.grit.smokeAt(this.nearestSmoke());
+    const storm = this.sandstorm;
+    this.stormWall.update(gt, this.stage.camera.position, storm.wallFrom, storm.wallDistance, storm.wallFade);
     this.traffic.update(gt, pos, this.view);
     this.stage.follow(pos);
     this.updateWarmth(dt);
@@ -508,7 +513,7 @@ export class Game {
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
     this.juice.sandstorm = this.sandstorm.level;
-    this.juice.stormDust = this.sandstorm.haze;
+    this.juice.stormDust = this.sandstorm.tint;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
@@ -595,7 +600,7 @@ export class Game {
     this.dryness += (dry - this.dryness) * (1 - Math.exp(-WARMTH_EASE * dt));
     if (Math.abs(dry - this.dryness) < 0.002) this.dryness = dry;
     this.stage.setDryness(this.dryness);
-    this.stage.setDust(this.sandstorm.haze);
+    this.stage.setDust(this.sandstorm.haze, this.sandstorm.tint);
     this.stage.setWarmth(this.warmth);
   }
 

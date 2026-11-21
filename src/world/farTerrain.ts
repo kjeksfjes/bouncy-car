@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { replaceOnce as patchOnce } from '../render/shaderPatch';
+import { addStormFront } from '../render/stormFront';
 import { emptySample, faceEnvironment } from './environment';
 import { hash2 } from './noise';
 import { buildFarTrees, kindOf, type TreeKind } from './props';
@@ -112,6 +113,8 @@ export class FarTerrain {
           '\tif (all(greaterThanEqual(farCell, vec2(0.0))) && all(lessThan(farCell, vec2(farMaskSize))) && texture2D(farMask, (farCell + 0.5) / farMaskSize).r > 0.5) discard;',
         ].join('\n'),
       );
+      // A sandstorm's front darkens the ground at its foot (see stormFront), the far trees too.
+      addStormFront(shader);
     };
   }
 

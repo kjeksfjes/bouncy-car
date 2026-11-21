@@ -94,7 +94,8 @@ const OVERCAST = {
  * light and warms toward `sunWarm` (its disc, glow and flare gone), the light all round to
  * `ambient` ×, shadows soft (`shadowRadius`); the haze starts `near` m from the camera, builds
  * over `hazeScale` m to full, and everything is gone by `far` m (eased in by distance on a log
- * scale, so the view shrinks steadily as the dust thickens). Feel values: scary to start with.
+ * scale, so the view shrinks steadily as the dust thickens). Ahead of the storm (its tint without
+ * the dust, see setDust) the distance haze thins by up to `clearAhead`. Feel values: scary to start with.
  */
 const DUST = {
   skyTop: '#8f6a4b',
@@ -105,10 +106,12 @@ const DUST = {
   sunWarm: '#ffa860',
   ambient: 0.75,
   shadowRadius: 12,
-  near: 3,
-  far: 28,
-  hazeScale: 10,
+  near: 6,
+  far: 45,
+  hazeScale: 18,
   hazeReach: 1,
+  /** The air ahead of a storm front is clear: the distance haze thins by this share at full tint (see setDust). */
+  clearAhead: 0.65,
 };
 /** The renderer's exposure, looking anywhere but into the sun. */
 const EXPOSURE = 1.05;
@@ -239,8 +242,9 @@ export class Stage {
   private bakedWarmth = 0;
   private bakedOvercast = 0;
   private bakedDust = 0;
-  /** How thick a sandstorm's dust is (0 .. 1: see setDust). */
+  /** How thick a sandstorm's dust is (0 .. 1: see setDust), and how far its colour and gloom reach. */
   private dust = 0;
+  private dustTint = 0;
   private bakedDryness = 0;
   /** How far toward the desert the atmosphere is (0 .. 1: see setDryness). */
   private dryness = 0;
@@ -267,7 +271,10 @@ export class Stage {
     container.appendChild(renderer.domElement);
     this.renderer = renderer;
 
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1500);
+    // Far out (past the land, which the haze ends by viewDistance) for a sandstorm's front, whose
+    // flanks run off toward the horizon kilometres away (see StormWall). Depth precision is set by
+    // the near plane, so this costs the near ground none.
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 15000);
 
     // Fog far must stay inside the far view's reach (see FarTerrain).
     this.scene.fog = new THREE.Fog(PALETTE.horizon, HAZE_NEAR, this.viewDistance);
@@ -329,7 +336,7 @@ export class Stage {
       const curve = THREE.MathUtils.lerp(THREE.MathUtils.lerp(COOL_CURVE, WARM.curve, t), DESERT.curve, d);
       u.curve.value = THREE.MathUtils.lerp(curve, OVERCAST.curve, k);
       // A sandstorm's dust over all of it.
-      const s = this.dust;
+      const s = this.dustTint;
       u.top.value.lerp(_warm.set(DUST.skyTop), s);
       u.horizon.value.lerp(_warm.set(DUST.horizon), s);
       u.below.value.lerp(_warm.set(DUST.belowHorizon), s);
@@ -338,7 +345,7 @@ export class Stage {
     }
     // The light filling the shade in the desert: warmed, as the sand bounces its colour all round.
     const env = (this.envSky.material as THREE.ShaderMaterial).uniforms;
-    const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast) * (1 - this.dust);
+    const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast) * (1 - this.dustTint);
     env.top.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     env.horizon.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     // The ambient light sees the ground below the horizon, not the haze.
@@ -349,7 +356,7 @@ export class Stage {
     const fog = this.scene.fog as THREE.Fog;
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
     // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
-    fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast) * (1 - this.dust));
+    fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast) * (1 - this.dustTint));
     // In output colour space, as three hands the fog its own colour (the haze mixes after it).
     sky.top.value.getRGB(fogSky.top.value, THREE.SRGBColorSpace);
     sky.below.value.getRGB(fogSky.below.value, THREE.SRGBColorSpace);
@@ -357,8 +364,8 @@ export class Stage {
     fogFade.value = t * THREE.MathUtils.lerp(1, DESERT.drain, this.dryness);
     const k = this.overcast;
     const settled = (now: number, baked: number) => Math.abs(now - baked) < REBAKE_STEP && (now === baked || (now !== 0 && now !== 1));
-    if (!settled(t, this.bakedWarmth) || !settled(k, this.bakedOvercast) || !settled(this.dryness, this.bakedDryness) || !settled(this.dust, this.bakedDust)) {
-      this.bakedDust = this.dust;
+    if (!settled(t, this.bakedWarmth) || !settled(k, this.bakedOvercast) || !settled(this.dryness, this.bakedDryness) || !settled(this.dustTint, this.bakedDust)) {
+      this.bakedDust = this.dustTint;
       this.bakedWarmth = t;
       this.bakedOvercast = k;
       this.bakedDryness = this.dryness;
@@ -395,11 +402,15 @@ export class Stage {
   /**
    * How thick a sandstorm's dust is, 0 (none) .. 1 (at its worst): see DUST. Takes effect in the
    * sky's colours at the next setWarmth.
+   * @param tint how far its colour and gloom reach (the sky, the light), at least `dust`: more as its
+   *   wall comes in, the air ahead of it already brown and the sun dimming, while the view stays clear
    */
-  setDust(dust: number): void {
+  setDust(dust: number, tint = dust): void {
     const s = THREE.MathUtils.clamp(dust, 0, 1);
-    if (s === this.dust) return;
+    const c = THREE.MathUtils.clamp(Math.max(s, tint), 0, 1);
+    if (s === this.dust && c === this.dustTint) return;
     this.dust = s;
+    this.dustTint = c;
     this.setStrengths();
   }
 
@@ -429,16 +440,22 @@ export class Stage {
     }
     // A sandstorm's dust: the sun dims and warms, the light goes flat and the view closes in.
     const s = this.dust;
-    if (s > 0) {
+    const c = this.dustTint;
+    if (c > 0) {
       const D = DUST;
-      const murk = (1 - s) * (1 - s);
-      this.sun.intensity *= lerp(1, D.sunLight, s);
-      this.sun.color.lerp(_warm.set(D.sunWarm), s);
-      this.sun.shadow.radius = lerp(this.sun.shadow.radius, D.shadowRadius, s);
-      this.scene.environmentIntensity *= lerp(1, D.ambient, s);
-      this.flare.setStrength(clear * clear * clear * murk * (1 - s));
+      const murk = (1 - c) * (1 - c);
+      this.sun.intensity *= lerp(1, D.sunLight, c);
+      this.sun.color.lerp(_warm.set(D.sunWarm), c);
+      this.sun.shadow.radius = lerp(this.sun.shadow.radius, D.shadowRadius, c);
+      this.scene.environmentIntensity *= lerp(1, D.ambient, c);
+      this.flare.setStrength(clear * clear * clear * murk * (1 - c));
       (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.multiplyScalar(murk);
       fogSun.color.value.multiplyScalar(murk);
+      // Clear air only ahead of the dust: the tint the dust hasn't matched yet.
+      fogThick.reach.value *= 1 - D.clearAhead * Math.max(0, c - s);
+    }
+    if (s > 0) {
+      const D = DUST;
       fogThick.scale.value = lerp(fogThick.scale.value, D.hazeScale, s);
       fogThick.reach.value = lerp(fogThick.reach.value, D.hazeReach, s);
       if (fog.near !== CLEAR_AIR) {
@@ -503,7 +520,7 @@ export class Stage {
     const toward = THREE.MathUtils.smoothstep(_view.dot(SUN_DIR), Math.cos(G.outer), Math.cos(G.inner));
     const into = toward > 0 && this.sunAbove(groundAt) ? toward : 0;
     // Behind cloud there's no sun to glare.
-    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dust));
+    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dustTint));
     const now = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = goal + (now - goal) * Math.exp(-dt / (goal < now ? G.darken : G.recover));
   }

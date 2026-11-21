@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DESERT_WIND } from '../world/biome';
+import { addStormFront } from './stormFront';
 import { MOUNTAIN_SLOPE } from '../world/terrainField';
 
 /**
@@ -175,5 +176,7 @@ if (vRipple > 0.001) {
   }
 }`,
       );
+    // A sandstorm's front darkens the ground at its foot (see stormFront).
+    addStormFront(shader);
   };
 }
