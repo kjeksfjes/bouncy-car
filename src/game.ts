@@ -36,6 +36,7 @@ import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { Sandstorm } from './world/sandstorm';
 import { StormWall } from './render/stormWall';
 import { updateSandStreamers } from './render/sandStreamers';
+import { smokeWind } from './render/smoke';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -524,6 +525,7 @@ export class Game {
     this.juice.snowfall = this.snowAmount();
     this.juice.sandstorm = this.sandstorm.level;
     this.juice.stormWind.copy(this.sandstorm.wind());
+    smokeWind.copy(this.sandstorm.wind()).multiplyScalar(this.sandstorm.level);
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);
