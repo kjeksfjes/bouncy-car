@@ -269,6 +269,11 @@ export class DustCover {
     each(
       pieces,
       (dust, i, p, n, open, piece) => {
+        const lowness = spray.length > 0 ? THREE.MathUtils.clamp(1 - (p.y - groundY) / C.lowTop, 0, 1) : 0;
+        const was = dust.getX(i);
+        const ceiling = ceilingAt(piece, lowness, p.y, n.y);
+        // Full already: it takes no more, so the spray needn't be summed.
+        if (was >= ceiling) return false;
         let add = 0;
         for (const e of spray) {
           const d = p.distanceTo(e.at);
@@ -276,12 +281,9 @@ export class DustCover {
           const facing = n.dot(_d.subVectors(e.at, p).normalize());
           add += C.sprayTyre * e.amount * (1 - d / C.tyreReach) * (0.3 + 0.7 * Math.max(0, facing));
         }
-        const lowness = spray.length > 0 ? THREE.MathUtils.clamp(1 - (p.y - groundY) / C.lowTop, 0, 1) : 0;
         add += C.sprayLow * sprayed * lowness;
         add += C.settle * sprayed * Math.max(0, n.y);
         add += C.plume * plume * (C.plumeAll + (1 - C.plumeAll) * Math.max(0, -n.dot(way)));
-        const was = dust.getX(i);
-        const ceiling = ceilingAt(piece, lowness, p.y, n.y);
         add *= open * Math.max(0, 1 - was / ceiling);
         // Nearly at its ceiling, the steps left are too small to see: not worth an upload.
         if (add < C.least) return false;
@@ -552,15 +554,17 @@ function withPartDust(
     THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
     shader.uniforms.lampDust = dust;
     shader.uniforms.lampDustColor = { value: LOOK.color };
+    // The tyre's radius, per material (not in the code: the shader is shared between all tyres).
+    shader.uniforms.partRing = { value: ring };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vPartLocal;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvPartLocal = position;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float lampDust;\nuniform vec3 lampDustColor;\nvarying vec3 vPartLocal;\n${NOISE_GLSL}`)
+      .replace('#include <common>', `#include <common>\nuniform float lampDust;\nuniform vec3 lampDustColor;\nuniform float partRing;\nvarying vec3 vPartLocal;\n${NOISE_GLSL}`)
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-float partBand = ${ring > 0 ? `mix( ${f(L.tyreBand[0])}, ${f(L.tyreBand[1])}, smoothstep( 0.55, 0.97, length( vPartLocal.yz ) / ${f(ring)} ) )` : '1.0'};
+float partBand = ${ring > 0 ? `mix( ${f(L.tyreBand[0])}, ${f(L.tyreBand[1])}, smoothstep( 0.55, 0.97, length( vPartLocal.yz ) / partRing ) )` : '1.0'};
 float partDust = clamp( lampDust * partBand * ( 1.0 + ${f(mottle)} * wearNoise( vPartLocal * ${f(L.wheelMottleScale)} + 5.0 ) ), 0.0, 1.0 );
 diffuseColor.rgb = mix( diffuseColor.rgb, vec3( dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ), ${f(fade)} * partDust );
 diffuseColor.rgb = mix( diffuseColor.rgb, lampDustColor, ${f(film)} * partDust );

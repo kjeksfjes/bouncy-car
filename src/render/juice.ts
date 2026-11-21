@@ -208,8 +208,11 @@ const JUICE = {
      * In a shadow another dune casts, it gets only the shade light, as the ground does: found by
      * stepping from the spot toward the sun (`shadowStep` m first, each step `shadowGrowth` × the
      * last, out to `shadowReach` m: past the tallest dune's shadow) and seeing whether the ground
-     * rises above the line. Not the car's own shadow.
+     * rises above the line. Not the car's own shadow. Remembered per spot `shadowCell` m across
+     * (the land and the sun stand still), in a table of 2^`shadowBits` spots.
      */
+    shadowCell: 0.5,
+    shadowBits: 14,
     shadowStep: 1.5,
     shadowGrowth: 1.15,
     shadowReach: 150,
@@ -1086,11 +1089,30 @@ export class Juice implements CarEvents {
   /** Whether the ground hides the sun from `at` (see JUICE.sand.shadowStep). */
   private sunHidden(at: THREE.Vector3): boolean {
     const S = JUICE.sand;
+    const ix = Math.floor(at.x / S.shadowCell);
+    const iz = Math.floor(at.z / S.shadowCell);
+    const m = this.shadowMemo;
+    const slot = (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663)) & (m.hidden.length - 1);
+    if (m.x[slot] === ix && m.z[slot] === iz && m.hidden[slot] >= 0) return m.hidden[slot] === 1;
+    let hidden = false;
     for (let d = S.shadowStep; d < S.shadowReach; d *= S.shadowGrowth) {
-      if (this.field.quickHeight(at.x + SUN_DIR.x * d, at.z + SUN_DIR.z * d) > at.y + SUN_DIR.y * d) return true;
+      if (this.field.quickHeight(at.x + SUN_DIR.x * d, at.z + SUN_DIR.z * d) > at.y + SUN_DIR.y * d) {
+        hidden = true;
+        break;
+      }
     }
-    return false;
+    m.x[slot] = ix;
+    m.z[slot] = iz;
+    m.hidden[slot] = hidden ? 1 : 0;
+    return hidden;
   }
+
+  /** Spots whose sun shadow is known (see JUICE.sand.shadowCell): their grid position, and 1 hidden, 0 lit, −1 not yet. */
+  private readonly shadowMemo = {
+    x: new Int32Array(1 << JUICE.sand.shadowBits),
+    z: new Int32Array(1 << JUICE.sand.shadowBits),
+    hidden: new Int8Array(1 << JUICE.sand.shadowBits).fill(-1),
+  };
 
   /**
    * One particle of thrown sand: mostly heavy sand, now and then a grain or a little fine dust, in

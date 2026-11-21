@@ -72,6 +72,9 @@ export interface Emission {
   alpha: number;
 }
 
+/** How far (m) a particle moves sideways before the ground under it is looked up again (see Particles.ground). */
+const GROUND_RECHECK = 0.1;
+
 /** When particles are drawn among the see-through things (see the constructor). */
 const PARTICLES_ORDER = 1;
 
@@ -219,6 +222,13 @@ export class Particles {
   private readonly grow: Float32Array;
   private readonly age: Float32Array;
   private readonly life: Float32Array;
+  /**
+   * The ground's height under each particle and where it was looked up (x, z): looked up again
+   * only once the particle has moved GROUND_RECHECK m from there (most of a particle's life is
+   * spent resting or drifting slowly).
+   */
+  private readonly ground: Float32Array;
+  private readonly groundAt: Float32Array;
   private readonly alpha: Float32Array;
   private readonly baseAlpha: Float32Array;
   private readonly tint: Float32Array;
@@ -243,6 +253,8 @@ export class Particles {
     this.grow = new Float32Array(n);
     this.age = new Float32Array(n);
     this.life = new Float32Array(n);
+    this.ground = new Float32Array(n);
+    this.groundAt = new Float32Array(n * 2);
     this.alpha = new Float32Array(n);
     this.baseAlpha = new Float32Array(n);
     this.tint = new Float32Array(n * 3);
@@ -322,6 +334,15 @@ export class Particles {
     this.life[i] = e.life;
     this.baseAlpha[i] = e.alpha;
     if (this.seed) this.seed[i] = Math.random();
+    this.lookUpGround(i);
+  }
+
+  private lookUpGround(i: number): void {
+    const x = this.position[i * 3];
+    const z = this.position[i * 3 + 2];
+    this.ground[i] = this.field.quickHeight(x, z) + 0.05;
+    this.groundAt[i * 2] = x;
+    this.groundAt[i * 2 + 1] = z;
   }
 
   /** With `grainy`: how much (0..1) of sand's texture the particles show. */
@@ -342,6 +363,12 @@ export class Particles {
     const wind = this.opts.wind;
     const hold = this.opts.hold;
     const swell = this.opts.swell ?? 0;
+    const airX = wind ? wind.x : 0;
+    const airY = wind ? wind.y : 0;
+    const airZ = wind ? wind.z : 0;
+    const recheck = GROUND_RECHECK * GROUND_RECHECK;
+    const ground = this.ground;
+    const groundAt = this.groundAt;
     let i = 0;
     while (i < this.count) {
       this.age[i] += dt;
@@ -350,16 +377,20 @@ export class Particles {
         continue;
       }
       const o = i * 3;
-      this.velocity[o + 1] -= g;
-      for (let k = 0; k < 3; k++) {
-        const air = wind ? wind.getComponent(k) : 0;
-        this.velocity[o + k] = air + (this.velocity[o + k] - air) * keep;
-        this.position[o + k] += this.velocity[o + k] * dt;
-      }
-      // Settle on the snow instead of falling through it.
-      const ground = this.field.quickHeight(this.position[o], this.position[o + 2]) + 0.05;
-      if (this.position[o + 1] < ground) {
-        this.position[o + 1] = ground;
+      const v = this.velocity;
+      const pos = this.position;
+      v[o] = airX + (v[o] - airX) * keep;
+      v[o + 1] = airY + (v[o + 1] - g - airY) * keep;
+      v[o + 2] = airZ + (v[o + 2] - airZ) * keep;
+      pos[o] += v[o] * dt;
+      pos[o + 1] += v[o + 1] * dt;
+      pos[o + 2] += v[o + 2] * dt;
+      // Settle on the ground instead of falling through it.
+      const dx = pos[o] - groundAt[i * 2];
+      const dz = pos[o + 2] - groundAt[i * 2 + 1];
+      if (dx * dx + dz * dz > recheck) this.lookUpGround(i);
+      if (pos[o + 1] < ground[i]) {
+        pos[o + 1] = ground[i];
         this.velocity[o] *= 0.3;
         this.velocity[o + 1] = 0;
         this.velocity[o + 2] *= 0.3;
@@ -374,8 +405,14 @@ export class Particles {
     if (this.drawn && eye) this.drawFarToNear(eye);
     if (this.geometry instanceof THREE.InstancedBufferGeometry) this.geometry.instanceCount = this.count;
     else this.geometry.setDrawRange(0, this.count);
-    for (const name of [this.positionName, 'size', 'alpha', 'tint']) this.geometry.getAttribute(name).needsUpdate = true;
-    if (this.seed) this.geometry.getAttribute('seed').needsUpdate = true;
+    // Only the live part of the buffers goes up (none with none live: nothing's drawn).
+    if (this.count === 0) return;
+    for (const name of [this.positionName, 'size', 'alpha', 'tint', ...(this.seed ? ['seed'] : [])]) {
+      const attribute = this.geometry.getAttribute(name) as THREE.BufferAttribute;
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, this.count * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
   }
 
   /** Copies the particles into the drawn buffers, the farthest near side from `eye` first (see `sort`). */
@@ -415,6 +452,9 @@ export class Particles {
     this.life[i] = this.life[last];
     this.alpha[i] = this.alpha[last];
     this.baseAlpha[i] = this.baseAlpha[last];
+    this.ground[i] = this.ground[last];
+    this.groundAt[i * 2] = this.groundAt[last * 2];
+    this.groundAt[i * 2 + 1] = this.groundAt[last * 2 + 1];
     if (this.seed) this.seed[i] = this.seed[last];
   }
 }

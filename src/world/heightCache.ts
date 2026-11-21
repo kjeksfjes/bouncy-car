@@ -1,22 +1,27 @@
 /**
  * The ground's height on a grid `cell` m across, each point worked out the first time it's asked
- * for and kept (up to `limit` points; then those become the old set, still read from and carried
- * over as they're asked for again, and the set before them goes), read between them bilinearly: within
- * a millimetre of the exact height on average and about 3 cm at worst (on sharp ridges), several
- * times quicker. For effects that look the ground up for every particle every frame (snow powder,
- * ice glints, sparks, glass shards), where the exact height cost milliseconds a frame.
+ * for and kept, read between them bilinearly: within a millimetre of the exact height on average
+ * and about 3 cm at worst (on sharp ridges), several times quicker. For effects that look the
+ * ground up for every particle every frame (sand, grains, snow powder, ice glints, sparks, glass
+ * shards), where the exact height cost milliseconds a frame.
+ *
+ * Kept in a flat table of 2^`bits` slots, each point in the slot its grid position hashes to; a
+ * point landing on a taken slot replaces what was there (so the points round where things are now
+ * stay, and old ones go one by one, never all at once). Not a Map: its lookups, with keys this big,
+ * cost more than the rest of a particle's step.
  */
-const HEIGHT_CACHE = { cell: 0.25, limit: 200_000 };
+const HEIGHT_CACHE = { cell: 0.25, bits: 19 };
 
-/** Grid indices are offset by this and packed into one number as a key (both fit in 24 bits). */
-const OFFSET = 2 ** 23;
-const SPAN = 2 ** 24;
+const SLOTS = 1 << HEIGHT_CACHE.bits;
+const MASK = SLOTS - 1;
+/** Marks an empty slot (no grid index gets this far out). */
+const EMPTY = 0x7fffffff;
 
 /** A cached, slightly approximate ground height (see HEIGHT_CACHE). */
 export class HeightCache {
-  private points = new Map<number, number>();
-  /** The points kept before `points` filled up: what's still asked for moves across (see HEIGHT_CACHE). */
-  private old = new Map<number, number>();
+  private readonly keyX = new Int32Array(SLOTS).fill(EMPTY);
+  private readonly keyZ = new Int32Array(SLOTS);
+  private readonly heights = new Float64Array(SLOTS);
 
   /** @param height the exact ground height at (x, z) */
   constructor(private readonly height: (x: number, z: number) => number) {}
@@ -35,18 +40,12 @@ export class HeightCache {
   }
 
   private point(ix: number, iz: number): number {
-    const key = (ix + OFFSET) * SPAN + (iz + OFFSET);
-    let h = this.points.get(key);
-    if (h === undefined) {
-      // Not all at once afresh: the points round where things are now carry over from the old set,
-      // so a full cache doesn't cost a burst of exact heights the next frames.
-      if (this.points.size >= HEIGHT_CACHE.limit) {
-        this.old = this.points;
-        this.points = new Map();
-      }
-      h = this.old.get(key) ?? this.height(ix * HEIGHT_CACHE.cell, iz * HEIGHT_CACHE.cell);
-      this.points.set(key, h);
-    }
+    const slot = (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663)) & MASK;
+    if (this.keyX[slot] === ix && this.keyZ[slot] === iz) return this.heights[slot];
+    const h = this.height(ix * HEIGHT_CACHE.cell, iz * HEIGHT_CACHE.cell);
+    this.keyX[slot] = ix;
+    this.keyZ[slot] = iz;
+    this.heights[slot] = h;
     return h;
   }
 }

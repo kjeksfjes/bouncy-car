@@ -226,6 +226,8 @@ export class GroundScars {
       // is drawn over the older where they cross (height steps between them flicker with distance).
       transparent: !!look.sand,
       depthWrite: !look.sand,
+      // Sand tracks face up, seen from above: one pass (see-through double-sided draws twice).
+      forceSinglePass: !!look.sand,
       roughness: 1,
       // A rut's open ends show the lips from inside.
       side: THREE.DoubleSide,
