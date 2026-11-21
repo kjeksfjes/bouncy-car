@@ -68,6 +68,20 @@ const JUICE = {
     life: [0.8, 1.3] as const,
     alpha: 0.9,
     grains: 0.2,
+    /**
+     * Grains you can see fly: besides the rest, each particle of thrown sand sends `extra` grains
+     * (on average) flying, `size` m across with crisp edges, thrown a little faster (× `faster`,
+     * min..max), falling straight back (little drag) within `life` s; each `shade` (min..max) of
+     * the sand's colour, so some show darker and some catch the sun. Drawn after the dust plume so
+     * they show at the edge of the cloud.
+     */
+    grain: {
+      extra: 0.6,
+      size: [0.025, 0.06] as const,
+      faster: [1, 1.35] as const,
+      life: [0.6, 1.2] as const,
+      shade: [0.6, 1.2] as const,
+    },
     dust: 0.15,
     /** On firm sand the tyres throw this share of the spray (coarse sand is loose sand's; see plume). */
     firmSpray: 0.5,
@@ -323,6 +337,8 @@ const _sandTint = new THREE.Color();
 const _sandGrain = new THREE.Color();
 const _sandDust = new THREE.Color();
 const _plumeTint = new THREE.Color();
+const _grainV = new THREE.Vector3();
+const _grainTint = new THREE.Color();
 const _shadeLight = new THREE.Color();
 const _stoneTint = new THREE.Color();
 const _land = new THREE.Vector3();
@@ -378,6 +394,8 @@ export class Juice implements CarEvents {
   private readonly clods: Particles;
   /** Thrown sand: heavy, dense, falling back within a second. */
   private readonly sand: Particles;
+  /** Sand grains you can see fly (see JUICE.sand.grain). */
+  private readonly grains: Particles;
   /** The fine dust firm sand raises, hanging and drifting downwind (see JUICE.sand.plume). */
   private readonly dust: Particles;
   private readonly sparks: Sparks;
@@ -433,6 +451,8 @@ export class Juice implements CarEvents {
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
     this.sand = new Particles(scene, field, { capacity: 3000, blending: THREE.NormalBlending, gravity: 1, drag: 0.8 });
+    // Crisp little dots, after the dust plume (11.5) and before the falling snow's near flakes (12).
+    this.grains = new Particles(scene, field, { capacity: 4000, blending: THREE.NormalBlending, gravity: 1, drag: 0.25, firm: 1, renderOrder: 11.7 });
     const P = JUICE.sand.plume;
     this.dust = new Particles(scene, field, {
       capacity: 3000,
@@ -483,6 +503,7 @@ export class Juice implements CarEvents {
     this.ice.update(dt);
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
+    this.grains.update(dt, halfHeight);
     this.sparks.update(dt, halfHeight);
   }
 
@@ -1004,6 +1025,13 @@ export class Juice implements CarEvents {
       this.snow.emit({ position: at, velocity, size: 0.5 * scale * (1 + Math.random()), grow: 0.8, life: 1.4 + Math.random() * 0.8, color: _sandDust, alpha: 0.35 });
     } else {
       this.sand.emit({ position: at, velocity, size: between(S.size) * scale, grow: 0.5, life: between(S.life), color: Math.random() < 0.5 ? _sandGrain : _sandTint, alpha: S.alpha });
+    }
+    // Grains you can see fly (see grain).
+    const G = S.grain;
+    for (let n = G.extra; n > 0 && Math.random() < n; n--) {
+      _grainV.copy(velocity).multiplyScalar(between(G.faster));
+      _grainTint.copy(_sandTint).multiplyScalar(between(G.shade));
+      this.grains.emit({ position: at, velocity: _grainV, size: between(G.size), grow: 0, life: between(G.life), color: _grainTint, alpha: 1 });
     }
   }
 
