@@ -12,7 +12,9 @@ import * as THREE from 'three';
  * `gustLevel`); it swallows the view, the dust closing in over `rise` s; the storm holds at its
  * worst for `hold` s, then eases over `ease` s as the wall moves off the other way at the same
  * speed (fading back into the distance as it came), and leaves a thin haze that clears over
- * `linger` s. The haze starts closing in once the wall is within `hazeFrom` m.
+ * `linger` s. The haze closes in as the wall comes from `hazeFrom` m to `hazeTo` m, where the wall
+ * is about half faded (see StormWall's `near`): full before the wall is gone, so the view never
+ * shows the pale sky of a storm not yet all there.
  *
  * It comes by chance while the camera is in the desert (dryness over `desert`), on average once
  * every `every` s spent there, never sooner than `calm` s after the last one (or the start).
@@ -24,7 +26,8 @@ const SANDSTORM = {
   approach: { from: 2500, speed: 20, shows: 0.55, browns: 0.4, breeze: 0.25, tint: 0.55 },
   gust: 90,
   gustLevel: 0.75,
-  hazeFrom: 140,
+  hazeFrom: 130,
+  hazeTo: 40,
   rise: 6,
   hold: 90,
   ease: 30,
@@ -135,9 +138,9 @@ export class Sandstorm {
     if (this.stage === 'approaching') {
       const d = this.wallDistance!;
       level = Math.max(A.breeze * (1 - d / A.from), S.gustLevel * (1 - smooth(d, S.gust * 0.3, S.gust)));
-      // Thick by the time the wall reaches the camera (it fades out there).
-      goal = 1 - smooth(d, 0, S.hazeFrom);
-      rate = 2.5;
+      // Thick by the time the wall fades out round the camera.
+      goal = 1 - smooth(d, S.hazeTo, S.hazeFrom);
+      rate = 6;
     } else if (this.stage === 'rising') {
       level = THREE.MathUtils.lerp(S.gustLevel, 1, smooth(this.time, 0, S.rise));
       goal = 1;
