@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BILLOWS_GLSL } from './stormBillows';
 
 /**
  * How far the haze drains colour as it lifts it (0..1, Stage.setWarmth sets it): none in the snow,
@@ -22,8 +23,8 @@ export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value
 /**
  * A sandstorm's wall out there (StormWall sets it: see its WALL for the meaning of each): the haze
  * in front of it takes on the colour the wall shows behind each spot (where the view's line, seen
- * from above, meets the wall's circle, `centre` and `radius`, facing it, under its `top`) instead of
- * the sky's, `amount` of the way (0 with none), so far land fades into the storm rather than
+ * from above, meets the wall's circle, `centre` and `radius`, facing it, under its `top`; its very
+ * billows there, see BILLOWS) instead of the sky's, `amount` of the way (0 with none), so far land fades into the storm rather than
  * standing pale against it; where the wall thins out edge-on, back toward the sky's haze.
  */
 export const fogStorm = {
@@ -36,6 +37,10 @@ export const fogStorm = {
   hazeFar: { value: new THREE.Vector2() },
   hazeMax: { value: 0 },
   amount: { value: 0 },
+  /** Its billows' clock (s), where the camera is along it (m) and its turn (cos, sin of its heading): see StormWall. */
+  time: { value: 0 },
+  along: { value: 0 },
+  turn: { value: new THREE.Vector2(1, 0) },
 };
 
 /**
@@ -98,7 +103,7 @@ export function installFogFade(): void {
   replace(
     'fog_pars_fragment',
     'uniform vec3 fogColor;',
-    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tvarying vec3 vFogPosition;',
+    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL,
   );
   replace(
     'fog_fragment',
@@ -132,10 +137,14 @@ export function installFogFade(): void {
 		float fogDisc = fogB * fogB - ( fogOut - fogStormRadius ) * ( fogOut + fogStormRadius );
 		float fogWallAt = - fogB - sqrt( max( fogDisc, 0.0 ) );
 		if ( fogDisc > 0.0 && fogWallAt > 0.0 ) {
-			float fogFacing = dot( ( fogFromCentre + fogFlat * fogWallAt ) / fogStormRadius, - fogFlat );
+			vec2 fogOnWall = fogFromCentre + fogFlat * fogWallAt;
+			float fogFacing = dot( fogOnWall / fogStormRadius, - fogFlat );
 			float fogWallUp = fogWorldDir.y * fogWallAt / fogFlatLength;
 			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
-			vec3 fogWall = mix( fogStormLow, fogStormHigh, 0.25 + 0.6 * clamp( fogWallUp / fogStormTop, 0.0, 1.0 ) );
+			// Its billows there: metres along it as its mesh measures them (turned back by its heading).
+			vec2 fogLocal = vec2( fogOnWall.x * fogStormTurn.x - fogOnWall.y * fogStormTurn.y, fogOnWall.x * fogStormTurn.y + fogOnWall.y * fogStormTurn.x );
+			float fogBillows = stormBillows( vec2( atan( fogLocal.x, - fogLocal.y ) * fogStormRadius + fogStormAlong, fogWallUp ), fogStormTime );
+			vec3 fogWall = mix( fogStormLow, fogStormHigh, clamp( 0.25 + 0.6 * clamp( fogWallUp / fogStormTop, 0.0, 1.0 ) + 0.5 * ( fogBillows - 0.5 ), 0.0, 1.0 ) );
 			#ifdef TONE_MAPPING
 			fogWall = toneMapping( fogWall );
 			#endif
@@ -167,5 +176,8 @@ export function installFogFade(): void {
     shader.uniforms.fogStormHazeFar = fogStorm.hazeFar;
     shader.uniforms.fogStormHazeMax = fogStorm.hazeMax;
     shader.uniforms.fogStormAmount = fogStorm.amount;
+    shader.uniforms.fogStormTime = fogStorm.time;
+    shader.uniforms.fogStormAlong = fogStorm.along;
+    shader.uniforms.fogStormTurn = fogStorm.turn;
   };
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fogStorm } from './fogFade';
+import { BILLOWS, BILLOWS_GLSL } from './stormBillows';
 import { stormFront } from './stormFront';
 
 /**
@@ -11,8 +12,8 @@ import { stormFront } from './stormFront';
  * `hazeMax` of the way, from `hazeFar[0]` m from the camera to `hazeFar[1]`. Wherever it's seen
  * edge-on (far along its flanks, or close by) it thins out (fully seen facing the eye more than
  * `edgeOn[1]`, the cosine; gone by `edgeOn[0]`), so it never ends at an edge. (The camera sees out
- * to Stage's far plane, past its flanks' far end.) Its shader: billows rolling up its face (a few octaves of
- * noise, warped by slower noise so they churn), a ragged, soft top `top` m over the camera
+ * to Stage's far plane, past its flanks' far end.) Its shader: billows rolling up its face (see
+ * BILLOWS), a ragged, soft top `top` m over the camera
  * (± `ragged`), darker and browner low down (`low`), paler up where the light catches it (`high`),
  * solid below its top: nothing behind it shows through. Its foot sits `below` m under the camera, deeper than the ground can
  * fall away (downhill from high up, the land at its distance lies far below), so the ground in
@@ -31,10 +32,6 @@ const WALL = {
   top: 480,
   ragged: 160,
   below: 3000,
-  /** Size of the biggest billows (m), how fast they churn (/s) and climb (m/s). */
-  billow: 140,
-  churn: 0.04,
-  climb: 3,
   low: new THREE.Color('#5e4130'),
   high: new THREE.Color('#c99c6c'),
   opacity: 1,
@@ -99,36 +96,13 @@ const FRAGMENT = /* glsl */ `
     int j = min( i + 1, ${WALL.samples - 1} );
     return mix( ground[i], ground[j], fract( t ) );
   }
-  float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
-  float noise( vec2 p ) {
-    vec2 i = floor( p );
-    vec2 u = fract( p );
-    u = u * u * ( 3.0 - 2.0 * u );
-    return mix( mix( hash( i ), hash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( hash( i + vec2( 0.0, 1.0 ) ), hash( i + 1.0 ), u.x ), u.y );
-  }
-  float fbm( vec2 p ) {
-    float sum = 0.0;
-    float amp = 0.5;
-    for ( int i = 0; i < 5; i++ ) {
-      sum += amp * noise( p );
-      p = mat2( 1.6, 1.2, -1.2, 1.6 ) * p + 3.7;
-      amp *= 0.5;
-    }
-    return sum;
-  }
-  // The billows at p (in billow sizes) and time t.
-  float billowsAt( vec2 p, float t ) {
-    vec2 warp = vec2( fbm( p * 0.5 + t ), fbm( p * 0.5 - t + 5.2 ) );
-    return fbm( p + 1.5 * warp - vec2( 0.0, time * ${f(WALL.climb / WALL.billow)} ) );
-  }
+  ${BILLOWS_GLSL}
   void main() {
     // Along the wall in the world (the arc turns with the camera), so the billows stay put on it.
     vec2 w = vec2( vWall.x + along, vWall.y );
-    vec2 p = w / ${f(WALL.billow)};
-    float t = time * ${f(WALL.churn)};
-    float billows = billowsAt( p, t );
+    float billows = stormBillows( w, time );
     // The ragged top, and the face thinning toward it.
-    float top = ${f(WALL.top)} + ${f(WALL.ragged)} * ( fbm( vec2( w.x / 500.0, t * 0.5 ) ) - 0.5 ) * 2.0;
+    float top = ${f(WALL.top)} + ${f(WALL.ragged)} * ( stormFbm( vec2( w.x / 500.0, time * ${f(BILLOWS.churn * 0.5)} ) ) - 0.5 ) * 2.0;
     float height = vWall.y;
     float a = ( 1.0 - smoothstep( top - 140.0 * billows - 40.0, top, height ) ) * opacity;
     // Seen edge-on (its normal is out from the circle's middle), it thins out: never an edge. Its
@@ -235,6 +209,7 @@ export class StormWall {
     if (!this.mesh.visible || distance === null) return;
     const u = this.mesh.material.uniforms;
     u.time.value = this.time;
+    fogStorm.time.value = this.time;
     u.opacity.value = W.opacity * show;
     // The circle's middle beyond the front, so its nearest point is `distance` from the camera.
     this.mesh.position.copy(eye).addScaledVector(from, distance + W.bow);
@@ -257,7 +232,9 @@ export class StormWall {
     }
     const heading = Math.atan2(from.x, from.z);
     this.mesh.rotation.set(0, heading, 0);
+    fogStorm.turn.value.set(Math.cos(heading), Math.sin(heading));
     // Where the camera is along the wall (m), so the billows stay put as the arc follows it.
     u.along.value = eye.x * from.z - eye.z * from.x;
+    fogStorm.along.value = u.along.value;
   }
 }

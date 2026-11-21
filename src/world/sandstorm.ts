@@ -4,13 +4,14 @@ import * as THREE from 'three';
  * A sandstorm now and then in the desert (bc-077.1): rare, a set piece rather than weather, a
  * wall of dust rolling in. Feel values.
  *
- * Its stages: the wall forms on the horizon `approach.from` m away (inside the ≈800 m past which the
- * scene's haze swallows everything) and rolls in over `approach.time`
- * s (the wind freshening to `approach.breeze` of the storm's meanwhile, the air ahead of it browning
- * and the sun dimming up to `approach.tint` of the storm's, see `tint`); within `gust` m of the
- * camera its gust front hits (the wind at `gustLevel`); it swallows the view, the dust closing in
- * over `rise` s; the storm holds at its worst for `hold` s, then eases over `ease` s as the wall
- * moves off the other way (out to `approach.from` m), and leaves a thin haze that clears over
+ * Its stages: the wall rises `approach.from` m away, out past where anything shows, and rolls in at
+ * `approach.speed` m/s, coming out of the distance as it nears (fully there by `approach.shows` of
+ * that distance; the wind freshening to `approach.breeze` of the storm's meanwhile, the air ahead
+ * of it browning and the sun dimming up to `approach.tint` of the storm's by `approach.browns` of
+ * the distance, see `tint`); within `gust` m of the camera its gust front hits (the wind at
+ * `gustLevel`); it swallows the view, the dust closing in over `rise` s; the storm holds at its
+ * worst for `hold` s, then eases over `ease` s as the wall moves off the other way at the same
+ * speed (fading back into the distance as it came), and leaves a thin haze that clears over
  * `linger` s. The haze starts closing in once the wall is within `hazeFrom` m.
  *
  * It comes by chance while the camera is in the desert (dryness over `desert`), on average once
@@ -20,7 +21,7 @@ import * as THREE from 'three';
  * gusts of ± `gust` of it (three slow waves of `periods` s), its heading wandering by ± `veer` rad.
  */
 const SANDSTORM = {
-  approach: { from: 550, time: 45, breeze: 0.25, tint: 0.55 },
+  approach: { from: 2500, speed: 20, shows: 0.55, browns: 0.4, breeze: 0.25, tint: 0.55 },
   gust: 90,
   gustLevel: 0.75,
   hazeFrom: 140,
@@ -67,6 +68,8 @@ export class Sandstorm {
   readonly wallFrom = new THREE.Vector3();
   wallFade = 0;
   private readonly windNow = new THREE.Vector3();
+  /** Seconds since the wall began moving off (it goes on after the storm's stages), or null while it isn't. */
+  private receding: number | null = null;
 
   /** Whether a storm is going (not counting its lingering haze). */
   get active(): boolean {
@@ -80,6 +83,7 @@ export class Sandstorm {
       return false;
     }
     this.next('approaching');
+    this.receding = null;
     return true;
   }
 
@@ -96,27 +100,33 @@ export class Sandstorm {
       this.quiet += dt;
       if (dryness > S.desert && this.quiet > S.calm && Math.random() < dt / S.every) this.toggle();
     }
-    if (this.stage === 'approaching' && this.time >= A.time) this.next('rising');
+    if (this.stage === 'approaching' && this.time >= A.from / A.speed) this.next('rising');
     if (this.stage === 'rising' && this.time >= S.rise) this.next('holding');
     if (this.stage === 'holding' && this.time >= S.hold) this.next('easing');
+    if (this.stage === 'easing' && this.receding === null) this.receding = 0;
     if (this.stage === 'easing' && this.time >= S.ease) this.next('lingering');
     if (this.stage === 'lingering' && this.time >= S.linger) {
       this.next('none');
       this.quiet = 0;
     }
     const smooth = THREE.MathUtils.smoothstep;
-    // The wall: rolling in steadily, then moving off the other way as the storm passes.
+    // The wall: rolling in steadily out of the distance, then moving off the other way as the
+    // storm passes, back into it.
+    const outOfDistance = (d: number) => 1 - smooth(d, A.from * A.shows, A.from);
     this.wallDistance = null;
+    if (this.receding !== null) {
+      this.receding += dt;
+      if (this.receding * A.speed >= A.from) this.receding = null;
+    }
     if (this.stage === 'approaching') {
-      this.wallDistance = A.from * (1 - this.time / A.time);
+      this.wallDistance = Math.max(0, A.from - A.speed * this.time);
       this.wallFrom.copy(this.from);
-      // Forming on the horizon, as the air ahead of it browns and clears (see tint).
-      this.wallFade = smooth(this.time, 0, 12);
-    } else if (this.stage === 'easing') {
-      this.wallDistance = A.from * smooth(this.time, 0, S.ease);
+      this.wallFade = outOfDistance(this.wallDistance);
+    } else if (this.receding !== null) {
+      this.wallDistance = A.speed * this.receding;
       this.wallFrom.copy(this.from).negate();
       // Coming out of the clearing dust.
-      this.wallFade = 1 - this.haze;
+      this.wallFade = (1 - this.haze) * outOfDistance(this.wallDistance);
     }
     // The wind: freshening as the wall comes, a gust front just ahead of it, then the storm.
     let level = 0;
@@ -124,7 +134,7 @@ export class Sandstorm {
     let rate = 0.35;
     if (this.stage === 'approaching') {
       const d = this.wallDistance!;
-      level = Math.max(A.breeze * smooth(this.time, 0, A.time), S.gustLevel * (1 - smooth(d, S.gust * 0.3, S.gust)));
+      level = Math.max(A.breeze * (1 - d / A.from), S.gustLevel * (1 - smooth(d, S.gust * 0.3, S.gust)));
       // Thick by the time the wall reaches the camera (it fades out there).
       goal = 1 - smooth(d, 0, S.hazeFrom);
       rate = 2.5;
@@ -148,7 +158,7 @@ export class Sandstorm {
     // (under its dust) and clears as it passes.
     const ahead =
       this.stage === 'approaching'
-        ? A.tint * smooth(this.time, 0, 12)
+        ? A.tint * (1 - smooth(this.wallDistance!, A.from * A.browns, A.from))
         : this.stage === 'rising' || this.stage === 'holding'
           ? A.tint
           : this.stage === 'easing'
