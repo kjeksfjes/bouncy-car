@@ -717,6 +717,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   const headRing = own(mat.chrome, true);
   const frontMarker = own(mat.marker, false);
   const rearMarker = own(mat.taillight, false);
+  // Smashed lenses (see CarLights.smash) dusty too, as the end they're on.
+  const smashed = { head: own(mat.brokenHead, false), tail: own(mat.brokenTail, false), marker: own(mat.brokenMarker, false) };
   const headGlow = glowMaterial(HEAD_GLOW);
   headGlow.polygonOffset = false;
   // Headlights at the surround's face: a dark bucket reaching back to the recess's back wall (so
@@ -945,10 +947,10 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     pieces,
     wheels,
     lights,
-    smashedLens: { head: mat.brokenHead, tail: mat.brokenTail, marker: mat.brokenMarker },
+    smashedLens: smashed,
     brakeLight,
     headLight,
-    dustyFixtures: { front: [headRing, frontMarker], back: [rearMarker] },
+    dustyFixtures: { front: [headRing, frontMarker, smashed.head, smashed.marker], back: [rearMarker, smashed.tail] },
     dustyUnder: [linkSteel, linkAlloy],
     lampGlows,
     linkage,

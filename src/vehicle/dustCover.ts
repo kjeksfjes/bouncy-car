@@ -52,13 +52,21 @@ export const DUST_COVER = {
   insideUp: 0.6,
   insideCeiling: 0.7,
   /**
-   * Sand on the cabin's floor (the body's floor inside, facing up), once the cabin is open: it
-   * gathers `floor` × as fast as the rest inside, up to `floorCeiling`; inside the seats' box
-   * (car-local, x and z) and no higher than `floorTop` m over its bottom.
+   * Sand on the floor (the body's floor, facing up) in the cabin once it's open, in the engine bay
+   * once the bonnet is and in the boot once its lid is: it gathers `floor` × as fast as the rest
+   * inside, up to `floorCeiling`; under the seats' or the engine's box (car-local, x and z), no
+   * higher than `floorTop` m over the seats' bottom (the floor is level under both), and under
+   * the boot lid all that faces up (the wheel housings too).
    */
   floor: 3,
   floorCeiling: 1,
   floorTop: 0.25,
+  /**
+   * The bay's floor lies wide open under the engine, so it would fill evenly: there each spot
+   * builds only toward `bayFloor` (min..max) of the ceiling, by soft patches `bayPatch` m across.
+   */
+  bayFloor: [0.3, 0.85] as const,
+  bayPatch: 0.5,
   every: 0.1,
 };
 
@@ -280,7 +288,7 @@ export class DustCover {
   }
 }
 
-/** The inside pieces (by name) and whether the car is open to the air there (see DUST_COVER.inside); the cabin first (see sandFloor). */
+/** The inside pieces (by name) and whether the car is open to the air there (see DUST_COVER.inside); the cabin, the bay and the boot in that order (see sandFloor). */
 const INSIDES: [RegExp, (pieces: CarPiece[]) => boolean][] = [
   [/^interior/, (pieces) => pieces.some((p) => (p.glass || p.name.startsWith('door-')) && p.state !== 'closed')],
   [/^engine/, (pieces) => pieces.some((p) => p.name === 'hood' && p.state !== 'closed')],
@@ -304,13 +312,26 @@ function clearDust(piece: CarPiece): void {
   dust.needsUpdate = true;
 }
 
-/** Lays `amount` × DUST_COVER.floor of sand on the cabin's floor, if the cabin is open (Infinity: up to its ceiling at once), or sweeps it off (`sweep`). */
+/** Lays `amount` × DUST_COVER.floor of sand on the floor of the cabin, the engine bay and the boot, where open (Infinity: up to its ceiling at once), or sweeps it off (`sweep`). */
 function sandFloor(pieces: CarPiece[], amount: number, sweep = false): void {
   const C = DUST_COVER;
   const cabin = pieces.find((p) => p.name === 'interior');
   const shell = pieces.find((p) => p.name === 'shell');
-  if (!cabin || !shell || (!sweep && !INSIDES[0][1](pieces))) return;
-  const box = cabin.bounds;
+  if (!cabin || !shell) return;
+  const top = cabin.bounds.min.y + C.floorTop;
+  // Under the seats (the cabin open), under the engine (the bay open) and under the boot lid (the
+  // boot open); the last two in patches (see bayFloor).
+  const boxes: { box: THREE.Box3; top: number; patchy: boolean }[] = [];
+  if (sweep || INSIDES[0][1](pieces)) boxes.push({ box: cabin.bounds, top, patchy: false });
+  if (sweep || INSIDES[1][1](pieces)) {
+    const bay = new THREE.Box3();
+    for (const p of pieces) if (INSIDES[1][0].test(p.name)) bay.union(p.bounds);
+    if (!bay.isEmpty()) boxes.push({ box: bay, top, patchy: true });
+  }
+  const lid = pieces.find((p) => p.name === 'trunk');
+  if (lid && (sweep || INSIDES[2][1](pieces))) boxes.push({ box: lid.bounds, top: lid.bounds.min.y - 0.05, patchy: true });
+  if (boxes.length === 0) return;
+  const k = (Math.PI * 2) / (2 * C.bayPatch);
   const geometry = shell.mesh.geometry;
   const dust = geometry.getAttribute('aDust') as THREE.BufferAttribute | undefined;
   if (!dust) return;
@@ -322,11 +343,15 @@ function sandFloor(pieces: CarPiece[], amount: number, sweep = false): void {
     const x = rest.getX(i) + o.x;
     const y = rest.getY(i) + o.y;
     const z = rest.getZ(i) + o.z;
-    if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z || y > box.min.y + C.floorTop) continue;
+    const under = boxes.find(({ box: b, top: t }) => y <= t && x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z);
+    if (!under) continue;
+    // Soft patches: two crossed waves, 0..1.
+    const patch = under.patchy ? 0.5 + 0.5 * Math.sin(x * k + 1.3 * Math.sin(z * k * 0.7)) * Math.sin(z * k * 1.1 - x * k * 0.4) : 1;
+    const ceiling = C.floorCeiling * (under.patchy ? THREE.MathUtils.lerp(C.bayFloor[0], C.bayFloor[1], patch) : 1);
     const was = dust.getX(i);
     if (sweep) dust.setX(i, 0);
-    else if (amount === Infinity) dust.setX(i, C.floorCeiling);
-    else dust.setX(i, Math.min(C.floorCeiling, was + amount * C.floor * Math.max(0, 1 - was / C.floorCeiling)));
+    else if (amount === Infinity) dust.setX(i, ceiling);
+    else dust.setX(i, Math.min(ceiling, was + amount * C.floor * Math.max(0, 1 - was / ceiling)));
   }
   dust.needsUpdate = true;
 }

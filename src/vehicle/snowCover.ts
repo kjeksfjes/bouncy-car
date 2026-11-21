@@ -469,13 +469,21 @@ function exposureOf(piece: CarPiece, pieces: CarPiece[], tops = false): Float32A
   let byName = exposureByShape.get(shape);
   if (!byName) exposureByShape.set(shape, (byName = new Map()));
   out = byName.get(piece.name);
-  if (!out) byName.set(piece.name, (out = exposureFrom(piece, middleOf(pieces), tops)));
+  if (!out) {
+    // The dust's tops only where they see the sky (not the boot floor under its lid).
+    const sky = tops ? skyOf(pieces, pieces.find((p) => !p.rides)!.mesh.parent!).get(geometry) : undefined;
+    byName.set(piece.name, (out = exposureFrom(piece, middleOf(pieces), tops, sky)));
+  }
   cache.set(geometry, out);
   return out;
 }
 
-/** Works out exposureOf's answer from the piece's rest shape. */
-function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bottom: number }, tops: boolean): Float32Array {
+/**
+ * Works out exposureOf's answer from the piece's rest shape.
+ * @param sky with `tops`, which vertices see the sky (see skyOf): faces turned up under the car's
+ *   own lids and roof (the wheel housings in the boot, ledges in the bay) don't count as tops
+ */
+function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bottom: number }, tops: boolean, sky?: Uint8Array): Float32Array {
   const geometry = piece.mesh.geometry;
   const E = EXPOSED;
   const rest = geometry.getAttribute('aRest') as THREE.BufferAttribute;
@@ -487,7 +495,8 @@ function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bot
     _d.set(_p.x, _p.y - middle, _p.z * E.along);
     _n.fromBufferAttribute(normals, i);
     const away = _d.lengthSq() < 1e-6 ? 1 : _n.dot(_d.normalize());
-    const up = tops ? 1 : 1 - THREE.MathUtils.smoothstep(_n.y, E.top[0], E.top[1]);
+    const turnedUp = THREE.MathUtils.smoothstep(_n.y, E.top[0], E.top[1]);
+    const up = tops ? (sky && !sky[i] ? 1 - turnedUp : 1) : 1 - turnedUp;
     const under = tops ? 0 : THREE.MathUtils.smoothstep(-_n.y, E.down[0], E.down[1]) * (1 - THREE.MathUtils.smoothstep(_p.y - bottom, E.under[0], E.under[1]));
     out[i] = THREE.MathUtils.smoothstep(away, E.inside, E.outside) * up * (1 - under);
   }
