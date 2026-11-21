@@ -36,6 +36,8 @@ import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { Sandstorm } from './world/sandstorm';
 import { StormWall } from './render/stormWall';
 import { updateSandStreamers } from './render/sandStreamers';
+import { StormLightning } from './render/stormLightning';
+import { NearStrike } from './render/nearStrike';
 import { smokeWind } from './render/smoke';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
@@ -87,6 +89,16 @@ const WEATHER = {
   wind: 1.5,
   storm: { speed: 14, gust: 0.45, periods: [7.3, 3.1, 1.7] as const, veer: 0.3, hold: 300, calm: 1500 },
 };
+/**
+ * Where a flash's thunder comes from (see Game.thunder): a flash in the dust all round is
+ * `inside` m off (min..max), the nearer the brighter it was (from `bright[0]`, the faintest
+ * flash's, to `bright[1]`, the brightest's: see StormLightning); the channel goes on through the cloud
+ * for `inCloud` m more (min..max), rumbling on after its nearer part; a flash in the wall is
+ * `wall` as strong (most stay in the cloud).
+ */
+const THUNDER_FROM = { inside: [500, 3000] as const, bright: [0.35, 1] as const, inCloud: [600, 1600] as const, wall: 0.8 };
+const _thunderWay = new THREE.Vector3();
+const _thunderRight = new THREE.Vector3();
 const _breeze = new THREE.Vector3();
 const _gale = new THREE.Vector3();
 /** ?snow=0..1 holds the snowfall at that strength (for looking at it). */
@@ -157,6 +169,12 @@ export class Game {
   private readonly snowfall: Snowfall;
   /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
   private readonly sandstorm = new Sandstorm();
+  /** Its dry lightning, flashing in the dust and in its wall. */
+  private readonly lightning = new StormLightning();
+  /** Its strikes close by, inside it (see NearStrike). */
+  private readonly nearStrike: NearStrike;
+  /** The latest flash whose thunder is on its way (see StormLightning.flash). */
+  private heardFlash = 0;
   private readonly grit: Snowfall;
   private readonly stormWall: StormWall;
   private readonly wind = new THREE.Vector3();
@@ -216,6 +234,7 @@ export class Game {
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
+    this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -382,6 +401,12 @@ export class Game {
         this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
       }
     }
+    // Dev: lightning now (Z): a strike close by inside a sandstorm, else in its wall.
+    if (this.devMode && this.input.consume('KeyZ')) {
+      const storm = this.sandstorm;
+      const struck = this.lightning.strikeNow(storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+      if (!struck) this.hud.toast('No sandstorm to strike from');
+    }
     // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
     if (this.devMode) {
       const wipe = this.input.consume('shift:KeyU');
@@ -515,6 +540,15 @@ export class Game {
     const storm = this.sandstorm;
     this.stormWall.update(gt, this.stage.camera.position, storm.wallFrom, storm.wallDistance, storm.wallFade);
     updateSandStreamers(gt, storm.level, storm.way, wind);
+    this.lightning.update(gt, storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+    this.stormWall.setGlow(this.lightning.wall);
+    const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
+    if (hit) this.juice.strike(hit);
+    if (this.lightning.flash.count !== this.heardFlash) {
+      this.heardFlash = this.lightning.flash.count;
+      this.thunder(hit);
+    }
+    this.stage.setFlash(this.lightning.inside);
     this.traffic.update(gt, pos, this.view);
     this.stage.follow(pos);
     this.updateWarmth(dt);
@@ -578,6 +612,54 @@ export class Game {
   }
 
   /** The wind now: slowly turning (see WEATHER). */
+  /**
+   * The thunder of the storm's latest flash (see THUNDER_FROM): from its channel's nearest and
+   * furthest points from the camera, its way, and its strokes. `hit`: where a strike close by met
+   * the ground, if it was one.
+   */
+  private thunder(hit: THREE.Vector3 | null): void {
+    const T = THUNDER_FROM;
+    const f = this.lightning.flash;
+    const eye = this.stage.camera.position;
+    const between = ([lo, hi]: readonly [number, number]) => lo + Math.random() * (hi - lo);
+    const strength = THREE.MathUtils.clamp(f.bright, 0, 1);
+    if (f.kind === 'near' && hit) {
+      // Its foot first (a crack), then up its channel to the cloud, and on through the cloud.
+      const near = Math.hypot(hit.x - eye.x, hit.z - eye.z);
+      const far = Math.hypot(near, this.nearStrike.top) + between(T.inCloud);
+      _thunderWay.set(hit.x - eye.x, 0, hit.z - eye.z).normalize();
+      this.audio.thunder({ near, far, strength: 1, strokes: f.strokes, strokeReach: this.nearStrike.top }, _thunderWay);
+      return;
+    }
+    const storm = this.sandstorm;
+    if (f.kind === 'wall' && storm.wallDistance !== null) {
+      // Its patches in the wall: the nearest and furthest, up in the dust.
+      const right = _thunderRight.set(storm.wallFrom.z, 0, -storm.wallFrom.x);
+      let near = Infinity;
+      let far = 0;
+      let across = 0;
+      for (const p of this.lightning.wall.patches) {
+        const aside = p.along - this.stormWall.along;
+        const r = Math.hypot(storm.wallDistance, aside, p.height);
+        if (r < near) {
+          near = r;
+          across = aside;
+        }
+        far = Math.max(far, r);
+      }
+      _thunderWay.copy(storm.wallFrom).multiplyScalar(storm.wallDistance).addScaledVector(right, across).setY(0).normalize();
+      this.audio.thunder({ near, far: far + between(T.inCloud) * 0.5, strength: strength * T.wall }, _thunderWay);
+      return;
+    }
+    // In the dust all round: unseen, any way; the brighter, the nearer (so its thunder comes the
+    // sooner and the louder, as with a real storm's).
+    const nearness = THREE.MathUtils.clamp((f.bright - T.bright[0]) / (T.bright[1] - T.bright[0]), 0, 1);
+    const near = THREE.MathUtils.lerp(T.inside[1], T.inside[0], nearness) * (0.85 + 0.3 * Math.random());
+    const angle = Math.random() * Math.PI * 2;
+    _thunderWay.set(Math.cos(angle), 0, Math.sin(angle));
+    this.audio.thunder({ near, far: near + between(T.inCloud), strength }, _thunderWay);
+  }
+
   private windNow(): THREE.Vector3 {
     const W = WEATHER.storm;
     const t = this.snowClock;

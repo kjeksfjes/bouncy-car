@@ -114,6 +114,12 @@ const DUST = {
   /** The air ahead of a storm front is clear: the distance haze thins by this share at full tint (see setDust). */
   clearAhead: 0.65,
 };
+/**
+ * Lightning in a sandstorm's dust (Stage.setFlash, see StormLightning): at a full flash the sky and
+ * the haze go `sky` of the way to `colour` (the dust lit up from inside), and the light all round
+ * rises by `ambient` × (the land lit up with it). Feel values.
+ */
+const FLASH = { colour: '#e9c49a', sky: 0.5, ambient: 2 };
 /** The renderer's exposure, looking anywhere but into the sun. */
 const EXPOSURE = 1.05;
 /**
@@ -246,6 +252,8 @@ export class Stage {
   /** How thick a sandstorm's dust is (0 .. 1: see setDust), and how far its colour and gloom reach. */
   private dust = 0;
   private dustTint = 0;
+  /** A lightning flash in the dust now (0 .. about 1: see setFlash). */
+  private flash = 0;
   private bakedDryness = 0;
   /** How far toward the desert the atmosphere is (0 .. 1: see setDryness). */
   private dryness = 0;
@@ -343,6 +351,14 @@ export class Stage {
       u.below.value.lerp(_warm.set(DUST.belowHorizon), s);
       u.curve.value = THREE.MathUtils.lerp(u.curve.value, DUST.curve, s);
       u.overcast.value = Math.max(k, s);
+      // A lightning flash lights up the sky (and with it the haze) but not the ambient light's
+      // sky, which would need baking again each frame: the light all round rises instead (see setStrengths).
+      if (sky === this.sky && this.flash > 0) {
+        const lit = Math.min(1, FLASH.sky * this.flash);
+        u.top.value.lerp(_warm.set(FLASH.colour), lit);
+        u.horizon.value.lerp(_warm.set(FLASH.colour), lit);
+        u.below.value.lerp(_warm.set(FLASH.colour), lit);
+      }
     }
     // The light filling the shade in the desert: warmed, as the sand bounces its colour all round.
     const env = (this.envSky.material as THREE.ShaderMaterial).uniforms;
@@ -415,6 +431,17 @@ export class Stage {
     this.setStrengths();
   }
 
+  /**
+   * A lightning flash in a sandstorm's dust, 0 (none) .. about 1 (a near strike): see FLASH. Takes
+   * effect in the sky's colours at the next setWarmth.
+   */
+  setFlash(flash: number): void {
+    const f = Math.max(0, flash);
+    if (f === this.flash) return;
+    this.flash = f;
+    this.setStrengths();
+  }
+
   /** The sun's light, glow, flare and shadows, and the haze, for how overcast it is and how thick the dust. */
   private setStrengths(): void {
     const O = OVERCAST;
@@ -455,6 +482,7 @@ export class Stage {
       // Clear air only ahead of the dust: the tint the dust hasn't matched yet.
       fogThick.reach.value *= 1 - D.clearAhead * Math.max(0, c - s);
     }
+    this.scene.environmentIntensity *= 1 + FLASH.ambient * this.flash;
     if (s > 0) {
       const D = DUST;
       fogThick.scale.value = lerp(fogThick.scale.value, D.hazeScale, s);

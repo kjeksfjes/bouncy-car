@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
 import { glassBreak } from './glass';
+import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
 import { Squeal, TYRE_ROLL, TYRE_SLIDE, loadLoudness, slideWildness, wilder } from './tyres';
@@ -56,7 +57,16 @@ const MIX = {
   /** Rooks: a group's wingbeats lifting off, and their caws. */
   wings: 0.3,
   caw: 0.38,
+  /** Thunder (it falls off with distance on its own: see THUNDER). */
+  thunder: 1.8,
 };
+
+/**
+ * At most `voices` far thunders rolling at once (a storm's flashes come every few seconds; each
+ * rolls on for several, a far one from long after its flash). A strike within `close` m always
+ * sounds: its crack matters more than any far roll.
+ */
+const THUNDER_VOICES = { voices: 4, close: 300 };
 
 /**
  * Rooks lifting off: one caw, plus one for every `cawPerBirds` birds, up to `cawsMax`, spread over the
@@ -465,6 +475,11 @@ export class GameAudio implements CarEvents {
   birdCall(at: THREE.Vector3): void {
     this.engine?.birdCall(at);
   }
+
+  /** A lightning strike's thunder (see Strike), coming from the way `from` points (horizontal, from the listener). */
+  thunder(strike: Strike, from: THREE.Vector3): void {
+    this.engine?.thunder(strike, from);
+  }
 }
 
 class AudioEngine {
@@ -502,6 +517,10 @@ class AudioEngine {
   private rockTimes: number[] = [];
   /** When the latest caws start (see ROOKS). */
   private cawTimes: number[] = [];
+  /** When the thunders rolling now end (see THUNDER_VOICES). */
+  private thunderEnds: number[] = [];
+  /** The thunder's echo off the haze and the land (see THUNDER_ECHO), made when first needed. */
+  private thunderEcho: ConvolverNode | null = null;
   /** One-shots following a moving source (see followOut). */
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
@@ -700,6 +719,34 @@ class AudioEngine {
     if (this.cawTimes.length >= R.cawVoices) return;
     this.cawTimes.push(start);
     caw(this.ctx, this.followOut(at, MIX.caw, delay + R.call), this.pitch, delay / this.pitch);
+  }
+
+  thunder(strike: Strike, from: THREE.Vector3): void {
+    const now = this.ctx.currentTime;
+    this.thunderEnds = this.thunderEnds.filter((t) => t > now);
+    if (strike.near > THUNDER_VOICES.close && this.thunderEnds.length >= THUNDER_VOICES.voices) return;
+    const buffer = thunderBuffer(this.ctx, strike);
+    // It arrives as late as sound takes from the channel's nearest point.
+    const start = now + strike.near / THUNDER.speed / this.pitch;
+    this.thunderEnds.push(start + buffer.duration / this.pitch);
+    const source = new AudioBufferSourceNode(this.ctx, { buffer, playbackRate: this.pitch });
+    // From its way, not its distance: the panner only places it (its distance is in the buffer).
+    const at = this.ear.clone().addScaledVector(from, PANNER.refDistance!);
+    const panner = new PannerNode(this.ctx, { ...PANNER, rolloffFactor: 0, positionX: at.x, positionY: at.y, positionZ: at.z });
+    const level = new GainNode(this.ctx, { gain: MIX.thunder });
+    source.connect(level).connect(panner).connect(this.master);
+    // And its echo all round, more of it the further off.
+    if (!this.thunderEcho) {
+      this.thunderEcho = new ConvolverNode(this.ctx, { buffer: thunderEcho(this.ctx), disableNormalization: false });
+      this.thunderEcho.connect(this.master);
+    }
+    const wet = new GainNode(this.ctx, { gain: echoShare(strike.near) });
+    level.connect(wet).connect(this.thunderEcho);
+    source.onended = () => {
+      panner.disconnect();
+      wet.disconnect();
+    };
+    source.start(start);
   }
 
   rockHit(at: THREE.Vector3, k: number, size: number, on: RockStrikes): void {

@@ -264,6 +264,22 @@ const JUICE = {
    * living `life` s, at `alpha`; thrown `out` m/s every way and `up` m/s up, on 0.3 of the car's
    * velocity. Few and faint, in all sizes, so they make an uneven cloud, not a ball.
    */
+  /**
+   * Lightning striking sand close by (see Juice.strike): a burst of its dust, `puffs` billowing puffs
+   * `size` m across (min..max), thrown `up` m/s up and `out` m/s every way, growing `grow` m/s and
+   * living `life` s at `alpha`; and `sand` particles of heavy sand flung out of it (`fling` m/s).
+   */
+  strikeBurst: {
+    puffs: 14,
+    size: [1.5, 3.5] as const,
+    up: [2, 7] as const,
+    out: 3,
+    grow: [1.2, 2.2] as const,
+    life: [3, 5] as const,
+    alpha: 0.55,
+    sand: 30,
+    fling: 6,
+  },
   dustShake: {
     from: 2,
     per: 0.4,
@@ -1195,6 +1211,24 @@ export class Juice implements CarEvents {
       _v.y += Math.random() * spread;
       _v.z += (Math.random() - 0.5) * 2 * spread;
       this.emitGround(pickGround(), at, _v, 0.3);
+    }
+  }
+
+  /** Lightning striking the ground at `at`: a burst of sand and its dust there (see JUICE.strikeBurst). */
+  strike(at: THREE.Vector3): void {
+    const S = JUICE.strikeBurst;
+    if (this.groundAt(at).sand < 0.5) return;
+    this.sandTint(at);
+    for (let i = 0; i < S.puffs; i++) {
+      _v.set((Math.random() - 0.5) * 2 * S.out, between(S.up), (Math.random() - 0.5) * 2 * S.out);
+      _plumeTint.copy(_sandDust).multiplyScalar(between(JUICE.sand.plume.shade));
+      this.dust.emit({ position: at, velocity: _v, size: between(S.size), grow: between(S.grow), life: between(S.life), color: _plumeTint, alpha: S.alpha });
+    }
+    for (let i = 0; i < S.sand; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const out = S.fling * (0.3 + 0.7 * Math.random());
+      _v.set(Math.cos(a) * out, S.fling * (0.5 + Math.random()), Math.sin(a) * out);
+      this.emitSand(at, _v, 1);
     }
   }
 

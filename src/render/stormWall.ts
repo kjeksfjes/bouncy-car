@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { fogStorm } from './fogFade';
 import { BILLOWS, BILLOWS_GLSL } from './stormBillows';
 import { stormFront } from './stormFront';
+import { LightningBolt } from './lightningBolt';
+import { LIGHTNING_PATCHES, type WallGlow } from './stormLightning';
 
 /**
  * The front of a sandstorm (see Sandstorm): a towering wall of churning dust across the storm's
@@ -52,7 +54,16 @@ const WALL = {
    * end), and over a high dune the foot would rise as a pale column.
    */
   footReach: [300, 550] as const,
+  /**
+   * Lightning deep in it (see StormLightning) lights it from inside in this colour (linear, over 1:
+   * brighter than lit dust): each lit patch bright in its middle with a wide soft halo, through the
+   * dust's own structure (much more where its billows are thin than in their dense folds).
+   */
+  glow: new THREE.Color('#ffb070').multiplyScalar(2.4),
 };
+
+/** Lightning's bolts stand this far (m) in front of the wall's face (see StormWall.setGlow). */
+const BOLT_AHEAD = 15;
 
 /** The ground under the foot is sampled this far (m) past where the foot stops meeting it (see WALL.footReach). */
 const FOOT_MARGIN = 300;
@@ -89,6 +100,8 @@ const FRAGMENT = /* glsl */ `
   uniform vec2 centre;
   uniform float ground[${WALL.samples}];
   uniform vec3 footColor;
+  uniform vec4 glows[${LIGHTNING_PATCHES}];
+  uniform vec3 glowColor;
   #include <fog_pars_fragment>
   // The ground's height under the front at x m along it (from its middle), relative to the camera
   // (sampled by the square of the share of its reach: see StormWall.update).
@@ -120,6 +133,22 @@ const FRAGMENT = /* glsl */ `
     // Darker and browner low down and in the billows' folds, paler up where the light catches it.
     float up = clamp( height / ${f(WALL.top)}, 0.0, 1.0 );
     vec3 colour = mix( low, high, clamp( 0.25 + 0.6 * up + 0.5 * ( billows - 0.5 ), 0.0, 1.0 ) );
+    // Lightning deep in the dust: patches lit from inside (each: where along it and up, its size,
+    // how bright), through the dust's structure.
+    float lit = 0.0;
+    for ( int i = 0; i < ${LIGHTNING_PATCHES}; i++ ) {
+      vec4 g = glows[i];
+      if ( g.w < 0.001 ) continue;
+      vec2 d = ( w - g.xy ) / g.z;
+      float r2 = dot( d, d );
+      lit += g.w * ( exp( -2.0 * r2 ) + 0.3 * exp( -0.35 * r2 ) );
+    }
+    if ( lit > 0.0 ) {
+      // Through the billows and finer wisps among them: bright where the dust is thin, dark in its dense lumps.
+      float wisps = stormFbm( w / 45.0 + vec2( 7.0, time * 0.05 ) );
+      float thin = 1.0 - ( 0.55 * billows + 0.45 * wisps );
+      colour += glowColor * lit * ( 0.15 + 2.4 * thin * thin * thin );
+    }
     // Its foot: the ground's colour at the front, in the haze as the ground there is; only where
     // there's land drawn to meet it (out where there's none, it would rise into the haze's pale).
     float foot = ( 1.0 - smoothstep( 0.0, ${f(WALL.foot)}, height - groundAt( vWall.x ) ) ) * ( 1.0 - smoothstep( ${f(WALL.footReach[0])}, ${f(WALL.footReach[1])}, dist ) );
@@ -144,6 +173,13 @@ const FRAGMENT = /* glsl */ `
 export class StormWall {
   private readonly mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   private time = 0;
+  /** How much of it shows now (0..1, see update). */
+  shows = 0;
+  /** Lightning's bolt through it (see setGlow), and which strike it was made for. */
+  private readonly bolt: LightningBolt;
+  private boltFor = 0;
+  /** Where the bolt is in the dust (along the wall, up: see LightningBolt.build): the glow is there. */
+  private boltGlow: [number, number] = [0, 0];
   /** The ground's height along the front's foot (see WALL.foot), relative to the camera. */
   private readonly ground = new Array<number>(WALL.samples).fill(-WALL.below);
 
@@ -170,6 +206,8 @@ export class StormWall {
           low: { value: W.low },
           high: { value: W.high },
           centre: { value: new THREE.Vector2() },
+          glows: { value: Array.from({ length: LIGHTNING_PATCHES }, () => new THREE.Vector4()) },
+          glowColor: { value: W.glow },
         },
       ]),
       fog: true,
@@ -200,6 +238,7 @@ export class StormWall {
     // With the other see-through things, before the cars' dust and the falling snow or grit.
     this.mesh.renderOrder = 0.5;
     scene.add(this.mesh);
+    this.bolt = new LightningBolt(scene);
   }
 
   /**
@@ -213,6 +252,7 @@ export class StormWall {
     this.time += dt;
     const W = WALL;
     const show = distance === null ? 0 : fade * THREE.MathUtils.smoothstep(distance, W.near * 0.3, W.near);
+    this.shows = show;
     this.mesh.visible = show > 0.002;
     stormFront.strength.value = this.mesh.visible ? show : 0;
     fogStorm.amount.value = this.mesh.visible ? show : 0;
@@ -250,5 +290,42 @@ export class StormWall {
     // Where the camera is along the wall (m), so the billows stay put as the arc follows it.
     u.along.value = eye.x * from.z - eye.z * from.x;
     fogStorm.along.value = u.along.value;
+  }
+
+  /** Where the camera is along it (m, in its own frame: see StormLightning's wall glow). */
+  get along(): number {
+    return this.mesh.material.uniforms.along.value;
+  }
+
+  /**
+   * Lightning lighting it from inside (see StormLightning), its patches dark with none. A new
+   * strike that comes out as a bolt makes a new one, out of the wall's upper dust (under its top)
+   * down to the ground, just in front of its face; the dust is lit where it comes out.
+   */
+  setGlow(g: WallGlow): void {
+    if (g.bolt && g.strike !== this.boltFor && this.mesh.visible) {
+      this.boltFor = g.strike;
+      const W = WALL;
+      const along = this.mesh.material.uniforms.along.value;
+      this.mesh.updateMatrixWorld();
+      const place = (across: number, up: number, out: THREE.Vector3) => {
+        const angle = (across - along) / W.bow;
+        return this.mesh.localToWorld(out.set(Math.sin(angle) * (W.bow + BOLT_AHEAD), up, -Math.cos(angle) * (W.bow + BOLT_AHEAD)));
+      };
+      const foot = place(g.patches[0].along, 0, new THREE.Vector3());
+      const ground = this.heightAt(foot.x, foot.z) - this.mesh.position.y;
+      // In the dust under the wall's lowest top.
+      const top = W.top - W.ragged * (0.7 + 0.8 * Math.random());
+      // Its top where the strike was picked: it wanders off from there.
+      this.boltGlow = this.bolt.build(g.patches[0].along, top, ground, place).deep;
+    }
+    const glows: THREE.Vector4[] = this.mesh.material.uniforms.glows.value;
+    g.patches.forEach((p, i) => {
+      // With a bolt, only the dust round it, where it is in it (it wanders off from where the
+      // strike was picked); without, the patches along the channel hidden in the cloud.
+      if (!g.bolt) glows[i].set(p.along, p.height, p.radius, p.amount);
+      else glows[i].set(this.boltGlow[0], this.boltGlow[1], p.radius, i === 0 ? p.amount : 0);
+    });
+    this.bolt.setLight(g.bolt ? g.patches[0].amount : 0, g.bolt ? g.first : 0);
   }
 }
