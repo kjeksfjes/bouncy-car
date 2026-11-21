@@ -105,8 +105,10 @@ const FRAGMENT = /* glsl */ `
     vec2 w = vec2( vWall.x + along, vWall.y );
     float billows = stormBillows( w, time );
     // The ragged top, and the face thinning toward it.
-    float top = ${f(WALL.top)} + ${f(WALL.ragged)} * ( stormFbm( vec2( w.x / 500.0, time * ${f(BILLOWS.churn * 0.5)} ) ) - 0.5 ) * 2.0;
     float height = vWall.y;
+    // Worked out only where it can show: further down the face is solid whatever the top does.
+    float top = ${f(WALL.top)};
+    if ( height > ${f(WALL.top - WALL.ragged - 200)} ) top += ${f(WALL.ragged)} * ( stormFbm( vec2( w.x / 500.0, time * ${f(BILLOWS.churn * 0.5)} ) ) - 0.5 ) * 2.0;
     float a = ( 1.0 - smoothstep( top - 140.0 * billows - 40.0, top, height ) ) * opacity;
     // Seen edge-on (its normal is out from the circle's middle), it thins out: never an edge. Its
     // back (far along a flank, where the circle turns away and doubles back behind its front) isn't
@@ -129,9 +131,12 @@ const FRAGMENT = /* glsl */ `
     #ifdef USE_FOG
     gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, ${f(WALL.hazeMax)} * smoothstep( ${f(WALL.hazeFar[0])}, ${f(WALL.hazeFar[1])}, dist ) );
     #endif
-    vec3 clear = gl_FragColor.rgb;
-    #include <fog_fragment>
-    gl_FragColor.rgb = mix( clear, gl_FragColor.rgb, foot );
+    // Only where there's a foot: the haze's own work (the storm's billows among it) is dear.
+    if ( foot > 0.001 ) {
+      vec3 clear = gl_FragColor.rgb;
+      #include <fog_fragment>
+      gl_FragColor.rgb = mix( clear, gl_FragColor.rgb, foot );
+    }
   }
 `;
 
@@ -168,7 +173,9 @@ export class StormWall {
         },
       ]),
       fog: true,
-      side: THREE.DoubleSide,
+      // Its outside only: the camera is always outside its circle (its middle is further off than
+      // its radius), and a see-through double-sided material would be drawn twice.
+      side: THREE.FrontSide,
       transparent: true,
       depthWrite: false,
     });
