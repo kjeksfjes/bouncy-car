@@ -455,8 +455,10 @@ function middleOf(pieces: CarPiece[]): { middle: number; bottom: number } {
 }
 
 /**
- * How much each vertex of the piece is outside (see EXPOSED). With `tops`, faces turned up count
- * too (dust settles on them; thrown-up snow doesn't, fallen snow being its own layer).
+ * How much each vertex of the piece is outside (see EXPOSED). With `tops` (the dust's), faces
+ * turned up count too (dust settles on them; thrown-up snow doesn't, fallen snow being its own
+ * layer), and so does the underside (the tyres throw the dust up under the car; snow doesn't stick
+ * there).
  */
 function exposureOf(piece: CarPiece, pieces: CarPiece[], tops = false): Float32Array {
   const geometry = piece.mesh.geometry;
@@ -486,7 +488,7 @@ function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bot
     _n.fromBufferAttribute(normals, i);
     const away = _d.lengthSq() < 1e-6 ? 1 : _n.dot(_d.normalize());
     const up = tops ? 1 : 1 - THREE.MathUtils.smoothstep(_n.y, E.top[0], E.top[1]);
-    const under = THREE.MathUtils.smoothstep(-_n.y, E.down[0], E.down[1]) * (1 - THREE.MathUtils.smoothstep(_p.y - bottom, E.under[0], E.under[1]));
+    const under = tops ? 0 : THREE.MathUtils.smoothstep(-_n.y, E.down[0], E.down[1]) * (1 - THREE.MathUtils.smoothstep(_p.y - bottom, E.under[0], E.under[1]));
     out[i] = THREE.MathUtils.smoothstep(away, E.inside, E.outside) * up * (1 - under);
   }
   return out;

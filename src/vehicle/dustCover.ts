@@ -20,7 +20,8 @@ import { each } from './snowCover';
  * - the plume of fine dust a car raises on firm sand (see Juice's sand plume): `plume` per puff
  *   all over, × (`plumeAll` + the rest on faces turned back): heaviest at the back.
  * It builds ever more slowly toward a `ceiling`, `top` on the upper body (`glass` on its windows)
- * rising to `low` on the lower (see `lowTop`). A hit shakes off `hit` per m/s of severity within `hitReach` m (falling
+ * rising to `low` on the lower (see `lowTop`), and only to `under` on faces turned down (the
+ * underside goes matte and dusty: it isn't where the sand lands). A hit shakes off `hit` per m/s of severity within `hitReach` m (falling
  * off), leaving the spot cleaner. Applied every `every` s.
  */
 export const DUST_COVER = {
@@ -31,7 +32,7 @@ export const DUST_COVER = {
   lowTop: 1.3,
   plume: 0.0004,
   plumeAll: 0.35,
-  ceiling: { top: 0.55, glass: 0.7, low: 1 },
+  ceiling: { top: 0.55, glass: 0.7, low: 1, under: 0.4 },
   /**
    * The windscreen takes `share` of the dust the rest does (the air over the bonnet sweeps it), and
    * graded up it: all of that at its bottom edge, `top` of it at its top.
@@ -111,6 +112,8 @@ const LOOK = {
   glassMottle: 0.2,
   glassFilm: 0.7,
   haze: 0.85,
+  /** The underside's dust is this much less uneven (an even matte film, not patches). */
+  underEven: 0.75,
 };
 
 /**
@@ -130,6 +133,8 @@ export interface DustyLamps {
   back: THREE.Material[];
   glows: { glow: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; front: boolean }[];
   wheels: { at: THREE.Vector3; materials: THREE.Material[] }[];
+  /** The suspension under the car (axle, driveshaft, A-arms: plain meshes), taking the underbody's mean dust. */
+  under: THREE.Material[];
 }
 
 const _d = new THREE.Vector3();
@@ -216,10 +221,10 @@ export class DustCover {
     );
     each(
       pieces,
-      (dust, i, p, _n, open, piece) => {
+      (dust, i, p, n, open, piece) => {
         const lowness = THREE.MathUtils.clamp(1 - (p.y - bottom) / C.lowTop, 0, 1);
         const rear = back > front ? (p.z - front) / (back - front) : 1;
-        const ceiling = ceilingAt(piece, lowness, p.y);
+        const ceiling = ceilingAt(piece, lowness, p.y, n.y);
         dust.setX(i, full ? open * ceiling * (1 - C.coatBack * (1 - rear)) : 0);
       },
       'aDust',
@@ -262,7 +267,7 @@ export class DustCover {
         add += C.settle * sprayed * Math.max(0, n.y);
         add += C.plume * plume * (C.plumeAll + (1 - C.plumeAll) * Math.max(0, -n.dot(way)));
         const was = dust.getX(i);
-        const ceiling = ceilingAt(piece, lowness, p.y);
+        const ceiling = ceilingAt(piece, lowness, p.y, n.y);
         add *= open * Math.max(0, 1 - was / ceiling);
         if (add > 0) dust.setX(i, Math.min(1, was + add));
       },
@@ -355,11 +360,15 @@ function dustInside(pieces: CarPiece[], amount: number): void {
   }
 }
 
-/** How much dust a vertex of `piece` at height `y` (car-local), `lowness` low on the car, builds toward (see DUST_COVER's ceiling and windshield). */
-function ceilingAt(piece: CarPiece, lowness: number, y: number): number {
+/**
+ * How much dust a vertex of `piece` at height `y` (car-local), `lowness` low on the car, facing
+ * `up` (its normal's y), builds toward (see DUST_COVER's ceiling and windshield).
+ */
+function ceilingAt(piece: CarPiece, lowness: number, y: number, up: number): number {
   const C = DUST_COVER.ceiling;
   const top = piece.glass ? C.glass : C.top;
-  return (top + (C.low - top) * lowness) * paneGrade(piece, y);
+  const ceiling = (top + (C.low - top) * lowness) * paneGrade(piece, y);
+  return THREE.MathUtils.lerp(ceiling, Math.min(ceiling, C.under), THREE.MathUtils.smoothstep(-up, 0.3, 0.7));
 }
 
 /** Each windscreen's height (car-local, bottom..top), by its geometry. */
@@ -405,10 +414,16 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
   const wheelSum = lamps.wheels.map(() => 0);
   const wheelCount = lamps.wheels.map(() => 0);
   const near = LAMPS.wheelReach ** 2;
+  let underSum = 0;
+  let underCount = 0;
   each(
     pieces,
-    (dust, i, p) => {
+    (dust, i, p, _n, _open, piece) => {
       const d = dust.getX(i);
+      if (piece.name === 'underbody') {
+        underSum += d;
+        underCount++;
+      }
       for (let w = 0; w < lamps.wheels.length; w++) {
         if (p.distanceToSquared(lamps.wheels[w].at) > near) continue;
         wheelSum[w] += d;
@@ -424,6 +439,7 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
     true,
     true,
   );
+  for (const m of lamps.under) lampUniform(m).value = underCount ? underSum / underCount : 0;
   lamps.wheels.forEach(({ materials }, w) => {
     for (const m of materials) lampUniform(m).value = wheelCount[w] ? wheelSum[w] / wheelCount[w] : 0;
   });
@@ -520,15 +536,19 @@ const L = LOOK;
 /** Shader additions (see paintWithWear, withSnow): what the vertex shader declares and passes on. */
 export const DUST_VERTEX_DECL = /* glsl */ `
 attribute float aDust;
-varying float vDust;`;
+varying float vDust;
+varying float vDustUnder;`;
+/** Faces turned down (the underside: the piece's own frame, which is the car's while it's on) show it evenly. */
 export const DUST_VERTEX = /* glsl */ `
-vDust = aDust;`;
+vDust = aDust;
+vDustUnder = smoothstep( 0.3, 0.7, -objectNormal.y );`;
 
 /** Fragment declarations; needs the shared noise (NOISE_GLSL) and vWearRest before it. */
 export const DUST_FRAGMENT_DECL = /* glsl */ `
 uniform vec3 dustFilmColor;
 uniform float dustVeil;
 varying float vDust;
+varying float vDustUnder;
 // How dusty it looks here (0..1), for 'amount' of it, uneven by ± 'mottle'.
 float dustFilmAt( vec3 p, float amount, float mottle ) {
   if ( amount < 0.002 ) return 0.0;
@@ -540,7 +560,7 @@ float dustFilmAt( vec3 p, float amount, float mottle ) {
 export const DUST_COLOR = /* glsl */ `
 // See-through (glass) or not.
 float dustGlass = step( diffuseColor.a, 0.99 );
-float dustFilm = dustFilmAt( vWearRest, vDust, mix( ${f(L.mottle)}, ${f(L.glassMottle)}, dustGlass ) );
+float dustFilm = dustFilmAt( vWearRest, vDust, mix( ${f(L.mottle)}, ${f(L.glassMottle)}, dustGlass ) * ( 1.0 - ${f(L.underEven)} * vDustUnder ) );
 dustFilm = mix( dustFilm, min( 1.0, dustFilm * ${f(L.glassBoost)} ), dustGlass );
 if ( dustFilm > 0.0 ) {
   float dustGrey = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );

@@ -152,6 +152,8 @@ export interface CarModel {
   headLight: THREE.MeshStandardMaterial;
   /** The headlights' chrome rings and the side markers' lenses, this car's own, for the dust at each end (see withFixtureDust). */
   dustyFixtures: { front: THREE.MeshStandardMaterial[]; back: THREE.MeshStandardMaterial[] };
+  /** The linkage's steel and alloy, this car's own, for the dust under it. */
+  dustyUnder: THREE.MeshStandardMaterial[];
   /**
    * A glow round each lamp, with its lens and the lens's lit material (it glows only while the lens
    * has that: not once smashed); the brake lights' only while braking, the headlights' while on.
@@ -856,7 +858,12 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // Underbody (frame, floor ribs, drivetrain, fuel tank) and the suspension parts that follow
   // the wheels, from the underside drawing.
   assemble('underbody', underbodyParts(cfg, mat));
-  const linkage = new Linkage(cfg, mat, root);
+  // This car's own, for the dust under it (see withWheelDust).
+  const linkSteel = (mat.steel as THREE.MeshStandardMaterial).clone();
+  const linkAlloy = (mat.alloy as THREE.MeshStandardMaterial).clone();
+  withWheelDust(linkSteel, 'rim');
+  withWheelDust(linkAlloy, 'rim');
+  const linkage = new Linkage(cfg, { steel: linkSteel, alloy: linkAlloy }, root);
 
   // Spare wheel lying in the trunk.
   assemble('spare', [
@@ -942,6 +949,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     brakeLight,
     headLight,
     dustyFixtures: { front: [headRing, frontMarker], back: [rearMarker] },
+    dustyUnder: [linkSteel, linkAlloy],
     lampGlows,
     linkage,
   };
