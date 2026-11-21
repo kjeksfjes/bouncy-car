@@ -226,7 +226,7 @@ export class Game {
     }, this.audio);
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
-    this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS);
+    this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
   }
 
@@ -359,6 +359,7 @@ export class Game {
       storeDesertLook(this.desertLook);
       const look = DESERT_LOOKS[this.desertLook];
       applySandColours(look);
+      this.terrain.fieldChanged({ type: 'look', look: this.desertLook });
       this.stage.setDesertLook(look);
       // Every loaded chunk again, in the sand's new colours.
       this.terrain.refreshBeyond(Infinity);
@@ -769,6 +770,7 @@ export class Game {
     const reached = biome.distance(-(from + BIOME_JUMP.ramp));
     const next = BIOMES.find((b) => b.from > reached + 50) ?? BIOMES[0];
     biome.shift(from, next.from - reached, BIOME_JUMP.ramp);
+    this.terrain.fieldChanged({ type: 'shift', from, amount: next.from - reached, ramp: BIOME_JUMP.ramp });
     this.trees.invalidate();
     this.field.landmarks.invalidate();
     this.rocks.invalidate();
@@ -806,7 +808,7 @@ export class Game {
    */
   private placeCar(x: number, start: number): void {
     const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
-    this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS);
+    this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
     this.lastSafe.copy(to);
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();

@@ -65,6 +65,11 @@ export function activeDesertLook(): DesertLook {
   return active;
 }
 
+/** The name of the look in use. */
+export function activeDesertLookName(): DesertLookName {
+  return (Object.keys(DESERT_LOOKS) as DesertLookName[]).find((name) => DESERT_LOOKS[name] === active)!;
+}
+
 /**
  * Sets the sand's colours (GROUND) for a look: terrain built from now on uses them, and the
  * thrown sand its `plume` settings.

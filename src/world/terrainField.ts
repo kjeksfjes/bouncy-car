@@ -168,8 +168,8 @@ export class TerrainField {
    */
   constructor(
     readonly seed: number,
-    private readonly preset: TerrainPreset = 'classic',
-    descentStyle: DescentStyle = 'steep',
+    readonly preset: TerrainPreset = 'classic',
+    readonly descentStyle: DescentStyle = 'steep',
   ) {
     this.biome = new Biome(seed, SUN_DIR);
     this.large = makeNoise(seed);
