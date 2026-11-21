@@ -54,6 +54,9 @@ const WALL = {
   footReach: [300, 550] as const,
 };
 
+/** The ground under the foot is sampled this far (m) past where the foot stops meeting it (see WALL.footReach). */
+const FOOT_MARGIN = 300;
+
 const WALL_BOW = WALL.bow.toFixed(1);
 /** How much of the circle it takes (rad). */
 const ARC = (2 * WALL.reach) / WALL.bow;
@@ -137,7 +140,7 @@ export class StormWall {
   private readonly mesh: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   private time = 0;
   /** The ground's height along the front's foot (see WALL.foot), relative to the camera. */
-  private readonly ground = new Array<number>(WALL.samples).fill(-1e4);
+  private readonly ground = new Array<number>(WALL.samples).fill(-WALL.below);
 
   /** @param heightAt the ground's height at (x, z) */
   constructor(
@@ -220,7 +223,10 @@ export class StormWall {
     // The ground along its foot: points round the circle, its middle toward the camera (−from),
     // the angle growing toward the camera's right along it (from.z, −from.x); closer together
     // near the middle (by the square of the share of its reach), where it's near the camera.
+    // Only where the foot meets the ground at all (within footReach, and a margin so the samples
+    // round its edge are real): the exact height is dear, and further off it's left deep down.
     const c = this.mesh.position;
+    const reach = W.footReach[1] + FOOT_MARGIN;
     for (let i = 0; i < W.samples; i++) {
       const share = (i / (W.samples - 1)) * 2 - 1;
       const angle = (Math.sign(share) * share * share * W.reach) / W.bow;
@@ -228,7 +234,8 @@ export class StormWall {
       const k = Math.cos(angle) * W.bow;
       const x = c.x + s * from.z - k * from.x;
       const z = c.z - s * from.x - k * from.z;
-      this.ground[i] = this.heightAt(x, z) - eye.y;
+      const near = Math.hypot(x - eye.x, z - eye.z) < reach;
+      this.ground[i] = near ? this.heightAt(x, z) - eye.y : -W.below;
     }
     const heading = Math.atan2(from.x, from.z);
     this.mesh.rotation.set(0, heading, 0);

@@ -127,8 +127,9 @@ export function installFogFade(): void {
 	vec3 fogHaze = mix( fogColor, fogSkyColor, fogEdge ) + fogSunColor * pow( fogSun, ${SUN_GLOW.power.toFixed(1)} ) * ${SUN_GLOW.amount.toFixed(3)};
 	// In front of a sandstorm's wall, the colour it shows behind (see fogStorm; as StormWall's shader
 	// colours it). Where the view's line meets its circle from outside, seen from above (relative to
-	// the circle's middle: its radius is km, so squares would lose the metres).
-	if ( fogStormAmount > 0.001 ) {
+	// the circle's middle: its radius is km, so squares would lose the metres). Not where there's no
+	// haze to colour (close by: the car, its dust, the ground round it), which saves the billows.
+	if ( fogStormAmount > 0.001 && fogFactor > 0.002 ) {
 		float fogFlatLength = max( length( fogWorldDir.xz ), 1e-4 );
 		vec2 fogFlat = fogWorldDir.xz / fogFlatLength;
 		vec2 fogFromCentre = cameraPosition.xz - fogStormCentre;

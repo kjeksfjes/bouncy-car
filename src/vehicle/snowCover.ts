@@ -618,13 +618,14 @@ function creep(pieces: CarPiece[]): void {
 /**
  * Calls `visit` for every vertex of the car's closed pieces with the snow attribute (all but the
  * wheels) that snow reaches (see EXPOSED), with its current position and rest normal (car-local),
- * how much snow reaches it (0..1), and its index. Marks the attributes changed. `name` picks
+ * how much snow reaches it (0..1), and its index. Marks a piece's attribute changed unless every
+ * visit to it returned false (a pass that only reads, or wrote nothing new). `name` picks
  * another per-vertex attribute laid the same way, and `tops` lets it reach the faces turned up too
  * (the dust: see DustCover).
  */
 export function each(
   pieces: CarPiece[],
-  visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number, piece: CarPiece) => void,
+  visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number, piece: CarPiece) => boolean | void,
   name = 'aSnow',
   tops = false,
   riders = false,
@@ -642,11 +643,12 @@ export function each(
     const open = exposureOf(piece, pieces, tops);
     // A rider's mesh hangs on its host's (a mirror on its door): where it was built, car-local.
     const offset = piece.rides ? piece.origin : piece.mesh.position;
+    let wrote = false;
     for (let i = 0; i < pos.count; i++) {
       if (open[i] <= 0) continue;
-      visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i], piece);
+      if (visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i], piece) !== false) wrote = true;
     }
-    snow.needsUpdate = true;
+    if (wrote) snow.needsUpdate = true;
   }
 }
 

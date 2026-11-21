@@ -22,7 +22,9 @@ import { each } from './snowCover';
  * It builds ever more slowly toward a `ceiling`, `top` on the upper body (`glass` on its windows)
  * rising to `low` on the lower (see `lowTop`), and only to `under` on faces turned down (the
  * underside goes matte and dusty: it isn't where the sand lands). A hit shakes off `hit` per m/s of severity within `hitReach` m (falling
- * off), leaving the spot cleaner. Applied every `every` s.
+ * off), leaving the spot cleaner. Applied every `every` s (every `everyPlume` s when only plume
+ * dust lands, which builds slowly); a vertex is left as it is once the step left is under `least`
+ * (too small to see, not worth an upload).
  */
 export const DUST_COVER = {
   sprayTyre: 0.00015,
@@ -68,6 +70,8 @@ export const DUST_COVER = {
   bayFloor: [0.3, 0.85] as const,
   bayPatch: 0.5,
   every: 0.1,
+  everyPlume: 0.5,
+  least: 1e-3,
 };
 
 /**
@@ -222,6 +226,7 @@ export class DustCover {
         // The car looks along −z: its back is the highest z.
         front = Math.min(front, p.z);
         back = Math.max(back, p.z);
+        return false;
       },
       'aDust',
       true,
@@ -247,7 +252,8 @@ export class DustCover {
   update(dt: number, car: object, pieces: CarPiece[], root: THREE.Object3D, velocity: THREE.Vector3, lamps?: DustyLamps): void {
     const C = DUST_COVER;
     const s = this.state(car);
-    if ((s.wait += dt) < C.every) return;
+    // Only the plume's dust (a sandstorm's, or the car's own on firm sand) builds slowly: less often.
+    if ((s.wait += dt) < (s.spray.length > 0 ? C.every : C.everyPlume)) return;
     s.wait = 0;
     const spray = s.spray;
     const plume = s.plume;
@@ -277,7 +283,10 @@ export class DustCover {
         const was = dust.getX(i);
         const ceiling = ceilingAt(piece, lowness, p.y, n.y);
         add *= open * Math.max(0, 1 - was / ceiling);
-        if (add > 0) dust.setX(i, Math.min(1, was + add));
+        // Nearly at its ceiling, the steps left are too small to see: not worth an upload.
+        if (add < C.least) return false;
+        dust.setX(i, Math.min(1, was + add));
+        return true;
       },
       'aDust',
       true,
@@ -369,18 +378,22 @@ function dustInside(pieces: CarPiece[], amount: number): void {
       const dust = geometry.getAttribute('aDust') as THREE.BufferAttribute | undefined;
       if (!dust) continue;
       const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+      let wrote = false;
       for (let i = 0; i < dust.count; i++) {
         const was = dust.getX(i);
         const up = Math.max(0, normals.getY(i));
         const share = 1 - C.insideUp + C.insideUp * up;
         if (amount === Infinity) {
           dust.setX(i, C.insideCeiling * share);
+          wrote = true;
           continue;
         }
         const add = amount * share * Math.max(0, 1 - was / C.insideCeiling);
-        if (add > 0) dust.setX(i, was + add);
+        if (add < C.least) continue;
+        dust.setX(i, was + add);
+        wrote = true;
       }
-      dust.needsUpdate = true;
+      if (wrote) dust.needsUpdate = true;
     }
   }
 }
@@ -428,6 +441,7 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
     (_dust, _i, p) => {
       front = Math.min(front, p.z);
       back = Math.max(back, p.z);
+      return false;
     },
     'aDust',
     true,
@@ -456,9 +470,11 @@ function dustLamps(pieces: CarPiece[], lamps: DustyLamps): void {
       }
       // The car looks along −z: its front is the lowest z.
       const end = p.z < front + reach ? 'front' : p.z > back - reach ? 'back' : null;
-      if (!end) return;
-      sum[end] += d;
-      count[end]++;
+      if (end) {
+        sum[end] += d;
+        count[end]++;
+      }
+      return false;
     },
     'aDust',
     true,

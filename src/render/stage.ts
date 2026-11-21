@@ -468,14 +468,23 @@ export class Stage {
     }
   }
 
+  /** The ambient light's baker and the scene it bakes from (see bakeEnvironment). */
+  private pmrem: THREE.PMREMGenerator | null = null;
+  private readonly envScene = new THREE.Scene();
+
+  /**
+   * Bakes the ambient light from the sky gradient. One generator for the whole game: its shaders
+   * and working target stay, so a re-bake (as the weather, the desert or a sandstorm's dust moves
+   * the sky's colours) only renders, rather than recompiling them each time.
+   */
   private bakeEnvironment(): void {
-    const envScene = new THREE.Scene();
-    envScene.add(this.envSky);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    if (!this.pmrem) {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envScene.add(this.envSky);
+    }
     const old = this.scene.environment;
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    this.scene.environment = this.pmrem.fromScene(this.envScene, 0.04).texture;
     old?.dispose();
-    pmrem.dispose();
   }
 
   /**

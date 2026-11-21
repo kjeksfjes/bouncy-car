@@ -1,6 +1,7 @@
 /**
  * The ground's height on a grid `cell` m across, each point worked out the first time it's asked
- * for and kept (up to `limit` points, then it starts afresh), read between them bilinearly: within
+ * for and kept (up to `limit` points; then those become the old set, still read from and carried
+ * over as they're asked for again, and the set before them goes), read between them bilinearly: within
  * a millimetre of the exact height on average and about 3 cm at worst (on sharp ridges), several
  * times quicker. For effects that look the ground up for every particle every frame (snow powder,
  * ice glints, sparks, glass shards), where the exact height cost milliseconds a frame.
@@ -13,7 +14,9 @@ const SPAN = 2 ** 24;
 
 /** A cached, slightly approximate ground height (see HEIGHT_CACHE). */
 export class HeightCache {
-  private readonly points = new Map<number, number>();
+  private points = new Map<number, number>();
+  /** The points kept before `points` filled up: what's still asked for moves across (see HEIGHT_CACHE). */
+  private old = new Map<number, number>();
 
   /** @param height the exact ground height at (x, z) */
   constructor(private readonly height: (x: number, z: number) => number) {}
@@ -35,8 +38,13 @@ export class HeightCache {
     const key = (ix + OFFSET) * SPAN + (iz + OFFSET);
     let h = this.points.get(key);
     if (h === undefined) {
-      if (this.points.size >= HEIGHT_CACHE.limit) this.points.clear();
-      h = this.height(ix * HEIGHT_CACHE.cell, iz * HEIGHT_CACHE.cell);
+      // Not all at once afresh: the points round where things are now carry over from the old set,
+      // so a full cache doesn't cost a burst of exact heights the next frames.
+      if (this.points.size >= HEIGHT_CACHE.limit) {
+        this.old = this.points;
+        this.points = new Map();
+      }
+      h = this.old.get(key) ?? this.height(ix * HEIGHT_CACHE.cell, iz * HEIGHT_CACHE.cell);
       this.points.set(key, h);
     }
     return h;
