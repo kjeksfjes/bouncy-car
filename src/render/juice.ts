@@ -120,7 +120,7 @@ const JUICE = {
      * Sand a slide throws (the wall, see `wall`) settles where it lands: now and then (`chance` of
      * the wall's particles) one is followed through the air (as the sand pool flies it: `gravity`
      * of g, `drag` 1/s) to where it comes down, and leaves a splat there (see GroundScars.splat):
-     * `length` m along the way it flew, longer by `skid` per m/s it was going, `width` of that
+     * `length` m out from where it was thrown, longer by `skid` per m/s it was going, `width` of that
      * across; with `bits` more small ones (`bitSize` of it) scattered `scatter` m round it now and
      * then (`bitChance`). Big, soft and see-through, they overlap into one sheet of lighter, loose
      * sand beside the track with an uneven edge, not separate flecks. Some of the wall (`fling` of
@@ -133,7 +133,7 @@ const JUICE = {
       drag: 0.8,
       length: [1.2, 3] as const,
       skid: 0.11,
-      width: [0.4, 0.8] as const,
+      width: [0.22, 0.4] as const,
       bits: [1, 2] as const,
       bitChance: 0.15,
       bitSize: [0.3, 0.5] as const,
@@ -142,7 +142,7 @@ const JUICE = {
       flingBy: [1.2, 1.6] as const,
       shape: {
         spokes: 9,
-        ragged: 0.45,
+        ragged: 0.3,
         slope: 6,
         shade: 1.32,
         opacity: 0.75,
@@ -823,8 +823,10 @@ export class Juice implements CarEvents {
     if (this.isRock(_land) || this.groundAt(_land).sand <= 0.5) return;
     // Laid when the sand gets there, not when it's thrown.
     const due = this.time + flying;
-    const along = new THREE.Vector3(_flight.x, 0, _flight.z);
-    const going = along.length();
+    // Stretched out away from where it was thrown (from the tyre to where it lands), as it skids on.
+    const along = new THREE.Vector3(_land.x - from.x, 0, _land.z - from.z);
+    if (along.lengthSq() < 1e-4) along.set(_flight.x, 0, _flight.z);
+    const going = Math.hypot(_flight.x, _flight.z);
     const length = between(D.length) * (1 + D.skid * going) * scale;
     this.landing.push({ at: _land.clone(), along, length, width: length * between(D.width), due });
     if (Math.random() >= D.bitChance) return;
