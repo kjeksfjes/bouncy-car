@@ -123,9 +123,16 @@ const JUICE = {
      * `length` m out from where it was thrown, longer by `skid` per m/s it was going, `width` of that
      * across; with `bits` more small ones (`bitSize` of it) scattered `scatter` m round it now and
      * then (`bitChance`). Big, soft and see-through, they overlap into one sheet of lighter, loose
-     * sand beside the track with an uneven edge, not separate flecks. Some of the wall (`fling` of
+     * sand beside the track with an uneven edge, not separate flecks. Some of the wall (`gentle` of
+     * it) is only pushed aside: `gentleWall` × the slide sideways and `gentleUp` m/s up, it drops
+     * 0.5–3 m from the tyre, so the spray starts at the track. Some (`fling` of
      * it) is flung further, `flingBy` × as hard, and leaves fewer and smaller splats in proportion,
-     * so the spray thins out at its edge instead of stopping. Not on rock, nor off the sand.
+     * so the spray thins out at its edge instead of stopping. Thinning out far from the tyre: most
+     * of it lands 3–10 m out; past `falloffFrom` m, `beyond` m further, a splat is
+     * 1 / (1 + beyond / `falloff`) the size and that to the `thinning` as likely (at 15 m: half
+     * the size, half as many). Within `clumpWithin` m, `clump` of them
+     * are clumps instead of streaks: `clumpLength` as long, `clumpWidth` of that across. Not on
+     * rock, nor off the sand.
      */
     settle: {
       chance: 0.09,
@@ -138,13 +145,23 @@ const JUICE = {
       bitChance: 0.15,
       bitSize: [0.3, 0.5] as const,
       scatter: 0.8,
+      falloffFrom: 5,
+      falloff: 10,
+      thinning: 1,
+      clump: 0.1,
+      clumpWithin: 2.5,
+      clumpLength: 0.6,
+      clumpWidth: [0.6, 0.9] as const,
+      gentle: 0.35,
+      gentleWall: [0.05, 0.3] as const,
+      gentleUp: [0.8, 2] as const,
       fling: 0.12,
       flingBy: [1.2, 1.6] as const,
       shape: {
         spokes: 9,
         ragged: 0.3,
         slope: 6,
-        shade: 1.32,
+        shade: 1.22,
         opacity: 0.75,
         core: 0.35,
         head: 0.6,
@@ -758,12 +775,14 @@ export class Juice implements CarEvents {
     for (let i = 0; i < count; i++) {
       _v.copy(car.velocity).addScaledVector(_fwd, -speed * between(S.back) * Math.sign(car.forwardSpeed || 1));
       const wall = drift > S.wallFrom && Math.random() < 0.5;
-      // Some of it flung further, settling sparser and smaller (see settle.fling).
-      const flung = wall && Math.random() < S.settle.fling ? between(S.settle.flingBy) : 1;
-      if (wall) _v.addScaledVector(_side, drift * between(S.wall) * flung);
+      // Some of it only pushed aside, dropping just beside the tyre (see settle.gentle); some flung
+      // further, settling sparser and smaller (see settle.fling).
+      const gentle = wall && Math.random() < S.settle.gentle;
+      const flung = wall && !gentle && Math.random() < S.settle.fling ? between(S.settle.flingBy) : 1;
+      if (wall) _v.addScaledVector(_side, drift * (gentle ? between(S.settle.gentleWall) : between(S.wall) * flung));
       _v.x += (Math.random() - 0.5) * 2 * S.spread;
       _v.z += (Math.random() - 0.5) * 2 * S.spread;
-      _v.y += between(S.up);
+      _v.y += between(gentle ? S.settle.gentleUp : S.up);
       this.emitSand(_p, _v, 1);
       if (wall && Math.random() < S.settle.chance / flung) this.settleSand(_p, _v, 1 / flung);
     }
@@ -825,10 +844,16 @@ export class Juice implements CarEvents {
     const due = this.time + flying;
     // Stretched out away from where it was thrown (from the tyre to where it lands), as it skids on.
     const along = new THREE.Vector3(_land.x - from.x, 0, _land.z - from.z);
+    // Heaviest close to the tyre: further out, fewer and smaller (see `falloff`).
+    const out = along.length();
+    const near = 1 / (1 + Math.max(0, out - D.falloffFrom) / D.falloff);
+    if (Math.random() > near ** D.thinning) return;
     if (along.lengthSq() < 1e-4) along.set(_flight.x, 0, _flight.z);
     const going = Math.hypot(_flight.x, _flight.z);
-    const length = between(D.length) * (1 + D.skid * going) * scale;
-    this.landing.push({ at: _land.clone(), along, length, width: length * between(D.width), due });
+    // Close to the tyre, now and then a clump instead of a streak: shorter and wider.
+    const clump = out < D.clumpWithin && Math.random() < D.clump;
+    const length = between(D.length) * (clump ? D.clumpLength : 1 + D.skid * going) * scale * near;
+    this.landing.push({ at: _land.clone(), along, length, width: length * between(clump ? D.clumpWidth : D.width), due });
     if (Math.random() >= D.bitChance) return;
     const bits = Math.round(between(D.bits));
     for (let i = 0; i < bits; i++) {
