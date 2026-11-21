@@ -168,6 +168,8 @@ const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
 const _contactLocal = new THREE.Vector3();
+/** A hit's middle, car-local (see sandGive). */
+const _hitAt = new THREE.Vector3();
 const _contactNormal = new THREE.Vector3();
 const _qInv = new THREE.Quaternion();
 const _bodyUp = new THREE.Vector3();
@@ -700,7 +702,9 @@ export class Car {
       // A pair that bounced apart within the step has no contacts left; then an upright car counts as landing.
       const upright = _bodyUp.set(0, 1, 0).applyQuaternion(this.currQuat).y > LANDING_UPRIGHT;
       const landing = surfaceOf(impact.other) === 'ground' && (count > 0 ? normal.y < -LANDING_UPRIGHT : upright);
-      this.loseIntegrity(Math.max(0, impact.dv - d.toughness) * d.integrityPerDv, landing);
+      // Sand gives way (see sandGive): judged at the hit, or under the car when it bounced off.
+      const give = this.sandGive(surfaceOf(impact.other), count > 0 ? _hitAt.copy(sum).divideScalar(count) : _hitAt.set(0, 0, 0));
+      this.loseIntegrity(Math.max(0, impact.dv - d.toughness) * d.integrityPerDv * give, landing);
 
       // The pair can separate within the step (bounce); then there's no point to dent.
       if (count === 0) continue;
@@ -711,6 +715,22 @@ export class Car {
       this.applyImpact(sum.divideScalar(count), normal, impact.dv - threshold, impact.dv, surfaceOf(impact.other), landing);
     }
     this.pending.clear();
+  }
+
+  /**
+   * How much of a hit's harm reaches the car (see sandGive): 1, less on sand ground (by its sand
+   * share, more so loose).
+   * @param local the hit, car-local
+   */
+  private sandGive(surface: ContactSurface, local: THREE.Vector3): number {
+    if (surface !== 'ground') return 1;
+    const at = this.localToWorld(local);
+    const field = this.debris.field;
+    if (field.isHard(at.x, at.z)) return 1;
+    const sand = field.groundMix(at.x, at.z).sand;
+    if (sand <= 0) return 1;
+    const G = this.cfg.damage.sandGive;
+    return 1 - sand * (1 - THREE.MathUtils.lerp(G.firm, G.loose, field.sandSoftness(at.x, at.z)));
   }
 
   /** Takes `loss` off the integrity; a landing's share of it, and only down to the landing floor (see CarConfig landingShare). */
@@ -828,6 +848,10 @@ export class Car {
   private applyImpact(local: THREE.Vector3, normal: THREE.Vector3, severity: number, dv: number, surface: ContactSurface, landing: boolean): void {
     const d = this.cfg.damage;
     this.events?.impact(this, this.localToWorld(local), severity, surface);
+    // On sand the hit is softer and spread wider (see sandGive): it sounds as hard, but harms less.
+    const give = this.sandGive(surface, local);
+    severity *= give;
+    const spread = 1 + (d.sandGive.spread * (1 - give)) / (1 - d.sandGive.loose);
 
     // Hits squarely on the nose or tail crumple that end; the rest of the force dents locally.
     // Squared, because box edges report diagonal normals: a nose-edge scrape on landing
@@ -864,7 +888,7 @@ export class Car {
     }
 
     const dir = inwardDirection(local, this.hullCenter, this.hullHalf);
-    const radius = d.dentRadius * (1 + Math.min(severity, 10) * 0.05);
+    const radius = d.dentRadius * (1 + Math.min(severity, 10) * 0.05) * spread;
     // Paint: a head-on hit flakes it off in big pieces; a glancing one (still sliding fast after
     // the hit, against the Δv it took) mostly scratches, with a few chips drawn out into gouges.
     const wear = this.hitWear(local, surface);

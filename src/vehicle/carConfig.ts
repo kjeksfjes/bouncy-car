@@ -159,6 +159,14 @@ export interface CarConfig {
      */
     landingShare: number;
     landingFloor: number;
+    /**
+     * Sand gives way: a hit on sand ground stops the car over a longer way with a lower peak, so it
+     * costs `firm` (firm sand) to `loose` (loose sand, see TerrainField.sandSoftness) of the
+     * integrity, dents and crush the same hit on hard ground would, by the ground's sand share;
+     * its dents spread up to `spread` wider (at loose, × 1 + spread). Rock, sandstone, trees and
+     * cars stay as hard.
+     */
+    sandGive: { firm: number; loose: number; spread: number };
     /** Glass panes: hit points, and the fraction of them left when a pane cracks. */
     glassHp: number;
     crackAt: number;
@@ -427,6 +435,7 @@ export const COUPE_70S: CarConfig = {
     landingShare: 0.35,
     // The HUD's integrity bar turns red below 25 %.
     landingFloor: 0.25,
+    sandGive: { firm: 0.95, loose: 0.7, spread: 0.5 },
     glassHp: 45,
     crackAt: 0.6,
     // Tuned against probed bumper hits: severity ≈12.6 shatters the windshield, ≈9 cracks it, ≈6 leaves it.
