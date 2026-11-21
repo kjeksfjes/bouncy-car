@@ -66,6 +66,8 @@ export class Sandstorm {
   tint = 0;
   /** The way the storm comes from (horizontal, unit): its wall stands that way while it rolls in. */
   readonly from = SANDSTORM.from;
+  /** The way its wind blows on the whole (horizontal, unit; it gusts and wanders round this: see wind). */
+  readonly way = SANDSTORM.from.clone().negate();
   /** Its wall: how far off (m, the way `wallFrom` points) or null with none, and how much of it shows. */
   wallDistance: number | null = null;
   readonly wallFrom = new THREE.Vector3();
@@ -88,6 +90,13 @@ export class Sandstorm {
     this.next('approaching');
     this.receding = null;
     return true;
+  }
+
+  /** Dev: a storm at its worst all round at once (holding, its wall already past), for a look inside. */
+  surround(): void {
+    this.next('holding');
+    this.receding = null;
+    this.haze = 1;
   }
 
   /**

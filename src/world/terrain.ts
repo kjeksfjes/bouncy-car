@@ -383,6 +383,7 @@ export class Terrain {
     const positions = new Float32Array(indices.length * 3);
     const colors = new Float32Array(indices.length * 3);
     const ripples = new Float32Array(indices.length);
+    const sands = new Float32Array(indices.length);
     const va = new THREE.Vector3();
     const vb = new THREE.Vector3();
     const vc = new THREE.Vector3();
@@ -444,6 +445,8 @@ export class Terrain {
       vb.toArray(positions, f * 3 + 3);
       vc.toArray(positions, f * 3 + 6);
       for (let k = 0; k < 3; k++) col.toArray(colors, (f + k) * 3);
+      // How much of it is sand, firm or loose (for the sandstorm's streamers, see sandStreamers).
+      sands[f] = sands[f + 1] = sands[f + 2] = Math.max(0, ripple);
       // A hollow's sides have no ripples.
       if (hollow || ripple <= 0) ripples[f] = ripples[f + 1] = ripples[f + 2] = 0;
       else for (let k = 0; k < 3; k++) ripples[f + k] = ripple * firmAt(indices[f + k]);
@@ -453,6 +456,7 @@ export class Terrain {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('ripple', new THREE.BufferAttribute(ripples, 1));
+    geometry.setAttribute('sand', new THREE.BufferAttribute(sands, 1));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, this.material);

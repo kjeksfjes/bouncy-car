@@ -35,6 +35,7 @@ import { Litter } from './world/litter';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { Sandstorm } from './world/sandstorm';
 import { StormWall } from './render/stormWall';
+import { updateSandStreamers } from './render/sandStreamers';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -369,9 +370,16 @@ export class Game {
     if (this.devMode && this.input.consume('KeyY')) {
       this.hud.toast(this.juice.toggleGrainLook() === 'fine' ? 'Sand grains: fine and many' : 'Sand grains: coarse dots');
     }
-    // Dev: start a sandstorm (X), or send one on its way.
-    if (this.devMode && this.input.consume('KeyX')) {
-      this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
+    // Dev: start a sandstorm (X), or send one on its way; or be in one at its worst right away
+    // (Shift+X, which also presses X, so it goes first).
+    if (this.devMode) {
+      if (this.input.consume('shift:KeyX')) {
+        this.input.consume('KeyX');
+        this.sandstorm.surround();
+        this.hud.toast('Sandstorm all round');
+      } else if (this.input.consume('KeyX')) {
+        this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
+      }
     }
     // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
     if (this.devMode) {
@@ -505,6 +513,7 @@ export class Game {
     this.grit.smokeAt(this.nearestSmoke());
     const storm = this.sandstorm;
     this.stormWall.update(gt, this.stage.camera.position, storm.wallFrom, storm.wallDistance, storm.wallFade);
+    updateSandStreamers(gt, storm.level, storm.way, wind);
     this.traffic.update(gt, pos, this.view);
     this.stage.follow(pos);
     this.updateWarmth(dt);
@@ -514,6 +523,7 @@ export class Game {
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
     this.juice.sandstorm = this.sandstorm.level;
+    this.juice.stormWind.copy(this.sandstorm.wind());
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);

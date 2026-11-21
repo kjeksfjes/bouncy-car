@@ -435,6 +435,8 @@ export class Juice implements CarEvents {
   private readonly grains: Particles;
   /** The fine dust firm sand raises, hanging and drifting downwind (see JUICE.sand.plume). */
   private readonly dust: Particles;
+  /** The air the plume's puffs drift with: the desert's light breeze, or a sandstorm's wind as it blows (see stormWind). */
+  private readonly plumeWind = new THREE.Vector3(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(JUICE.sand.plume.wind);
   private readonly sparks: Sparks;
   /** Fractional particles carried between frames, per emitter. */
   private readonly carry = new WeakMap<object, number>();
@@ -522,7 +524,7 @@ export class Juice implements CarEvents {
       // front of its plume shows the plume over its smoke instead (one cloud can't be sorted against
       // single puffs). Before the falling snow's near flakes (12).
       renderOrder: 11.5,
-      wind: new THREE.Vector3(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(P.wind),
+      wind: this.plumeWind,
     });
     this.sparks = new Sparks(scene, field, 1500);
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
@@ -541,9 +543,16 @@ export class Juice implements CarEvents {
    * the tracks in the sand lose their lit and shaded halves (see GroundScars.flatten).
    */
   stormDust = 0;
+  /**
+   * A sandstorm's wind (m/s): the dust the cars raise is carried off on it as it blows (by
+   * `sandstorm`), streaming away downwind into the haze instead of hanging where it rose.
+   */
+  readonly stormWind = new THREE.Vector3();
 
   update(dt: number, cars: readonly Car[], halfHeight: number): void {
     this.time += dt;
+    const P = JUICE.sand.plume;
+    this.plumeWind.set(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(P.wind).lerp(this.stormWind, this.sandstorm);
     this.tracks.flatten(this.stormDust);
     this.splats.flatten(this.stormDust);
     for (const car of cars) {
