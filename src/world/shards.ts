@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
+import { replaceOnce } from '../render/shaderPatch';
 import type { TerrainField } from './terrainField';
 
 /** Feel values for glass shards. Tuned for readability on snow, not realism (tempered glass is ~1 cm crumbs). */
@@ -31,14 +32,18 @@ const SHARDS = {
   /** Window glass: clear with a faint green-blue tint (coloured lenses pass their own). */
   tint: new THREE.Color('#cfeaee'),
   /**
-   * The glass: physically transmissive, so it's clear head-on, mirrors the sky at grazing angles
-   * and throws the sun's highlight at full strength, flashing across its whole face as it turns
-   * to catch it (a flat face under a distant sun lights up all at once). Smoother = shorter,
-   * brighter flashes.
+   * The glass, drawn twice: its body tints whatever is behind it (`body` of the way to its tint, as
+   * coloured glass filters light: it never adds a colour of its own), and over that its
+   * reflections, added at full strength: the sky (`reflect` × as bright as the light all round,
+   * so the chips read against the ground), most at grazing angles, and the sun's highlight,
+   * flashing across its whole face as it turns to catch it (a flat face under a distant sun lights
+   * up all at once). Smoother = shorter, brighter flashes. Not three's transmission, which sees only
+   * solid things behind (a shard against a sandstorm's wall or the car's smoke showed clear sky).
    */
   roughness: 0.2,
   ior: 1.5,
-  thickness: 0.01,
+  body: 1,
+  reflect: 2,
 };
 
 
@@ -67,7 +72,9 @@ const WHITE = new THREE.Color(1, 1, 1);
  * mirror the sky and flash in the sun as they turn.
  */
 export class Shards {
+  /** Its body (tinting what's behind) and its reflections, sharing their instances. */
   private readonly mesh: THREE.InstancedMesh;
+  private readonly shine: THREE.InstancedMesh;
   private readonly shards: Shard[] = [];
 
   constructor(
@@ -78,22 +85,45 @@ export class Shards {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0.2, 0.3, 0, 0.9], 3));
     geometry.computeVertexNormals();
     const S = SHARDS;
-    // Transmission costs an extra render of the scene behind it each frame, but only while there
-    // are shards to draw (the mesh hides when empty, see update).
-    const material = new THREE.MeshPhysicalMaterial({
+    // The body: what's behind × (1 − body + body × tint), its colour premultiplied by its opacity
+    // (no tone mapping or haze: it only filters what's behind, which has both already).
+    const body = new THREE.MeshBasicMaterial({
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: S.body,
+      premultipliedAlpha: true,
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.DstColorFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+    });
+    // The reflections alone, added on top.
+    const shine = new THREE.MeshPhysicalMaterial({
       roughness: S.roughness,
       metalness: 0,
-      transmission: 1,
       ior: S.ior,
-      thickness: S.thickness,
       side: THREE.DoubleSide,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
     });
-    this.mesh = new THREE.InstancedMesh(geometry, material, SHARDS.capacity);
+    shine.onBeforeCompile = (shader) => {
+      shader.fragmentShader = replaceOnce(shader.fragmentShader, '#include <opaque_fragment>', `gl_FragColor = vec4( reflectedLight.directSpecular + reflectedLight.indirectSpecular * ${S.reflect.toFixed(2)}, 1.0 );`, 'Glass shards');
+    };
+    this.mesh = new THREE.InstancedMesh(geometry, body, SHARDS.capacity);
     this.mesh.setColorAt(0, WHITE); // allocates instanceColor
-    this.mesh.count = 0;
-    this.mesh.visible = false;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+    this.shine = new THREE.InstancedMesh(geometry, shine, SHARDS.capacity);
+    // The same instances: written once, drawn twice.
+    this.shine.instanceMatrix = this.mesh.instanceMatrix;
+    for (const mesh of [this.mesh, this.shine]) {
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      scene.add(mesh);
+    }
   }
 
   /**
@@ -134,16 +164,16 @@ export class Shards {
   }
 
   /**
-   * Draws one invisible shard in the next render, so the glass's shader and the transmission pass
-   * it brings (an extra render of the scene, with its own shader variants of every material in
-   * view) compile while the game starts instead of freezing the first crash that breaks a window.
-   * The next update hides it again.
+   * Draws one invisible shard in the next render, so the glass's shader compiles while the game
+   * starts instead of freezing the first crash that breaks a window. The next update hides it again.
    */
   warmUp(): void {
     this.mesh.setMatrixAt(0, new THREE.Matrix4().makeScale(0, 0, 0));
     this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.count = 1;
-    this.mesh.visible = true;
+    for (const mesh of [this.mesh, this.shine]) {
+      mesh.count = 1;
+      mesh.visible = true;
+    }
   }
 
   update(dt: number): void {
@@ -170,8 +200,10 @@ export class Shards {
       this.shards[n++] = s;
     }
     this.shards.length = n;
-    this.mesh.count = n;
-    this.mesh.visible = n > 0;
+    for (const mesh of [this.mesh, this.shine]) {
+      mesh.count = n;
+      mesh.visible = n > 0;
+    }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.mesh.instanceColor!.needsUpdate = true;
   }

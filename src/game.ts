@@ -565,8 +565,8 @@ export class Game {
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     if (this.devMode) this.hud.setWhere(this.describeWhere());
-    // The first frame compiles what a crash first shows (glass shards and their transmission pass,
-    // cracked panes, light wires), so the first crash doesn't stall on it.
+    // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
+    // so the first crash doesn't stall on it.
     if (!this.warmedUp) {
       this.debris.warmUp();
       this.stage.warmUp(crashWarmUpObjects());
