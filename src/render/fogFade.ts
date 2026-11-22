@@ -141,10 +141,10 @@ export function installFogFade(): void {
 			vec2 fogOnWall = fogFromCentre + fogFlat * fogWallAt;
 			float fogFacing = dot( fogOnWall / fogStormRadius, - fogFlat );
 			float fogWallUp = fogWorldDir.y * fogWallAt / fogFlatLength;
-			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
+			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * stormFlank( fogFlat, - fogFromCentre, fogStormRadius ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
 			// Its billows there: metres along it as its mesh measures them (turned back by its heading).
 			vec2 fogLocal = vec2( fogOnWall.x * fogStormTurn.x - fogOnWall.y * fogStormTurn.y, fogOnWall.x * fogStormTurn.y + fogOnWall.y * fogStormTurn.x );
-			float fogBillows = stormBillows( vec2( atan( fogLocal.x, - fogLocal.y ) * fogStormRadius + fogStormAlong, fogWallUp ), fogStormTime );
+			float fogBillows = stormBillows( vec2( atan( fogLocal.x, - fogLocal.y ) * fogStormRadius + fogStormAlong, fogWallUp ), fogStormTime, stormBlur( fogFacing ) );
 			vec3 fogWall = mix( fogStormLow, fogStormHigh, clamp( 0.25 + 0.6 * clamp( fogWallUp / fogStormTop, 0.0, 1.0 ) + 0.5 * ( fogBillows - 0.5 ), 0.0, 1.0 ) );
 			#ifdef TONE_MAPPING
 			fogWall = toneMapping( fogWall );

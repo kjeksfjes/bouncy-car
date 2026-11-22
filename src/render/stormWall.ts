@@ -13,7 +13,8 @@ import { LIGHTNING_PATCHES, type WallGlow } from './stormLightning';
  * go (perspective does that), and into the distance haze: toward the scene's haze colour, up to
  * `hazeMax` of the way, from `hazeFar[0]` m from the camera to `hazeFar[1]`. Wherever it's seen
  * edge-on (far along its flanks, or close by) it thins out (fully seen facing the eye more than
- * `edgeOn[1]`, the cosine; gone by `edgeOn[0]`), so it never ends at an edge. (The camera sees out
+ * `edgeOn[1]`, the cosine; gone by `edgeOn[0]`), and its flanks fade out across the view before it
+ * curves out of sight (see FLANK), so it never ends at an edge. (The camera sees out
  * to Stage's far plane, past its flanks' far end.) Its shader: billows rolling up its face (see
  * BILLOWS), a ragged, soft top `top` m over the camera
  * (± `ragged`), darker and browner low down (`low`), paler up where the light catches it (`high`),
@@ -116,19 +117,24 @@ const FRAGMENT = /* glsl */ `
   void main() {
     // Along the wall in the world (the arc turns with the camera), so the billows stay put on it.
     vec2 w = vec2( vWall.x + along, vWall.y );
-    float billows = stormBillows( w, time );
+    // How squarely it's seen (its normal is out from the circle's middle), and how far along it the
+    // eye's line through its dust runs: its billows are averaged over that (see BILLOWS.seeInto).
+    float dist = distance( vWorld, cameraPosition.xz );
+    float facing = dot( normalize( vWorld - centre ), ( cameraPosition.xz - vWorld ) / max( dist, 1.0 ) );
+    float blur = stormBlur( facing );
+    float billows = stormBillows( w, time, blur );
     // The ragged top, and the face thinning toward it.
     float height = vWall.y;
     // Worked out only where it can show: further down the face is solid whatever the top does.
     float top = ${f(WALL.top)};
-    if ( height > ${f(WALL.top - WALL.ragged - 200)} ) top += ${f(WALL.ragged)} * ( stormFbm( vec2( w.x / 500.0, time * ${f(BILLOWS.churn * 0.5)} ) ) - 0.5 ) * 2.0;
+    if ( height > ${f(WALL.top - WALL.ragged - 200)} ) top += ${f(WALL.ragged)} * ( stormFbm( vec2( w.x / 500.0, time * ${f(BILLOWS.churn * 0.5)} ), blur / 500.0 ) - 0.5 ) * 2.0;
     float a = ( 1.0 - smoothstep( top - 140.0 * billows - 40.0, top, height ) ) * opacity;
-    // Seen edge-on (its normal is out from the circle's middle), it thins out: never an edge. Its
-    // back (far along a flank, where the circle turns away and doubles back behind its front) isn't
-    // drawn at all: it isn't in the depth buffer, so it would show over the front.
-    float dist = distance( vWorld, cameraPosition.xz );
-    float facing = dot( normalize( vWorld - centre ), ( cameraPosition.xz - vWorld ) / max( dist, 1.0 ) );
+    // Seen edge-on, it thins out: never an edge. Its back (far along a flank, where the circle
+    // turns away and doubles back behind its front) isn't drawn at all: it isn't in the depth
+    // buffer, so it would show over the front.
     a *= smoothstep( ${f(WALL.edgeOn[0])}, ${f(WALL.edgeOn[1])}, facing );
+    // Its flanks fade out across the view before it curves out of sight (see FLANK).
+    a *= stormFlank( vWorld - cameraPosition.xz, centre - cameraPosition.xz, ${f(WALL.bow)} );
     if ( a < 0.003 ) discard;
     // Darker and browner low down and in the billows' folds, paler up where the light catches it.
     float up = clamp( height / ${f(WALL.top)}, 0.0, 1.0 );
@@ -145,7 +151,7 @@ const FRAGMENT = /* glsl */ `
     }
     if ( lit > 0.0 ) {
       // Through the billows and finer wisps among them: bright where the dust is thin, dark in its dense lumps.
-      float wisps = stormFbm( w / 45.0 + vec2( 7.0, time * 0.05 ) );
+      float wisps = stormFbm( w / 45.0 + vec2( 7.0, time * 0.05 ), blur / 45.0 );
       float thin = 1.0 - ( 0.55 * billows + 0.45 * wisps );
       colour += glowColor * lit * ( 0.15 + 2.4 * thin * thin * thin );
     }
