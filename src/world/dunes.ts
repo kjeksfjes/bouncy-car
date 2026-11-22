@@ -27,11 +27,14 @@ export const DUNES = {
     /** Noise scale (m) of how tall a dune stands along its crest, and of where it sinks away to a pass. */
     heightScale: 350,
     passScale: 500,
-    /** A pass where the pass noise is below the first, the dune full again past the second. */
-    pass: [-0.7, -0.4] as const,
-    /** Giants where noise at `giantScale` m passes the first, fully by the second. */
+    /**
+     * A pass where the pass noise is below the first, the dune full again past the second: wide
+     * apart, so a crest slopes down into its saddle over a long stretch rather than ending in a wall.
+     */
+    pass: [-0.85, -0.25] as const,
+    /** Giants where noise at `giantScale` m passes the first, fully by the second (wide apart, as the passes). */
     giantScale: 900,
-    giantAt: [0.55, 0.75] as const,
+    giantAt: [0.5, 0.8] as const,
   },
   medium: {
     spacing: 55,
@@ -156,20 +159,26 @@ const RAD = Math.PI / 180;
 /**
  * One dune's profile at `u` (m along the wind) in a row `spacing` m apart, `height` tall: the
  * corridor floor, then the windward side rising to the crest, then the slip face down to the next
- * floor. A dune too tall for its spacing is lowered to fit.
+ * floor. A dune too tall for its spacing is lowered to fit. Its crest stands at the same place
+ * whatever its height (where the tallest that fits has it), its sides reaching out either way as
+ * far as its height takes them: so where a dune grows or sinks along its crest (into a pass, up
+ * to a giant) it only rises or falls in place, rather than sweeping a whole face across the ground
+ * (which turned a fast change of height into a wall far steeper than its faces).
  */
 function dune(u: number, spacing: number, height: number): number {
   if (height <= 0) return 0;
   const D = DUNES;
-  const perHeight = 1 / Math.tan(D.windward * RAD) + 1 / Math.tan(D.slipFace * RAD);
-  const h = Math.min(height, (0.92 * spacing) / perHeight);
-  const rise = h / Math.tan(D.windward * RAD);
-  const fall = h / Math.tan(D.slipFace * RAD);
+  const toWindward = 1 / Math.tan(D.windward * RAD);
+  const toSlip = 1 / Math.tan(D.slipFace * RAD);
+  const tallest = (0.92 * spacing) / (toWindward + toSlip);
+  const h = Math.min(height, tallest);
+  const crest = spacing - tallest * toSlip;
+  const rise = h * toWindward;
+  const fall = h * toSlip;
   const s = (((u / spacing) % 1) + 1) % 1 * spacing;
-  const floor = spacing - rise - fall;
-  if (s < floor) return 0;
-  if (s < floor + rise) return h * slope((s - floor) / rise, D.windwardFoot, D.windwardCrest);
-  return h * (1 - slope((s - floor - rise) / fall, D.slipCrest, D.slipToe));
+  if (s < crest - rise || s >= crest + fall) return 0;
+  if (s < crest) return h * slope((s - crest + rise) / rise, D.windwardFoot, D.windwardCrest);
+  return h * (1 - slope((s - crest) / fall, D.slipCrest, D.slipToe));
 }
 
 /**
