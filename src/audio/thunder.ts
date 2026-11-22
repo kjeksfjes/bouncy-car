@@ -16,6 +16,9 @@
  *   (the air takes the highs on the way, and the shock spreads out): a close crack is a click
  *   with a sharp edge, a far rumble deep. Never past `longest` s, or a far one sinks below what
  *   small speakers can play.
+ * - `edge`: how sharp an N-wave's corners are (its shape × sin^power), from `near` power at
+ *   `from` m (a shock front: a jump, the crack's edge) to `far` at `to` m and on (rounded off:
+ *   the air has taken the highs on the way). Sharp corners on far pulses crackle like static.
  * - `ref`, `falloff`: loudness along the channel by (`ref` / distance) ^ `falloff` (spreading,
  *   a little eased), so a close strike's crack stands well out of its own rumble.
  * - `carry`: a far strike as a whole is lifted by (its nearest distance / `carry.from`) ^
@@ -23,7 +26,12 @@
  *   heard plainly in a storm.
  * - `pile`: how strongly a stretch running across the line to the listener stands out (its
  *   pulses all arrive at once).
- * - `bed`: a rolling low noise under the pulses, following how much is arriving (`follow` s), low
+ * - `scatter`: on its way through turbulent air a pulse arrives as a smear of copies, not one
+ *   clean blip: from `from` m, fully by `to` m, as `copies` arrivals spread over `spread` s per km
+ *   it came (sharing its energy). Without it a far roll is separate blips, like a plastic bag
+ *   crackled in slow motion.
+ * - `bed`: a rolling low noise under the pulses, following how much is arriving (rising over
+ *   `attack` s, dying away over `follow` s: an instant rise makes each loud pulse a crackle), low
  *   passed by distance (`bedHz` near .. far), at `level`: the air going on rumbling between claps.
  * - `jitter`: each pulse's length varies by this much either way (no two alike).
  * - `amp`: a pulse's height at `ref` m.
@@ -37,11 +45,13 @@ export const THUNDER = {
   pulse: 0.00035,
   stretch: 0.000007,
   longest: 0.006,
+  edge: { near: 0.25, far: 2, from: 80, to: 700 },
   ref: 40,
   falloff: 0.9,
   carry: { from: 100, by: 0.45 },
   pile: 1.6,
-  bed: { follow: 0.25, bedHz: [700, 140] as const, level: 0.5 },
+  scatter: { from: 150, to: 1000, copies: 5, spread: 0.03 },
+  bed: { attack: 0.03, follow: 0.25, bedHz: [700, 140] as const, level: 0.5 },
   jitter: 0.4,
   amp: 0.4,
   tail: 1.2,
@@ -83,6 +93,22 @@ export function echoShare(near: number): number {
   return E.near + (E.far - E.near) * Math.min(1, near / E.farFrom);
 }
 
+/** An N-wave's energy with its corners rounded by `power` (see THUNDER.edge): its mean square over its length, cached. */
+const energies = new Map<number, number>();
+function nWaveEnergy(power: number): number {
+  const key = Math.round(power * 100) / 100;
+  let e = energies.get(key);
+  if (e === undefined) {
+    e = 0;
+    for (let i = 0; i < 256; i++) {
+      const x = (i + 0.5) / 256;
+      e += ((1 - 2 * x) * Math.sin(Math.PI * x) ** key) ** 2 / 256;
+    }
+    energies.set(key, e);
+  }
+  return e;
+}
+
 /**
  * A strike's thunder: the channel's nearest and furthest points from the listener (m), how strong
  * it is (0..1: a big stroke or a small one), and when its later strokes came (s after the first;
@@ -99,23 +125,34 @@ export interface Strike {
 /**
  * Renders a strike's thunder into a buffer, from the moment its first sound arrives (the caller
  * delays it by `near` / THUNDER.speed): its pulses one by one, the rolling bed under them,
- * saturated. Takes a millisecond or two.
+ * saturated. Takes a few milliseconds.
  */
 export function thunderBuffer(ctx: BaseAudioContext, s: Strike): AudioBuffer {
   const T = THUNDER;
   const rate = ctx.sampleRate;
   const span = Math.max(0, s.far - s.near);
-  const seconds = span / T.speed + T.longest + T.tail + (s.strokes?.at(-1) ?? 0);
+  const seconds = span / T.speed + T.longest + (T.scatter.spread * s.far) / 1000 + T.tail + (s.strokes?.at(-1) ?? 0);
   const data = new Float32Array(Math.ceil(seconds * rate));
   const lift = Math.max(1, s.near / T.carry.from) ** T.carry.by;
   const loud = (r: number) => lift * (T.ref / Math.max(r, T.ref * 0.5)) ** T.falloff;
+  const share = (r: number, [from, to]: readonly [number, number]) => Math.min(1, Math.max(0, (r - from) / (to - from)));
   const pulse = (r: number, at: number, amp: number) => {
-    const len = Math.max(2, Math.round(Math.min(T.longest, T.pulse + T.stretch * r) * (1 + T.jitter * (Math.random() * 2 - 1)) * rate));
-    const start = Math.round(at * rate);
-    for (let k = 0; k < len && start + k < data.length; k++) {
-      const x = k / len;
-      // An N-wave, its corners a little rounded.
-      data[start + k] += amp * (1 - 2 * x) * Math.sin(Math.PI * x) ** 0.25;
+    const e = T.edge;
+    const power = e.near + (e.far - e.near) * share(r, [e.from, e.to]);
+    // Scattered into copies on its way, sharing its energy.
+    const sc = T.scatter;
+    const far = share(r, [sc.from, sc.to]);
+    const copies = 1 + Math.round((sc.copies - 1) * far);
+    // As much energy whatever its corners (rounding them alone would take most of a far roll's loudness).
+    const k = (amp * Math.sqrt(nWaveEnergy(e.near) / nWaveEnergy(power))) / Math.sqrt(copies);
+    for (let c = 0; c < copies; c++) {
+      const len = Math.max(2, Math.round(Math.min(T.longest, T.pulse + T.stretch * r) * (1 + T.jitter * (Math.random() * 2 - 1)) * rate));
+      const start = Math.round((at + (c === 0 ? 0 : Math.random() * sc.spread * far * (r / 1000))) * rate);
+      for (let i = 0; i < len && start + i < data.length; i++) {
+        const x = i / len;
+        // An N-wave, its corners rounded the more the further it came.
+        data[start + i] += k * (1 - 2 * x) * Math.sin(Math.PI * x) ** power;
+      }
     }
   };
   // The channel as a walk away from the listener: each stretch turned a little from the last,
@@ -146,11 +183,14 @@ export function thunderBuffer(ctx: BaseAudioContext, s: Strike): AudioBuffer {
   const hz = B.bedHz[0] + (B.bedHz[1] - B.bedHz[0]) * Math.min(1, mid / 1500);
   const smooth = 1 - Math.exp((-2 * Math.PI * hz) / rate);
   const follow = Math.exp(-1 / (B.follow * rate));
+  const attack = 1 - Math.exp(-1 / (B.attack * rate));
+  let held = 0;
   let env = 0;
   let lp = 0;
   let lp2 = 0;
   for (let i = 0; i < data.length; i++) {
-    env = Math.max(Math.abs(data[i]), env * follow);
+    held = Math.max(Math.abs(data[i]), held * follow);
+    env += (held - env) * attack;
     lp += smooth * (Math.random() * 2 - 1 - lp);
     lp2 += smooth * (lp - lp2);
     data[i] += lp2 * env * B.level * 3;
