@@ -330,8 +330,11 @@ export class GroundScars {
     _dir.set(along.x, 0, along.z);
     if (_dir.lengthSq() < 1e-6) return false;
     _dir.normalize();
-    // A jump (the tyre left the ground, the car went out of range): end it there and start afresh.
-    if (rut && step > S.gap) {
+    // A jump (the tyre left the ground, the car went out of range), or the tyre turning back on its
+    // own track (the car stopped and reversed): end it there and start afresh. Carried on, its next
+    // piece would fold back over the last one, its sides swapped, a twisted bow.
+    const back = rut !== undefined && (at.x - rut.last.at.x) * rut.last.dir.x + (at.z - rut.last.at.z) * rut.last.dir.z < 0;
+    if (rut && (step > S.gap || back)) {
       this.endRut(key, rut);
       rut = undefined;
     }
