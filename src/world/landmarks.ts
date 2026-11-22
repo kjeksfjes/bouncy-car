@@ -27,7 +27,10 @@ export const LANDMARKS = {
   /**
    * Vardes: on a cliff top, ground level enough to stand on (under `maxSlope`) with the smooth
    * ground falling away at `dropFrom` (rise over run) or more within `dropRing` m on some side, or
-   * on a knoll's crown; then moved up to the very top (`climbStep` m at a time, up to `climbSteps`).
+   * on a knoll's crown; then moved up to the very top of the drawn ground (each step to the highest
+   * of the points `climbReach` m round, so it gets over small bumps, up to `climbSteps`). Only
+   * where that ends on a real top (nothing within `topRing` m more than `topSlack` m higher) does
+   * one stand: one that can't get there (a long slope, a ridge rising on) stands nowhere.
    * `stones` stacked (min..max), the bottom one `baseRadius` m (min..max), each one up `shrink`
    * narrower; `flat` is a stone's height over its radius, `offset` how far (× its radius) it sits
    * off the one below. A few `footStones` lean round its foot.
@@ -41,8 +44,10 @@ export const LANDMARKS = {
     dropFrom: 0.45,
     /** A rocky knoll's crown (EnvSample.knoll past this) counts as a cliff top too: its downhill face drops away. */
     knollFrom: 0.85,
-    climbStep: 2,
-    climbSteps: 15,
+    climbReach: [2, 6] as const,
+    climbSteps: 40,
+    topRing: 15,
+    topSlack: 0.5,
     stones: [7, 10] as const,
     baseRadius: [0.45, 0.6] as const,
     shrink: 0.07,
@@ -200,21 +205,46 @@ export class LandmarkLayout {
     }
     if (!best) return null;
     // ...then up to the very top of it.
-    let { x, z } = best;
-    let h = f.landform(x, z);
+    const top = this.climb(best.x, best.z);
+    if (!top) return null;
+    const { x, z } = top;
+    return this.buildVarde(x, z, f.environment.at(x, z), key, r);
+  }
+
+  /** Climbs the drawn ground from (x, z) to its top (see LANDMARKS.varde); null if it doesn't get to a real one. */
+  private climb(x: number, z: number): { x: number; z: number } | null {
+    const V = LANDMARKS.varde;
+    const f = this.field;
+    let h = f.height(x, z);
     for (let step = 0; step < V.climbSteps; step++) {
       let up: [number, number, number] | null = null;
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        const nx = x + Math.cos(a) * V.climbStep;
-        const nz = z + Math.sin(a) * V.climbStep;
-        const nh = f.landform(nx, nz);
-        if (nh > (up ? up[2] : h)) up = [nx, nz, nh];
+      for (const reach of V.climbReach) {
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          const nx = x + Math.cos(a) * reach;
+          const nz = z + Math.sin(a) * reach;
+          const nh = f.height(nx, nz);
+          if (nh > (up ? up[2] : h)) up = [nx, nz, nh];
+        }
       }
-      if (!up) break;
+      if (!up) return this.isTop(x, z, h) ? { x, z } : null;
       [x, z, h] = up;
     }
-    return this.buildVarde(x, z, f.environment.at(x, z), key, r);
+    return null;
+  }
+
+  /** Whether nothing on the drawn ground within LANDMARKS.varde.topRing m of (x, z) stands more than its topSlack over `h`. */
+  private isTop(x: number, z: number, h: number): boolean {
+    const V = LANDMARKS.varde;
+    const f = this.field;
+    for (let ring = 1; ring <= 4; ring++) {
+      const R = (V.topRing * ring) / 4;
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        if (f.height(x + Math.cos(a) * R, z + Math.sin(a) * R) > h + V.topSlack) return false;
+      }
+    }
+    return true;
   }
 
   private placeOak(cellX: number, cellZ: number, key: number): Oak | null {
