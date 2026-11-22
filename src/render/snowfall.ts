@@ -58,6 +58,8 @@ const FLAKES: {
   lit: THREE.Color;
   /** Faded out from this far above the camera (m) to the second: none (the snow fills the sky). */
   ceiling?: readonly [number, number];
+  /** How much lighter or darker each one is (±, share of its colour): none (snow is all one white). */
+  vary?: number;
 } = {
   light: { size: 0.8, fall: [0.35, 0.8], sway: 0.45, flutter: 0.1, flicker: 0.5 },
   heavy: { size: 2.2, fall: [2.4, 3.6], sway: 0.06, flutter: 0.015, flicker: 0.1 },
@@ -105,6 +107,7 @@ const VERTEX = /* glsl */ `
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
+  varying float vTone;
   #include <fog_pars_vertex>
   // A sway round a circle: its offset (amplitude a, angular rate w, phase f) and its velocity.
   vec3 circle( float a, float w, float f ) { return a * vec3( cos( time * w + f ), 0.0, sin( time * w * 0.8 + f ) ); }
@@ -144,6 +147,7 @@ const VERTEX = /* glsl */ `
     float len = size + streak;
     vec3 corner = world + side * position.x * size * 0.5 + axis * position.y * len * 0.5;
     vUv = position.xy;
+    vTone = fract( traits.x * 13.7 + traits.z * 5.3 );
     // Fainter the longer the streak (the same flake spread thinner, though a streak still reads, as
     // in a photo: by the root of the stretch), near the camera and at the box's edge.
     float dist = length( rel );
@@ -165,10 +169,12 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 lit;
   uniform float alpha;
   uniform vec3 split;
+  uniform float vary;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
+  varying float vTone;
   #include <fog_pars_fragment>
   void main() {
     // A soft round flake (an ellipse along a streak).
@@ -182,7 +188,7 @@ const FRAGMENT = /* glsl */ `
     if ( a < 0.004 ) discard;
     // Looking toward the sun, flakes glow.
     float glow = smoothstep( 0.2, 0.95, vToSun );
-    gl_FragColor = vec4( mix( shade, lit, 0.35 + 0.65 * glow ), a );
+    gl_FragColor = vec4( mix( shade, lit, 0.35 + 0.65 * glow ) * ( 1.0 + vary * ( 2.0 * vTone - 1.0 ) ), a );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -191,28 +197,32 @@ const FRAGMENT = /* glsl */ `
 
 /**
  * A sandstorm's grit, drawn as the snow is (a second Snowfall with these): fine grains, many,
- * hardly falling, carried flat on the storm's wind and streaked by it (a longer `shutter`), in
- * the dust's browns, tumbling in eddies; denser near the camera, in a smaller box (the storm's
- * haze hides the rest), and low: faded out above the camera (blowing sand keeps near the ground).
- * Its strength (`amount`) is the storm's wind (see Sandstorm.level). Feel values.
+ * carried flat on the storm's wind and seen only as the thin streaks they draw (a long `shutter`:
+ * a real grain is a fraction of a millimetre, so the dots are drawn a few mm across, not snow's
+ * cm), in the dust's browns, each its own (`vary`: pale grains catching the light, dark ones
+ * against it), so they stand out of the haze of the same colour. Heavy for their size, they don't drift round in circles as snow
+ * does: only a slight jitter in the gusts, falling a little. Denser near the camera, in a smaller
+ * box (the storm's haze hides the rest), and low: faded out above the camera (blowing sand keeps
+ * near the ground). Its strength (`amount`) is the storm's wind (see Sandstorm.level). Feel values.
  */
 export const SAND_GRIT: { layers: readonly Layer[]; flakes: Flakes } = {
   layers: [
-    { box: new THREE.Vector3(26, 12, 26), count: 30000, size: [0.008, 0.02], alpha: 0.6 },
-    { box: new THREE.Vector3(60, 22, 60), count: 30000, size: [0.03, 0.06], alpha: 0.25 },
+    { box: new THREE.Vector3(26, 12, 26), count: 45000, size: [0.005, 0.01], alpha: 1 },
+    { box: new THREE.Vector3(60, 22, 60), count: 30000, size: [0.012, 0.025], alpha: 0.4 },
   ],
   flakes: {
-    light: { size: 1, fall: [0.1, 0.4], sway: 1.2, flutter: 0.25, flicker: 0.3 },
-    heavy: { size: 1.3, fall: [0.2, 0.6], sway: 1.6, flutter: 0.35, flicker: 0.3 },
+    light: { size: 1, fall: [0.3, 0.9], sway: 0.12, flutter: 0.04, flicker: 0.3 },
+    heavy: { size: 1.2, fall: [0.5, 1.4], sway: 0.18, flutter: 0.06, flicker: 0.3 },
     swayRate: [1.5, 3],
     flutterRate: [6, 12],
-    shutter: 1 / 80,
+    shutter: 1 / 50,
     near: [0.3, 1],
     edge: 0.2,
     smokeDepth: 3,
     shade: new THREE.Color('#7a5a3e'),
     lit: new THREE.Color('#b58e68'),
     ceiling: [-0.5, 2.5],
+    vary: 0.45,
   },
 };
 
@@ -279,6 +289,7 @@ export class Snowfall {
             alpha: { value: layer.alpha },
             split: { value: new THREE.Vector3(0, 0, 0) },
             ceiling: { value: new THREE.Vector2(...(F.ceiling ?? [0, 0])) },
+            vary: { value: F.vary ?? 0 },
           },
         ]),
         fog: true,
