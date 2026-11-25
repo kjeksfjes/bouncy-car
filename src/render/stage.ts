@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { createSunFlare } from './sunFlare';
+import { stormFront } from './stormFront';
 import { DESERT_LOOKS, type DesertLook } from './desertLook';
 
 const PALETTE = {
@@ -120,6 +121,23 @@ const DUST = {
  * rises by `ambient` × (the land lit up with it). Feel values.
  */
 const FLASH = { colour: '#e9c49a', sky: 0.5, ambient: 2 };
+/**
+ * The sky darkening toward a sandstorm as it comes in (the storm cloud it comes out of, over and
+ * behind its wall), in the live sky only: taking on the dust's `hue` (twice as fast, so a blue sky
+ * doesn't go grey-violet on the way), and toward `colour` (linear), up to `amount` of the way low
+ * over the wall, easing off to `overhead` of that up past the cloud's top (`height` m up, as high
+ * as it shows from as far off as the wall), and fading out to the sides from `side[0]` (the cosine
+ * of the angle from the storm's way) to `side[1]`. A lightning flash lights it (see FLASH). Feel
+ * values.
+ */
+const STORM_SKY = {
+  hue: new THREE.Color('#b08458'),
+  colour: new THREE.Color('#3d2c20'),
+  amount: 0.8,
+  overhead: 0.35,
+  height: 3000,
+  side: [-0.5, 0.8] as const,
+};
 /** The renderer's exposure, looking anywhere but into the sun. */
 const EXPOSURE = 1.05;
 /**
@@ -170,7 +188,11 @@ const _view = new THREE.Vector3();
 /** The lens flare's anchor sits this far from the camera toward the sun: inside the sky dome and the far plane. */
 const FLARE_DISTANCE = 800;
 
-function makeSky(radius: number): THREE.Mesh {
+/**
+ * The sky dome: its gradient and the sun, and (`live`) a sandstorm's darkening (see STORM_SKY: not
+ * on the sky the ambient light is baked from, whose light the dust dims already, see DUST).
+ */
+function makeSky(radius: number, live: boolean): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -186,6 +208,12 @@ function makeSky(radius: number): THREE.Mesh {
       sunDir: { value: SUN_DIR },
       curve: { value: COOL_CURVE },
       overcast: { value: 0 },
+      stormCentre: stormFront.centre,
+      stormRadius: stormFront.radius,
+      stormAmount: live ? stormFront.strength : { value: 0 },
+      stormColour: { value: STORM_SKY.colour.clone() },
+      // The dust's hue at the sky's own brightness (a luminance of 1).
+      stormHue: { value: STORM_SKY.hue.clone().multiplyScalar(1 / (0.2126 * STORM_SKY.hue.r + 0.7152 * STORM_SKY.hue.g + 0.0722 * STORM_SKY.hue.b)) },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -202,6 +230,11 @@ function makeSky(radius: number): THREE.Mesh {
       uniform vec3 sunDir;
       uniform float curve;
       uniform float overcast;
+      uniform vec2 stormCentre;
+      uniform float stormRadius;
+      uniform float stormAmount;
+      uniform vec3 stormColour;
+      uniform vec3 stormHue;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -216,10 +249,24 @@ function makeSky(radius: number): THREE.Mesh {
         float hazy = overcast * clear * 4.0;
         col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear;
         col += sunColor * (smoothstep(0.99955, 0.9999, s) * ${OVERCAST.hazyDisc.toFixed(3)} + pow(s, 60.0) * 0.12) * hazy;
+        // A sandstorm darkening it toward the storm, the sun and its glow with it (see STORM_SKY).
+        float dark = 0.0;
+        if (stormAmount > 0.001) {
+          vec2 rel = cameraPosition.xz - stormCentre;
+          float far = max(length(rel) - stormRadius, 1.0);
+          // (in 3D, to the horizon the storm's way: its way along the ground is no way at all straight up)
+          float side = dot(d.xz, -normalize(rel));
+          float up = atan(h, length(d.xz)) / atan(${STORM_SKY.height.toFixed(1)}, far);
+          dark = stormAmount * ${STORM_SKY.amount.toFixed(3)}
+            * smoothstep(${STORM_SKY.side[0].toFixed(3)}, ${STORM_SKY.side[1].toFixed(3)}, side)
+            * mix(1.0, ${STORM_SKY.overhead.toFixed(3)}, smoothstep(0.3, 1.5, up));
+          col = mix(col, dot(col, vec3(0.2126, 0.7152, 0.0722)) * stormHue, min(1.0, dark * 2.0));
+          col = mix(col, stormColour, dark);
+        }
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
         // The glow around the sun, in output space like the haze's (see SUN_GLOW_COLOR).
-        gl_FragColor.rgb += glowColor * pow(s, ${SUN_GLOW.power.toFixed(1)}) * ${SUN_GLOW.amount.toFixed(3)};
+        gl_FragColor.rgb += glowColor * pow(s, ${SUN_GLOW.power.toFixed(1)}) * ${SUN_GLOW.amount.toFixed(3)} * (1.0 - dark);
       }`,
   });
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 16), material);
@@ -290,12 +337,12 @@ export class Stage {
     _warm.set(PALETTE.skyTop).getRGB(fogSky.top.value, THREE.SRGBColorSpace);
     _warm.set(PALETTE.belowHorizon).getRGB(fogSky.below.value, THREE.SRGBColorSpace);
     fogSky.curve.value = COOL_CURVE;
-    this.sky = makeSky(900);
+    this.sky = makeSky(900, true);
     this.scene.add(this.sky);
 
     // Image-based ambient light from the same sky gradient: cool fill in the shadows, and the
     // ground's bounce from below.
-    this.envSky = makeSky(50);
+    this.envSky = makeSky(50, false);
     (this.envSky.material as THREE.ShaderMaterial).uniforms.below.value.set(GROUND_BOUNCE.snow);
     this.bakeEnvironment();
     this.scene.environmentIntensity = AMBIENT;
@@ -357,6 +404,7 @@ export class Stage {
         u.horizon.value.lerp(_warm.set(FLASH.colour), lit);
         u.below.value.lerp(_warm.set(FLASH.colour), lit);
       }
+      if (sky === this.sky) u.stormColour.value.copy(STORM_SKY.colour).lerp(_warm.set(FLASH.colour), Math.min(1, FLASH.sky * this.flash));
     }
     // The light filling the shade in the desert: warmed, as the sand bounces its colour all round.
     const env = (this.envSky.material as THREE.ShaderMaterial).uniforms;
