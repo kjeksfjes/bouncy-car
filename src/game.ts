@@ -539,7 +539,7 @@ export class Game {
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);
     this.snowClock += gt;
-    this.sandstorm.update(gt, this.dryness);
+    this.sandstorm.update(gt, -this.car.position.z);
     const wind = this.windNow();
     this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
 /**
- * A sandstorm now and then in the desert (bc-077.1): rare, a set piece rather than weather, a
- * wall of dust rolling in. Feel values.
+ * A sandstorm in the desert (bc-077.1): a set piece rather than weather, a wall of dust rolling
+ * in once a descent. Feel values.
  *
  * Its stages: the wall rises `approach.from` m away, out past where anything shows, and rolls in at
  * `approach.speed` m/s, coming out of the distance as it nears (fully there by `approach.shows` of
@@ -16,8 +16,9 @@ import * as THREE from 'three';
  * is about half faded (see StormWall's `near`): full before the wall is gone, so the view never
  * shows the pale sky of a storm not yet all there.
  *
- * It comes by chance while the camera is in the desert (dryness over `desert`), on average once
- * every `every` s spent there, never sooner than `calm` s after the last one (or the start).
+ * It comes as the car passes `at` m downhill (± `vary`, picked afresh each time: never quite at
+ * the same dune), driving down past it, not starting below it; once a descent: again only after
+ * the car has been back up more than `rearm` m above it.
  * It comes from `from` (horizontal: downhill and a little across, so a car driving down the
  * mountain sees it coming and drives into it), its wind blowing the other way at `wind` m/s in
  * gusts of ± `gust` of it (three slow waves of `periods` s), its heading wandering by ± `veer` rad.
@@ -32,15 +33,20 @@ const SANDSTORM = {
   hold: 90,
   ease: 30,
   linger: 40,
-  desert: 0.9,
-  every: 900,
-  calm: 300,
+  at: 13000,
+  vary: 300,
+  rearm: 1000,
   from: new THREE.Vector3(-0.35, 0, -1).normalize(),
   wind: 18,
   gustiness: 0.4,
   periods: [6.1, 2.7, 1.3] as const,
   veer: 0.25,
 };
+
+/** Where (m downhill) a storm comes as the car passes (see SANDSTORM.at). */
+function pickTrigger(): number {
+  return SANDSTORM.at + (Math.random() * 2 - 1) * SANDSTORM.vary;
+}
 
 type Stage = 'none' | 'approaching' | 'rising' | 'holding' | 'easing' | 'lingering';
 
@@ -50,8 +56,11 @@ export class Sandstorm {
   /** Seconds into the current stage. */
   private time = 0;
   private clock = 0;
-  /** Seconds since the last storm ended (or the start), for SANDSTORM.calm. */
-  private quiet = 0;
+  /** Where (m downhill) the next storm comes as the car passes, and where the car was last frame (null: not yet seen). */
+  private trigger = pickTrigger();
+  private lastDownhill: number | null = null;
+  /** Whether passing `trigger` brings a storm (once a descent: see SANDSTORM.rearm). */
+  private armed = true;
   /**
    * How strong it is now, 0 (none) .. 1 (at its worst): the wind's share. The haze lags behind it
    * (see `haze`), as the dust takes a while to rise and to settle.
@@ -101,17 +110,24 @@ export class Sandstorm {
 
   /**
    * @param dt game time (s)
-   * @param dryness how far toward the desert the camera is (0 .. 1)
+   * @param downhill how far down the mountain the car is (m, −z)
    */
-  update(dt: number, dryness: number): void {
+  update(dt: number, downhill: number): void {
     const S = SANDSTORM;
     const A = S.approach;
     this.clock += dt;
     this.time += dt;
-    if (this.stage === 'none') {
-      this.quiet += dt;
-      if (dryness > S.desert && this.quiet > S.calm && Math.random() < dt / S.every) this.toggle();
+    // Passing the place where it comes (driving down past it), once a descent.
+    const last = this.lastDownhill;
+    if (this.armed && last !== null && last < this.trigger && downhill >= this.trigger) {
+      this.armed = false;
+      if (this.stage === 'none') this.toggle();
     }
+    if (!this.armed && downhill < this.trigger - S.rearm) {
+      this.armed = true;
+      this.trigger = pickTrigger();
+    }
+    this.lastDownhill = downhill;
     if (this.stage === 'approaching' && this.time >= A.from / A.speed) this.next('rising');
     if (this.stage === 'rising' && this.time >= S.rise) this.next('holding');
     if (this.stage === 'holding' && this.time >= S.hold) this.next('easing');
@@ -119,7 +135,6 @@ export class Sandstorm {
     if (this.stage === 'easing' && this.time >= S.ease) this.next('lingering');
     if (this.stage === 'lingering' && this.time >= S.linger) {
       this.next('none');
-      this.quiet = 0;
     }
     const smooth = THREE.MathUtils.smoothstep;
     // The wall: rolling in steadily out of the distance, then moving off the other way as the
