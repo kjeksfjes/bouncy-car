@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { createSunFlare } from './sunFlare';
 import { stormFront } from './stormFront';
-import { STORM_SKY, STORM_SKY_GLSL, stormSky, stormSkyUniforms } from './stormSky';
+import { STORM_SKY, STORM_SKY_GLSL, stormSky, stormSkyDarkAt, stormSkyUniforms } from './stormSky';
 import { DESERT_LOOKS, type DesertLook } from './desertLook';
 
 const PALETTE = {
@@ -261,6 +261,14 @@ export class Stage {
   private readonly sun: THREE.DirectionalLight;
   private readonly sky: THREE.Mesh;
   private readonly flare: THREE.Object3D & { setStrength(k: number): void };
+  /**
+   * The sun's light, its flare's strength and the haze's glow toward it for the weather (see
+   * setStrengths), and how far a sandstorm's darkened sky hides it (0..1, see follow).
+   */
+  private sunLight = 0;
+  private flareStrength = 1;
+  private readonly fogSunGlow = new THREE.Color();
+  private sunHidden = 0;
   /** The sky the ambient light is baked from, and the warmth it was last baked at. */
   private readonly envSky: THREE.Mesh;
   private bakedWarmth = 0;
@@ -470,7 +478,7 @@ export class Stage {
     this.sun.color.set(PALETTE.sun).lerp(_warm.set(DESERT.sunWarm), this.look.sunWarmth * d);
     this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, k);
     this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, k);
-    this.flare.setStrength(clear * clear * clear);
+    this.flareStrength = clear * clear * clear;
     // The glow round the sun, in the sky and in the haze.
     (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
     fogSun.color.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
@@ -493,7 +501,7 @@ export class Stage {
       this.sun.color.lerp(_warm.set(D.sunWarm), c);
       this.sun.shadow.radius = lerp(this.sun.shadow.radius, D.shadowRadius, c);
       this.scene.environmentIntensity *= lerp(1, D.ambient, c);
-      this.flare.setStrength(clear * clear * clear * murk * (1 - c));
+      this.flareStrength = clear * clear * clear * murk * (1 - c);
       (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.multiplyScalar(murk);
       fogSun.color.value.multiplyScalar(murk);
       // Clear air only ahead of the dust: the tint the dust hasn't matched yet.
@@ -511,6 +519,22 @@ export class Stage {
         fog.far = toward(fog.far, D.far);
       }
     }
+    this.sunLight = this.sun.intensity;
+    this.fogSunGlow.copy(fogSun.color.value);
+    this.hideSun();
+  }
+
+  /** How much of the sun's light a sandstorm's darkened sky takes away (0..1, see stormSky): for what's lit by hand, as the thrown sand. */
+  get sunShade(): number {
+    return STORM_SKY.sunLight * this.sunHidden;
+  }
+
+  /** The sun hidden as far as a sandstorm's darkened sky hides it (see stormSky). */
+  private hideSun(): void {
+    const h = this.sunHidden;
+    this.sun.intensity = this.sunLight * (1 - STORM_SKY.sunLight * h);
+    this.flare.setStrength(this.flareStrength * (1 - h));
+    fogSun.color.value.copy(this.fogSunGlow).multiplyScalar(1 - h);
   }
 
   /** The ambient light's baker and the scene it bakes from (see bakeEnvironment). */
@@ -562,6 +586,11 @@ export class Stage {
     this.sun.target.position.copy(target);
     this.sky.position.copy(this.camera.position);
     this.flare.position.copy(this.camera.position).addScaledVector(SUN_DIR, FLARE_DISTANCE);
+    const hidden = stormSkyDarkAt(SUN_DIR, this.camera.position) / STORM_SKY.amount;
+    if (hidden !== this.sunHidden) {
+      this.sunHidden = hidden;
+      this.hideSun();
+    }
   }
 
   /**
@@ -575,7 +604,7 @@ export class Stage {
     const toward = THREE.MathUtils.smoothstep(_view.dot(SUN_DIR), Math.cos(G.outer), Math.cos(G.inner));
     const into = toward > 0 && this.sunAbove(groundAt) ? toward : 0;
     // Behind cloud there's no sun to glare.
-    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dustTint));
+    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dustTint) * (1 - this.sunHidden));
     const now = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = goal + (now - goal) * Math.exp(-dt / (goal < now ? G.darken : G.recover));
   }

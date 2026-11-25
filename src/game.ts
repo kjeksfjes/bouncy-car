@@ -561,6 +561,7 @@ export class Game {
     this.juice.stormWind.copy(this.sandstorm.wind());
     smokeWind.copy(this.sandstorm.wind()).multiplyScalar(this.sandstorm.level);
     this.juice.stormDust = this.sandstorm.tint;
+    this.juice.stormShade = this.stage.sunShade;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);

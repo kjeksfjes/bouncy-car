@@ -586,6 +586,11 @@ export class Juice implements CarEvents {
    */
   stormDust = 0;
   /**
+   * How much of the sun's light a sandstorm's darkened sky takes away (0..1, see Stage.sunShade):
+   * the sand the cars throw is lit by that much less sun, as the land is.
+   */
+  stormShade = 0;
+  /**
    * A sandstorm's wind (m/s): the dust the cars raise is carried off on it as it blows (by
    * `sandstorm`), streaming away downwind into the haze instead of hanging where it rose.
    */
@@ -1134,10 +1139,10 @@ export class Juice implements CarEvents {
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
   }
 
-  /** How much sun falls at `at` against plain level ground (0 in shadow or under a sandstorm's dust); sets _n to the ground's normal there. */
+  /** How much sun falls at `at` against plain level ground (0 in shadow or under a sandstorm's dust or cloud); sets _n to the ground's normal there. */
   private sunAt(at: THREE.Vector3): number {
     this.field.normal(at.x, at.z, _n, 1);
-    return (this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y) * (1 - this.stormDust);
+    return (this.sunHidden(at) ? 0 : Math.max(0, _n.dot(SUN_DIR)) / SUN_DIR.y) * (1 - this.stormDust) * (1 - this.stormShade);
   }
 
   /** Sets _light to the light per channel on unlit particles with `sun` of the sun (see DESERT_LOOKS' plume shade). */
