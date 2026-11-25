@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BILLOWS_GLSL } from './stormBillows';
+import { STORM_SKY_GLSL, stormSkyUniforms } from './stormSky';
 
 /**
  * How far the haze drains colour as it lifts it (0..1, Stage.setWarmth sets it): none in the snow,
@@ -103,7 +104,7 @@ export function installFogFade(): void {
   replace(
     'fog_pars_fragment',
     'uniform vec3 fogColor;',
-    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL,
+    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL + STORM_SKY_GLSL,
   );
   replace(
     'fog_fragment',
@@ -124,6 +125,10 @@ export function installFogFade(): void {
 	float fogUp = max( fogWorldDir.y, 0.0 );
 	vec3 fogSkyColor = mix( fogColor, fogSkyTop, pow( fogUp, fogSkyCurve ) * smoothstep( 0.0, 0.06, fogUp ) );
 	fogSkyColor = mix( fogSkyColor, fogSkyBelow, smoothstep( 0.0, -0.2, fogWorldDir.y ) );
+	// Toward a sandstorm, darkened as the sky is (see stormSky: worked out in linear, as the sky's own
+	// colours are, the haze's being in output space).
+	float fogSkyDark = stormSkyDark( fogWorldDir, fogStormCentre, fogStormRadius, fogStormAmount );
+	if ( fogSkyDark > 0.0 ) fogSkyColor = sRGBTransferOETF( vec4( stormSkyTint( sRGBTransferEOTF( vec4( fogSkyColor, 1.0 ) ).rgb, fogSkyDark ), 1.0 ) ).rgb;
 	vec3 fogHaze = mix( fogColor, fogSkyColor, fogEdge ) + fogSunColor * pow( fogSun, ${SUN_GLOW.power.toFixed(1)} ) * ${SUN_GLOW.amount.toFixed(3)};
 	// In front of a sandstorm's wall, the colour it shows behind (see fogStorm; as StormWall's shader
 	// colours it). Where the view's line meets its circle from outside, seen from above (relative to
@@ -180,5 +185,6 @@ export function installFogFade(): void {
     shader.uniforms.fogStormTime = fogStorm.time;
     shader.uniforms.fogStormAlong = fogStorm.along;
     shader.uniforms.fogStormTurn = fogStorm.turn;
+    Object.assign(shader.uniforms, stormSkyUniforms());
   };
 }
