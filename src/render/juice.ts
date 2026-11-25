@@ -1204,12 +1204,23 @@ export class Juice implements CarEvents {
     }
   }
 
+  /**
+   * The sand's dust at `at`, coloured as the cars' plume is (see sandTint), but standing in the sun
+   * (up in the air, the ground's slope and shadows don't reach it).
+   */
+  dustAt(at: THREE.Vector3, out: THREE.Color): THREE.Color {
+    this.sandTint(at, true);
+    return out.copy(_sandDust);
+  }
+
   /** Sets the thrown sand's colours (see JUICE.sand.light) from the ground at `at`. */
-  private sandTint(at: THREE.Vector3): void {
+  private sandTint(at: THREE.Vector3, inSun = false): void {
     const S = JUICE.sand;
     const f = this.field;
-    // The normal over a mesh cell, as the ground's faces are lit (sunAt sets it).
-    const sun = this.sunAt(at);
+    // The normal over a mesh cell, as the ground's faces are lit (sunAt sets it). In the sun: as on
+    // level ground, unshaded (dust up in the air), dimmed only by a sandstorm.
+    let sun = this.sunAt(at);
+    if (inSun) sun = (1 - this.stormDust) * (1 - this.stormShade);
     f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
     // How it's lit, brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
     const P = activeDesertLook().plume;

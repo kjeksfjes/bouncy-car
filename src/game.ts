@@ -33,6 +33,7 @@ import { Boulders } from './world/boulders';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
+import { DustDevils } from './render/dustDevils';
 import { Sandstorm } from './world/sandstorm';
 import { StormWall } from './render/stormWall';
 import { updateSandStreamers } from './render/sandStreamers';
@@ -176,6 +177,8 @@ export class Game {
   /** The latest flash whose thunder is on its way (see StormLightning.flash). */
   private heardFlash = 0;
   private readonly grit: Snowfall;
+  /** Dust devils over the desert in clear weather (see DustDevils). */
+  private readonly devils: DustDevils;
   private readonly stormWall: StormWall;
   private readonly wind = new THREE.Vector3();
   /** Game time for the wind's turning (s). */
@@ -233,6 +236,7 @@ export class Game {
     this.litter = new Litter(this.stage.scene, this.trees, ground);
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
+    this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
     this.juice = new Juice(
@@ -401,6 +405,10 @@ export class Game {
         this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
       }
     }
+    // Dev: a dust devil ahead (Q).
+    if (this.devMode && this.input.consume('KeyQ')) {
+      if (!this.devils.spawnAhead(this.stage.camera)) this.hud.toast('No desert sand for a dust devil');
+    }
     // Dev: lightning now (Z): a strike close by inside a sandstorm, else in its wall.
     if (this.devMode && this.input.consume('KeyZ')) {
       const storm = this.sandstorm;
@@ -541,6 +549,8 @@ export class Game {
     this.stormWall.update(gt, this.stage.camera.position, storm.wallFrom, storm.wallDistance, storm.wallFade);
     updateSandStreamers(gt, storm.level, storm.way, wind);
     this.lightning.update(gt, storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+    // Dust devils in the desert, none once a sandstorm's gloom is about.
+    this.devils.update(gt, this.stage.camera, THREE.MathUtils.smoothstep(this.dryness, 0.9, 1) * (1 - THREE.MathUtils.smoothstep(storm.tint, 0.02, 0.15)), this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.stormWall.setGlow(this.lightning.wall);
     const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
     if (hit) this.juice.strike(hit);
