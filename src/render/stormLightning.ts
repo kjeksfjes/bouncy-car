@@ -15,17 +15,20 @@ import * as THREE from 'three';
  * last) one strikes the ground close by: `near.bright` (min..max) as bright, `near.distance` m off
  * (min..max), within `near.bearing` rad of the way the camera looks (see NearStrike).
  *
- * While its wall rolls in (as much of it as shows), a flash is in the wall up to `along` m to
- * either side of its middle, where the camera is (see StormWall.setGlow). Most stay in the cloud:
+ * While its wall rolls in (as much of it as shows), a flash is in the wall (`wallEvery` s apart
+ * on average) up to `along` m to either side of its middle, where the camera is (see
+ * StormWall.setGlow). Most stay in the cloud:
  * its channel hidden in the dust (`height` m up, min..max, mostly high: the parent storm's
  * charge is up there, though a dense dust cloud can flash lower down), lighting it from inside in
- * `patches` along the channel, `spread` m apart (min..max), each `radius` m across (min..max);
+ * `patches` along the channel, `spread` m apart (min..max; now and then, `wide.chance` of them,
+ * `wide.spread` instead: the light running far along the wall), each `radius` m across (min..max);
  * each stroke lights one of them most (the rest `aside` as much), so the light jumps about inside.
  * `bolts` of them come out of it as a bolt to the ground (see LightningBolt), lighting the dust it
  * comes out of. Feel values.
  */
 const LIGHTNING = {
   every: 9,
+  wallEvery: 6.5,
   least: 0.7,
   strokes: [2, 4] as const,
   gap: [0.05, 0.16] as const,
@@ -36,9 +39,10 @@ const LIGHTNING = {
   height: [60, 330] as const,
   patches: 3,
   spread: [120, 320] as const,
+  wide: { chance: 0.3, spread: [300, 750] as const },
   radius: [70, 170] as const,
   aside: 0.3,
-  bolts: 0.25,
+  bolts: 0.18,
   near: { chance: 0.4, gap: 12, bright: [1.6, 2.2] as const, distance: [30, 110] as const, bearing: 0.5 },
 };
 
@@ -136,7 +140,7 @@ export class StormLightning {
     this.clock += dt;
     const inside = THREE.MathUtils.smoothstep(haze, L.inside[0], L.inside[1]);
     // How often, as a share of the thickest storm's: in the dust all round, or in the wall.
-    const often = Math.max(inside, wallShows);
+    const often = Math.max(inside, (wallShows * L.every) / L.wallEvery);
     if (often > 0.01) {
       this.wait -= dt * often;
       if (this.wait <= 0) {
@@ -209,11 +213,12 @@ export class StormLightning {
     // Mostly high: more of them the higher up (by the root of a uniform draw).
     let height = L.height[0] + (L.height[1] - L.height[0]) * Math.sqrt(Math.random());
     const way = Math.random() < 0.5 ? -1 : 1;
+    const spread = Math.random() < L.wide.chance ? L.wide.spread : L.spread;
     for (const p of w.patches) {
       p.along = along;
       p.height = height;
       p.radius = between(L.radius);
-      along += way * between(L.spread);
+      along += way * between(spread);
       height = THREE.MathUtils.clamp(height + (Math.random() * 2 - 1) * 120, L.height[0], L.height[1]);
     }
   }
