@@ -121,27 +121,65 @@ export class Dunes {
   parts(x: number, z: number): Readonly<DuneParts> {
     const D = DUNES;
     const along = x * DESERT_WIND.x + z * DESERT_WIND.y;
-    let u = along;
-    for (let i = 0; i < D.wind.length; i++) {
-      const [amount, scale] = D.wind[i];
-      u += amount * this.warp[i](x / scale, z / scale);
-    }
+    const u = this.bent(x, z);
     const B = D.big;
     let h = B.height[0] + (B.height[1] - B.height[0]) * smoothstep(-0.6, 0.6, this.tall(x / B.heightScale, z / B.heightScale));
     h += (B.giant - h) * smoothstep(B.giantAt[0], B.giantAt[1], this.giant(x / B.giantScale, z / B.giantScale));
     h *= smoothstep(B.pass[0], B.pass[1], this.pass(x / B.passScale, z / B.passScale));
-    const big = dune(u, B.spacing, h);
+    const big = dune(u, BIG_ROW, h);
 
     const M = D.medium;
     const m = M.height[0] + (M.height[1] - M.height[0]) * (0.5 + 0.5 * this.mediumTall(x / M.heightScale, z / M.heightScale));
     const patch = smoothstep(M.patch[0], M.patch[1], this.patch(x / M.patchScale, z / M.patchScale));
     const mu = along + 0.4 * D.wind[0][0] * this.mediumWarp(x / D.wind[1][1], z / D.wind[1][1]) + (u - along) * 0.5;
-    const medium = patch > 0 ? dune(mu, M.spacing, m * patch) : 0;
+    const medium = patch > 0 ? dune(mu, MEDIUM_ROW, m * patch) : 0;
     const out = _parts;
     out.big = big;
     out.medium = medium;
     out.calm = this.calm(x, z);
     return out;
+  }
+
+  /**
+   * The big dunes' crest nearest (x, z) along the wind (within half their spacing either way): sets
+   * `out` to it and returns how tall that dune stands there (m, grown in and calmed as the ground
+   * has it), 0 with none (or none found within a metre).
+   */
+  crestNear(x: number, z: number, out: { x: number; z: number }): number {
+    const spacing = DUNES.big.spacing;
+    // Newton's steps along the wind: the bends stretch and squeeze the rows, so a metre along the
+    // wind moves through the profile by more or less than a metre (measured `probe` m on).
+    const probe = 2;
+    let off = Infinity;
+    for (let i = 0; i < 4; i++) {
+      const u = this.bent(x, z);
+      const s = (((u / spacing) % 1) + 1) % 1 * spacing;
+      let d = BIG_ROW.crest - s;
+      if (d > spacing / 2) d -= spacing;
+      if (d < -spacing / 2) d += spacing;
+      off = Math.abs(d);
+      if (off < 0.05) break;
+      const rate = (this.bent(x + DESERT_WIND.x * probe, z + DESERT_WIND.y * probe) - u) / probe;
+      const step = d / Math.max(rate, 0.2);
+      x += DESERT_WIND.x * step;
+      z += DESERT_WIND.y * step;
+    }
+    out.x = x;
+    out.z = z;
+    // Not settled on one (where the bends fold the rows tight): none here.
+    if (off > 1) return 0;
+    const p = this.parts(x, z);
+    return p.big * (1 - p.calm) * this.share(z);
+  }
+
+  /** How far (m) along the wind (x, z) lies, the crests' bends taken in: the big dunes' rows run across it. */
+  private bent(x: number, z: number): number {
+    let u = x * DESERT_WIND.x + z * DESERT_WIND.y;
+    for (let i = 0; i < DUNES.wind.length; i++) {
+      const [amount, scale] = DUNES.wind[i];
+      u += amount * this.warp[i](x / scale, z / scale);
+    }
+    return u;
   }
 }
 
@@ -156,8 +194,27 @@ const _parts: DuneParts = { big: 0, medium: 0, calm: 0 };
 
 const RAD = Math.PI / 180;
 
+/** How far (m) a dune's sides reach out per m of its height: the windward side, the slip face. */
+const TO_WINDWARD = 1 / Math.tan(DUNES.windward * RAD);
+const TO_SLIP = 1 / Math.tan(DUNES.slipFace * RAD);
+
+/** A row of dunes `spacing` m apart: the tallest that fits, and where its crest stands (m along the wind from the row's start). */
+interface Row {
+  spacing: number;
+  tallest: number;
+  crest: number;
+}
+
+function row(spacing: number): Row {
+  const tallest = (0.92 * spacing) / (TO_WINDWARD + TO_SLIP);
+  return { spacing, tallest, crest: spacing - tallest * TO_SLIP };
+}
+
+const BIG_ROW = row(DUNES.big.spacing);
+const MEDIUM_ROW = row(DUNES.medium.spacing);
+
 /**
- * One dune's profile at `u` (m along the wind) in a row `spacing` m apart, `height` tall: the
+ * One dune's profile at `u` (m along the wind) in a row `r`, `height` tall: the
  * corridor floor, then the windward side rising to the crest, then the slip face down to the next
  * floor. A dune too tall for its spacing is lowered to fit. Its crest stands at the same place
  * whatever its height (where the tallest that fits has it), its sides reaching out either way as
@@ -165,16 +222,13 @@ const RAD = Math.PI / 180;
  * to a giant) it only rises or falls in place, rather than sweeping a whole face across the ground
  * (which turned a fast change of height into a wall far steeper than its faces).
  */
-function dune(u: number, spacing: number, height: number): number {
+function dune(u: number, r: Row, height: number): number {
   if (height <= 0) return 0;
   const D = DUNES;
-  const toWindward = 1 / Math.tan(D.windward * RAD);
-  const toSlip = 1 / Math.tan(D.slipFace * RAD);
-  const tallest = (0.92 * spacing) / (toWindward + toSlip);
-  const h = Math.min(height, tallest);
-  const crest = spacing - tallest * toSlip;
-  const rise = h * toWindward;
-  const fall = h * toSlip;
+  const { spacing, crest } = r;
+  const h = Math.min(height, r.tallest);
+  const rise = h * TO_WINDWARD;
+  const fall = h * TO_SLIP;
   const s = (((u / spacing) % 1) + 1) % 1 * spacing;
   if (s < crest - rise || s >= crest + fall) return 0;
   if (s < crest) return h * slope((s - crest + rise) / rise, D.windwardFoot, D.windwardCrest);

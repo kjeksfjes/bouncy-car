@@ -436,6 +436,42 @@ const STORM_DUST = 40;
 /** How much darker the thrown sand is in a sandstorm's light at its thickest (see Juice.stormDust). */
 const STORM_DIM = 0.3;
 
+/**
+ * Crest plumes: in a sandstorm's wind, sand blows off the big dunes' knife-edge crests in soft
+ * plumes, streaming downwind out over their slip faces (more of them as the storm's wind rises:
+ * none up to `from[0]` of it, all by `from[1]`, so they're there in the breeze ahead of its wall).
+ * Up to `rate` puffs a second, each on the crest nearest a random spot `reach` m (from..to) round
+ * the camera, drawn in to `hazed` m (from..to) as the storm's haze closes the view (see
+ * Dunes.crestNear), only on dunes over `tall[0]` m (fully from `tall[1]`). A puff
+ * starts `size` m across, `lift` m over the crest, rising `up` m/s; carried on the wind as it
+ * speeds up over the crest (`speedUp` × the storm's), starting at `carry` of it; growing `grow`
+ * m/s, faster as it ages (`swell`); living `life` s, at `alpha` for `hold` of it, then thinning
+ * away. Coloured as the cars' plume (the sand's dust there, each puff `shade` of it: paler, lit
+ * dust in the air; lit as the ground there is, dimmed in the storm's light). Feel values.
+ */
+const CREST_PLUMES = {
+  rate: 220,
+  reach: [40, 380] as const,
+  hazed: [15, 80] as const,
+  tall: [6, 16] as const,
+  size: [8, 14] as const,
+  lift: 0.5,
+  up: [0.3, 1.2] as const,
+  speedUp: 1.8,
+  carry: 0.6,
+  drag: 0.6,
+  grow: [3, 6] as const,
+  swell: 0.3,
+  life: [3, 5] as const,
+  alpha: 0.4,
+  hold: 0.25,
+  shade: [1.15, 1.35] as const,
+  from: [0.03, 0.18] as const,
+};
+const _crest = { x: 0, z: 0 };
+/** The crest plumes' emitter key (see Juice.take). */
+const CREST_KEY = {};
+
 /** A random number in [lo, hi). */
 function between([lo, hi]: readonly [number, number]): number {
   return lo + Math.random() * (hi - lo);
@@ -478,6 +514,9 @@ export class Juice implements CarEvents {
   /** The air the plume's puffs drift with: the desert's light breeze, or a sandstorm's wind as it blows (see stormWind). */
   private readonly plumeWind = new THREE.Vector3(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(JUICE.sand.plume.wind);
   private readonly sparks: Sparks;
+  /** Sand blown off the dunes' crests in a sandstorm (see CREST_PLUMES), and the wind that carries it. */
+  private readonly crestSand: Particles;
+  private readonly crestWind = new THREE.Vector3();
   /** Fractional particles carried between frames, per emitter. */
   private readonly carry = new WeakMap<object, number>();
   /** Emitter keys for a car's grinding contacts, by index (shared between cars: they only carry fractions). */
@@ -569,6 +608,20 @@ export class Juice implements CarEvents {
       glide: JUICE.dustGlide.plume,
     });
     this.sparks = new Sparks(scene, field, 1500);
+    const C = CREST_PLUMES;
+    this.crestSand = new Particles(scene, field, {
+      capacity: 2500,
+      blending: THREE.NormalBlending,
+      gravity: 0,
+      drag: C.drag,
+      hold: C.hold,
+      swell: C.swell,
+      dissolve: true,
+      quads: true,
+      wind: this.crestWind,
+      // Before the cars' own plume (11.5), which is nearer the camera as a rule.
+      renderOrder: 11.4,
+    });
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
   }
 
@@ -590,6 +643,8 @@ export class Juice implements CarEvents {
    * the sand the cars throw is lit by that much less sun, as the land is.
    */
   stormShade = 0;
+  /** How thick a sandstorm's haze is (0..1, see Sandstorm.haze): the crest plumes keep within it (see CREST_PLUMES). */
+  stormHaze = 0;
   /**
    * A sandstorm's wind (m/s): the dust the cars raise is carried off on it as it blows (by
    * `sandstorm`), streaming away downwind into the haze instead of hanging where it rose.
@@ -625,6 +680,8 @@ export class Juice implements CarEvents {
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
     this.grains.update(dt, halfHeight);
+    this.crestPlumes(dt);
+    this.crestSand.update(dt, halfHeight);
     this.sparks.update(dt, halfHeight);
   }
 
@@ -1116,6 +1173,34 @@ export class Juice implements CarEvents {
       _v.z += Math.sin(a) * out;
       _v.y += 1 + strength * between(S.up);
       this.emitSand(_splashAt, _v, 1.2);
+    }
+  }
+
+  /** Sand blowing off the dunes' crests round the camera in a sandstorm's wind (see CREST_PLUMES). */
+  private crestPlumes(dt: number): void {
+    const C = CREST_PLUMES;
+    const strength = THREE.MathUtils.smoothstep(this.sandstorm, C.from[0], C.from[1]);
+    this.crestWind.copy(this.stormWind).multiplyScalar(this.sandstorm * C.speedUp);
+    if (strength <= 0) return;
+    const n = this.take(CREST_KEY, C.rate * strength * dt);
+    const eye = this.camera.position;
+    const dunes = this.field.dunes;
+    for (let i = 0; i < n; i++) {
+      // A random spot round the camera, evenly over the ring's area, within the haze.
+      const near = THREE.MathUtils.lerp(C.reach[0], C.hazed[0], this.stormHaze);
+      const far = THREE.MathUtils.lerp(C.reach[1], C.hazed[1], this.stormHaze);
+      const r = Math.sqrt(near ** 2 + Math.random() * (far ** 2 - near ** 2));
+      const a = Math.random() * 2 * Math.PI;
+      const tall = dunes.crestNear(eye.x + r * Math.cos(a), eye.z + r * Math.sin(a), _crest);
+      const k = THREE.MathUtils.smoothstep(tall, C.tall[0], C.tall[1]);
+      // (the nearest crest may lie up to half a dune's spacing on from the spot)
+      if (k <= 0 || Math.hypot(_crest.x - eye.x, _crest.z - eye.z) > far) continue;
+      _p.set(_crest.x, this.field.quickHeight(_crest.x, _crest.z) + C.lift, _crest.z);
+      this.sandTint(_p);
+      _plumeTint.copy(_sandDust).multiplyScalar(between(C.shade));
+      _v.copy(this.crestWind).multiplyScalar(C.carry);
+      _v.y += between(C.up);
+      this.crestSand.emit({ position: _p, velocity: _v, size: between(C.size), grow: between(C.grow), life: between(C.life), color: _plumeTint, alpha: C.alpha * k });
     }
   }
 
