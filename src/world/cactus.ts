@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './noise';
 
 /**
@@ -387,17 +388,23 @@ function spine(at: THREE.Vector3, out: THREE.Vector3, splay: number, length: num
 }
 
 /**
- * What a piece of a broken cactus collides as, in the cactus's own frame at scale 1: a trunk piece
- * an upright cylinder `radius` thick from `y0` to `y1` round `centre`, an arm the hull of `points`.
+ * What part of a piece of a broken cactus collides as, in the cactus's own frame at scale 1: a
+ * stretch of trunk an upright cylinder `radius` thick from `y0` to `y1` round `centre`, an arm the
+ * hull of `points`.
  */
 export type PieceShape =
   | { kind: 'cylinder'; centre: THREE.Vector3; radius: number; y0: number; y1: number }
-  | { kind: 'hull'; centre: THREE.Vector3; points: Float32Array };
+  | { kind: 'hull'; points: Float32Array };
 
-/** A piece of a broken cactus (see cactusPieces): its geometry (the cactus's own frame, scale 1) and shape. */
+/**
+ * A piece of a broken cactus (see cactusPieces): its geometry (the cactus's own frame, scale 1),
+ * where its middle is, and what it collides as (a stretch of trunk with any arms still on it, or
+ * an arm on its own).
+ */
 export interface CactusPiece {
   geometry: THREE.BufferGeometry;
-  shape: PieceShape;
+  centre: THREE.Vector3;
+  shapes: PieceShape[];
 }
 
 /** At most this many of an arm's points go into its hull. */
@@ -411,48 +418,77 @@ const nearModel = (i: number) => {
 };
 
 /**
- * Cactus shape `i` broken: its trunk cut `cut` m up (the stump stays standing, see cactusStump)
- * and again `split` m up, into two pieces, and each arm loose; every cut closed with flesh.
+ * A break across a cactus's trunk: `y` m up its middle (at scale 1), rising by `slope` (m per m,
+ * along x and z of the cactus's own frame) across it; torn (see breakLine).
  */
-export function cactusPieces(i: number, cut: number, split: number): CactusPiece[] {
+export interface TrunkBreak {
+  y: number;
+  slope: readonly [number, number];
+}
+
+/** How high (m, at scale 1) the trunk of cactus shape `i` can break and still leave every arm above the break. */
+export function lowestArm(i: number): number {
+  return Math.min(Infinity, ...CACTUS_PLANS[i].arms.map((a) => a.at - a.radius));
+}
+
+/**
+ * Cactus shape `i` broken at `breaks` (lowest first): the stump below the first stays standing
+ * (see cactusStump), the trunk between them and above the last comes off in pieces (the top one
+ * with its dome); each arm comes off on its own if `armsOff` says so for it, else it stays on its
+ * stretch of trunk. Every break is closed with flesh.
+ */
+export function cactusPieces(i: number, breaks: readonly TrunkBreak[], armsOff: readonly boolean[]): CactusPiece[] {
   const m = nearModel(i);
-  const top = CACTUS_PLANS[i].height + m.radius(CACTUS_PLANS[i].height) * 0.75;
-  const pieces: CactusPiece[] = [];
-  // The top piece runs on up over the dome: nothing cut off above it.
-  for (const [y0, y1, above] of [
-    [cut, split, split],
-    [split, top, Infinity],
-  ]) {
-    const geometry = band(m, i, y0, above);
-    const radius = m.radius((y0 + y1) / 2) * 0.95;
-    pieces.push({ geometry, shape: { kind: 'cylinder', centre: m.axis((y0 + y1) / 2), radius, y0, y1 } });
-  }
-  for (const arm of m.arms) {
+  const plan = CACTUS_PLANS[i];
+  const top = plan.height + m.radius(plan.height) * 0.75;
+  const trunk = breaks.map((below, k) => {
+    const above = breaks[k + 1] ?? null;
+    const y0 = below.y;
+    const y1 = above?.y ?? top;
+    const centre = m.axis((y0 + y1) / 2);
+    const shape: PieceShape = { kind: 'cylinder', centre, radius: m.radius((y0 + y1) / 2) * 0.95, y0, y1 };
+    const shapes: PieceShape[] = [shape];
+    return { geometries: [band(m, i, below, above)], centre, shapes, y0, y1 };
+  });
+  const loose: CactusPiece[] = [];
+  m.arms.forEach((arm, k) => {
     // Its hull leaves out the stretch inside the trunk: the arm and the trunk would start inside each other.
     const pos = arm.geometry.getAttribute('position');
     const kept: number[] = [];
     const every = Math.max(1, Math.floor(pos.count / HULL_POINTS));
-    for (let k = 0; k < pos.count; k += every) {
-      const x = pos.getX(k);
-      const y = pos.getY(k);
-      const z = pos.getZ(k);
+    for (let v = 0; v < pos.count; v += every) {
+      const x = pos.getX(v);
+      const y = pos.getY(v);
+      const z = pos.getZ(v);
       const axis = m.axis(y);
       if (Math.hypot(x - axis.x, z - axis.z) < m.radius(y) * 1.05) continue;
       kept.push(x, y, z);
     }
+    const shape: PieceShape = { kind: 'hull', points: new Float32Array(kept) };
+    const at = plan.arms[k].at;
+    const on = trunk.find((t) => at >= t.y0 && at < t.y1);
+    if (!armsOff[k] && on) {
+      on.geometries.push(arm.geometry);
+      on.shapes.push(shape);
+      return;
+    }
     const centre = new THREE.Vector3();
-    for (let k = 0; k < kept.length; k += 3) centre.x += kept[k];
-    for (let k = 1; k < kept.length; k += 3) centre.y += kept[k];
-    for (let k = 2; k < kept.length; k += 3) centre.z += kept[k];
+    for (let v = 0; v < kept.length; v += 3) centre.add(new THREE.Vector3(kept[v], kept[v + 1], kept[v + 2]));
     centre.divideScalar(Math.max(1, kept.length / 3));
-    pieces.push({ geometry: arm.geometry.clone(), shape: { kind: 'hull', centre, points: new Float32Array(kept) } });
-  }
-  return pieces;
+    loose.push({ geometry: arm.geometry.clone(), centre, shapes: [shape] });
+  });
+  // The trunk's pieces first, lowest first (the one hit), then the loose arms.
+  const pieces = trunk.map((t) => {
+    const geometry = t.geometries.length > 1 ? mergeGeometries(t.geometries) : t.geometries[0];
+    if (!geometry) throw new Error('Cactus piece merge failed: part attributes differ');
+    return { geometry, centre: t.centre, shapes: t.shapes };
+  });
+  return [...pieces, ...loose];
 }
 
-/** The stump left standing of cactus shape `i` broken `cut` m up (see cactusPieces). */
-export function cactusStump(i: number, cut: number): THREE.BufferGeometry {
-  return band(nearModel(i), i, -Infinity, cut);
+/** The stump left standing of cactus shape `i` broken at `cut` (see cactusPieces). */
+export function cactusStump(i: number, cut: TrunkBreak): THREE.BufferGeometry {
+  return band(nearModel(i), i, null, cut);
 }
 
 /**
@@ -464,40 +500,44 @@ export function cactusStump(i: number, cut: number): THREE.BufferGeometry {
 const BREAK_EDGE = { depth: 0.22, wander: 0.04 };
 
 /**
- * The height of a break `y` m up the trunk at angle `a` round it (rad), torn (see BREAK_EDGE); the
- * same each time for the same break (so the pieces either side of it, and a stump drawn again
- * later, match).
+ * The height of break `b` across the trunk of cactus shape `i` at a point on it `off` its middle
+ * (x and z) at angle `a` round it (rad): torn (see BREAK_EDGE), and sloping; the same each time
+ * for the same break (so the pieces either side of it, and a stump drawn again later, match).
  */
-function breakLine(i: number, y: number): (a: number) => number {
+function breakLine(i: number, b: TrunkBreak): (offX: number, offZ: number, a: number) => number {
   const E = BREAK_EDGE;
-  const random = mulberry32(CACTUS_PLANS[i].seed + Math.round(y * 1000));
+  const { y, slope } = b;
+  const random = mulberry32(CACTUS_PLANS[i].seed + Math.round(y * 1000) + Math.round(slope[0] * 997) * 7 + Math.round(slope[1] * 991) * 13);
   const p1 = random() * 6.28;
   const p2 = random() * 6.28;
   // Each tooth's tip or notch, on the skin's edges (they sit at even steps round it: see tube):
   // alternately up and down, by a random share of `depth`.
   const teeth = CACTUS.ribs * 2;
   const tips = Array.from({ length: teeth }, (_, k) => (k % 2 ? 1 : -1) * (0.3 + 0.7 * random()) * E.depth * 0.5);
-  return (a) => {
+  return (offX, offZ, a) => {
     const t = ((a / (2 * Math.PI)) % 1 + 1) % 1 * teeth;
     const k = Math.floor(t);
     const tooth = THREE.MathUtils.lerp(tips[k], tips[(k + 1) % teeth], t - k);
-    return y + tooth + E.wander * (0.6 * Math.sin(2 * a + p1) + 0.4 * Math.sin(3 * a + p2));
+    return y + slope[0] * offX + slope[1] * offZ + tooth + E.wander * (0.6 * Math.sin(2 * a + p1) + 0.4 * Math.sin(3 * a + p2));
   };
 }
 
 /**
- * The trunk between breaks `y0` and `y1` m up (see breakLine; −∞ and ∞ for none): its faces cut
- * along each break, which is closed with flesh out to exactly where the cut crossed its skin.
+ * The trunk between breaks `lower` and `upper` (see breakLine; null for none: down into the
+ * ground, up over the dome): its faces cut along each break, which is closed with flesh out to
+ * exactly where the cut crossed its skin.
  */
-function band(m: CactusModel, i: number, y0: number, y1: number): THREE.BufferGeometry {
+function band(m: CactusModel, i: number, lower: TrunkBreak | null, upper: TrunkBreak | null): THREE.BufferGeometry {
   const pos = m.trunk.getAttribute('position');
   const col = m.trunk.getAttribute('color');
-  const below = Number.isFinite(y0) ? breakLine(i, y0) : null;
-  const above = Number.isFinite(y1) ? breakLine(i, y1) : null;
+  const below = lower ? breakLine(i, lower) : null;
+  const above = upper ? breakLine(i, upper) : null;
   // How far a point is inside the band (≥ 0 inside), against each break.
-  const side = (line: (a: number) => number, sign: number) => (v: Vertex) => {
+  const side = (line: ReturnType<typeof breakLine>, sign: number) => (v: Vertex) => {
     const axis = m.axis(v.p.y);
-    return sign * (v.p.y - line(Math.atan2(v.p.z - axis.z, v.p.x - axis.x)));
+    const offX = v.p.x - axis.x;
+    const offZ = v.p.z - axis.z;
+    return sign * (v.p.y - line(offX, offZ, Math.atan2(offZ, offX)));
   };
   const positions: number[] = [];
   const colours: number[] = [];
@@ -537,8 +577,8 @@ function band(m: CactusModel, i: number, y0: number, y1: number): THREE.BufferGe
       for (let v = 0; v < 3; v++) colours.push(c.r, c.g, c.b);
     }
   };
-  if (below) cap(y0, rimBelow, false);
-  if (above) cap(y1, rimAbove, true);
+  if (lower) cap(lower.y, rimBelow, false);
+  if (upper) cap(upper.y, rimAbove, true);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));

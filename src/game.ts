@@ -515,6 +515,7 @@ export class Game {
     this.accumulator = Math.min(this.accumulator + gt, PHYSICS_STEP * MAX_STEPS_PER_FRAME);
     while (this.accumulator >= PHYSICS_STEP) {
       for (const car of cars) car.step(PHYSICS_STEP, controls.get(car)!);
+      this.cacti.beforeStep(cars.map((car) => car.body));
       this.world.step(this.events);
       this.events.drainContactForceEvents((e) => {
         // A boulder knocked loose or a cactus broken takes its share of the hit (see Boulders, CactusBreaks).

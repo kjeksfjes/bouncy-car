@@ -570,7 +570,7 @@ export class PropScatter {
           matrices.get(kind)!.push(matrix);
         }
         if (t.oak) objects.push(this.drapedFoot(t));
-        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? (t.cut ?? CACTUS_PLANS[t.shape].height) / 2 : SPECIES[t.species].halfHeight) * t.scale;
+        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? (t.cut?.y ?? CACTUS_PLANS[t.shape].height) / 2 : SPECIES[t.species].halfHeight) * t.scale;
         const collider = this.world.createCollider(
           // Slippery bark (averaged with the car body's 0.2): a car pressed against a trunk slides
           // off it instead of hanging there.
@@ -614,9 +614,10 @@ export class PropScatter {
 
   /** A broken cactus's stump, posed by `matrix` (see TreeLayout.fell). */
   private stump(t: Tree, matrix: THREE.Matrix4): THREE.Mesh {
-    const key = `${t.shape}:${t.cut}`;
+    const cut = t.cut!;
+    const key = `${t.shape}:${cut.y}:${cut.slope.join(':')}`;
     let geometry = this.stumps.get(key);
-    if (!geometry) this.stumps.set(key, (geometry = mergeTree([cactusStump(t.shape, t.cut!)])));
+    if (!geometry) this.stumps.set(key, (geometry = mergeTree([cactusStump(t.shape, cut)])));
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(matrix);

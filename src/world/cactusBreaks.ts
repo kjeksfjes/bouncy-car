@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
-import { CACTUS_PLANS, cactusPieces, type CactusPiece } from './cactus';
+import { CACTUS_PLANS, cactusPieces, lowestArm, type CactusPiece, type TrunkBreak } from './cactus';
 import type { Debris } from './debris';
 import type { StandingCactus } from './props';
 import type { Terrain } from './terrain';
@@ -9,10 +9,15 @@ import type { TreeLayout } from './trees';
 
 /**
  * Cacti hit by a car (see CactusBreaks). A cactus's flesh is `density` kg/m³ (a real one is mostly
- * water, ≈950: lighter here, so a car can still knock one over). A hit that would set the piece it
- * lands on (the trunk between the cuts) moving at `breakSpeed` m/s or more breaks it: the trunk
- * snaps `cut` m up (min..max, at scale 1; the stump stays) and again `split` of its height up, and
- * the arms come off; the pieces topple away from the hit, turning `topple` × as fast as the hit
+ * water, ≈950: lighter here, so a car can still knock one over). A hit closing on it at
+ * `breakSpeed` m/s or more breaks one whose trunk is up to `typical` m thick (a thicker one takes
+ * a harder hit, by the square root of its thickness; none breaks slower), where it was hit: the trunk snaps there (no lower than `low` m, at scale 1, and below its lowest
+ * arm; the stump stays), the break sloping up away from the hit by `slant` (min..max, rad: the
+ * more the harder the hit, up to twice the breaking speed). A hit just hard enough breaks it only
+ * there: the rest falls whole. From `more[0]` × the breaking speed the trunk breaks again above,
+ * from `more[1]` × twice, at random heights at least `gap` m apart and `gap` m under its top, each
+ * a little aslant (up to `tilt`); each arm comes off with a chance rising from none at `arms[0]` ×
+ * the breaking speed to sure at `arms[1]` × (else it stays on its stretch of trunk). The pieces topple away from the hit, turning `topple` × as fast as the hit
  * piece's speed over half the height above the stump would. A lighter hit makes it give: it leans
  * away (`sway.kick` × the speed the hit would give its trunk, over half its height, in rad/s; at
  * most `sway.max` rad) and springs back upright, `sway.hz` times a second, damped by `sway.damping`
@@ -20,9 +25,14 @@ import type { TreeLayout } from './trees';
  */
 const BREAK = {
   density: 450,
-  breakSpeed: 9,
-  cut: [0.5, 1.1] as const,
-  split: [0.45, 0.65] as const,
+  breakSpeed: 13.9,
+  typical: 0.55,
+  low: 0.3,
+  slant: [0.15, 0.55] as const,
+  more: [1.4, 2] as const,
+  arms: [1.2, 2] as const,
+  gap: 0.8,
+  tilt: 0.15,
   topple: 0.6,
   sway: { kick: 0.5, max: 0.12, hz: 0.9, damping: 0.2 },
 };
@@ -34,9 +44,9 @@ interface Breaking {
   /** The impulse the fixed cactus gave the hitter (N·s), and its way from hitter to cactus (level). */
   impulse: number;
   dir: THREE.Vector3;
-  /** Where it breaks (m up, at scale 1), and the mass of the piece hit (kg). */
-  cut: number;
-  split: number;
+  /** Where its trunk breaks (lowest first: the stump's), which arms come off, and the mass of the piece hit (kg). */
+  breaks: TrunkBreak[];
+  armsOff: boolean[];
   mass: number;
 }
 
@@ -56,7 +66,8 @@ const _yaw = new THREE.Quaternion();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _m = new THREE.Matrix4();
-const between = ([lo, hi]: readonly [number, number]) => lo + Math.random() * (hi - lo);
+/** To the cm: a stump's break is a key for its drawn geometry (see PropScatter.stump). */
+const round = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * The desert's cacti giving and breaking when cars hit them (see BREAK). As with boulders (see
@@ -66,6 +77,8 @@ const between = ([lo, hi]: readonly [number, number]) => lo + Math.random() * (h
  */
 export class CactusBreaks {
   private readonly pending = new Map<number, Breaking>();
+  /** The cars' velocities before this step, by body handle (see beforeStep). */
+  private readonly before = new Map<number, RAPIER.Vector>();
   private readonly swaying = new Map<number, Swaying>();
   /** The pieces are drawn with their own plain material (the trees' thins near the car: see cutSightLine). */
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
@@ -91,8 +104,9 @@ export class CactusBreaks {
     const cacti = this.terrain.props.cacti;
     const cactus = cacti.get(h1) ?? cacti.get(h2);
     if (!cactus) return force;
-    const hitter = this.world.getCollider(cactus.collider.handle === h1 ? h2 : h1)?.parent();
-    if (!hitter || !hitter.isDynamic()) return force;
+    const other = this.world.getCollider(cactus.collider.handle === h1 ? h2 : h1);
+    const hitter = other?.parent();
+    if (!other || !hitter || !hitter.isDynamic()) return force;
     const t = cactus.tree;
     const plan = CACTUS_PLANS[t.shape];
 
@@ -106,20 +120,80 @@ export class CactusBreaks {
     if (_f.lengthSq() < 1e-9) return force;
     const dir = _f.normalize();
 
-    const impulse = force * PHYSICS_STEP;
-    const cut = Math.round(between(BREAK.cut) * 20) / 20;
-    const split = between(BREAK.split) * plan.height;
+    // Where it was hit: the contacts' height up the trunk (at scale 1).
     const s = t.scale;
-    const mass = BREAK.density * Math.PI * (plan.radius * s) ** 2 * (split - cut) * s;
-    const speed = impulse / mass;
-    if (speed < BREAK.breakSpeed) {
-      this.give(cactus, dir, speed);
+    let sum = 0;
+    let n = 0;
+    this.world.contactPair(cactus.collider, other, (manifold) => {
+      for (let k = 0; k < manifold.numSolverContacts(); k++) {
+        const point = manifold.solverContactPoint(k);
+        if (!point) continue;
+        sum += point.y;
+        n++;
+      }
+    });
+    // A force with no solver contacts left (rare: the pair parted within the step): the hitter's middle.
+    const hitY = ((n > 0 ? sum / n : at.y) - t.y) / s;
+    const cut = THREE.MathUtils.clamp(hitY, BREAK.low, Math.min(lowestArm(t.shape) - 0.25, plan.height - 2 * BREAK.gap));
+
+    // How hard: how fast the hitter was closing on it before the step (the contact force a fixed
+    // collider reports runs far above what the hitter's momentum could give: no measure of the hit).
+    const before = this.before.get(hitter.handle) ?? hitter.linvel();
+    const closing = Math.max(0, before.x * dir.x + before.z * dir.z);
+    // A thicker trunk (at its size) than `typical` takes a harder hit to break; none breaks under `breakSpeed`.
+    const tough = BREAK.breakSpeed * Math.max(1, Math.sqrt((plan.radius * s) / BREAK.typical));
+    if (closing < tough) {
+      this.give(cactus, dir, closing);
       return force;
     }
-    const prev = this.pending.get(cactus.collider.handle);
-    if (!prev || prev.impulse < impulse) this.pending.set(cactus.collider.handle, { cactus, hitter, impulse, dir: dir.clone(), cut, split, mass });
     const m = hitter.mass();
+    // What the hit carries into it: no more than stopping the hitter, a little bounce besides.
+    const impulse = Math.min(force * PHYSICS_STEP, m * closing * 1.2);
+    const area = Math.PI * (plan.radius * s) ** 2;
+    const prev = this.pending.get(cactus.collider.handle);
+    if (prev && prev.impulse >= impulse) return (force * prev.mass) / (m + prev.mass);
+    const hard = closing / tough;
+    const breaks = this.breaks(t, cut, hard, dir);
+    const off = THREE.MathUtils.clamp((hard - BREAK.arms[0]) / (BREAK.arms[1] - BREAK.arms[0]), 0, 1);
+    const armsOff = plan.arms.map(() => Math.random() < off);
+    const mass = BREAK.density * area * (breaks[1] ? breaks[1].y - cut : plan.height - cut) * s;
+    this.pending.set(cactus.collider.handle, { cactus, hitter, impulse, dir: dir.clone(), breaks, armsOff, mass });
     return (force * mass) / (m + mass);
+  }
+
+  /**
+   * Where cactus `t`'s trunk breaks, hit `cut` m up (at scale 1) toward `dir` (world, level) by
+   * `hard` × the breaking speed (see BREAK): lowest first.
+   */
+  private breaks(t: { shape: number; yaw: number }, cut: number, hard: number, dir: THREE.Vector3): TrunkBreak[] {
+    const B = BREAK;
+    const height = CACTUS_PLANS[t.shape].height;
+    // The hit's way in the cactus's own frame (it's turned by its yaw about y).
+    const c = Math.cos(t.yaw);
+    const sn = Math.sin(t.yaw);
+    const localX = dir.x * c - dir.z * sn;
+    const localZ = dir.x * sn + dir.z * c;
+    const slant = Math.tan(THREE.MathUtils.lerp(B.slant[0], B.slant[1], THREE.MathUtils.clamp(hard - 1, 0, 1)));
+    const breaks: TrunkBreak[] = [{ y: round(cut), slope: [round(localX * slant), round(localZ * slant)] }];
+    const count = (hard >= B.more[0] ? 1 : 0) + (hard >= B.more[1] ? 1 : 0);
+    // Spread over the trunk above, each in its own share of it, at least `gap` apart.
+    const from = cut + B.gap;
+    const span = height - B.gap - from;
+    const fits = Math.min(count, Math.max(0, Math.floor(span / B.gap)));
+    for (let k = 0; k < fits; k++) {
+      const share = span / fits;
+      const y = from + share * k + Math.random() * Math.max(0, share - B.gap);
+      const a = Math.random() * Math.PI * 2;
+      const tilt = Math.random() * B.tilt;
+      breaks.push({ y: round(y), slope: [round(Math.cos(a) * tilt), round(Math.sin(a) * tilt)] });
+    }
+    return breaks;
+  }
+
+  /** Notes how fast `bodies` (the cars) move before a step, to tell how hard they hit a cactus. */
+  beforeStep(bodies: readonly RAPIER.RigidBody[]): void {
+    this.before.clear();
+    for (const body of bodies) this.before.set(body.handle, body.linvel());
   }
 
   /** Sets this step's broken cacti in pieces. Call after the cars' afterStep (they read the fixed colliders' contacts). */
@@ -152,7 +226,7 @@ export class CactusBreaks {
     }
   }
 
-  /** A knock on `cactus` toward `dir` that would set its trunk moving at `speed` m/s: it gives. */
+  /** A knock on `cactus` toward `dir`, closing on it at `speed` m/s: it gives. */
   private give(cactus: StandingCactus, dir: THREE.Vector3, speed: number): void {
     const S = BREAK.sway;
     const t = cactus.tree;
@@ -181,7 +255,7 @@ export class CactusBreaks {
   private shatter(b: Breaking): void {
     const t = b.cactus.tree;
     const s = t.scale;
-    this.trees.fell(t, b.cut);
+    this.trees.fell(t, b.breaks[0]);
     const m = b.hitter.mass();
     const hit = _v.copy(b.dir).multiplyScalar(b.impulse / (m + b.mass)).clone();
     // The hitter bounced off as if from something fixed: give back what a free piece wouldn't have taken.
@@ -189,11 +263,12 @@ export class CactusBreaks {
 
     _yaw.setFromAxisAngle(UP, t.yaw);
     const foot = new THREE.Vector3(t.x, t.y, t.z);
-    const pivot = foot.clone().add(new THREE.Vector3(0, b.cut * s, 0));
-    const above = (CACTUS_PLANS[t.shape].height - b.cut) * s;
+    const cut = b.breaks[0].y;
+    const pivot = foot.clone().add(new THREE.Vector3(0, cut * s, 0));
+    const above = (CACTUS_PLANS[t.shape].height - cut) * s;
     // Toppling away from the hit, about the level axis across it.
     const spin = new THREE.Vector3().crossVectors(UP, b.dir).multiplyScalar((BREAK.topple * hit.length()) / Math.max(0.5, above / 2));
-    cactusPieces(t.shape, b.cut, b.split).forEach((piece, i) => {
+    cactusPieces(t.shape, b.breaks, b.armsOff).forEach((piece, i) => {
       const centre = this.place(piece, t, foot);
       // The hit piece takes the hit; the rest go with it, turning about the stump's top as one.
       const velocity = (i === 0 ? hit.clone() : hit.clone().multiplyScalar(0.4)).add(new THREE.Vector3().crossVectors(spin, centre.clone().sub(pivot)));
@@ -204,13 +279,12 @@ export class CactusBreaks {
 
   /** Where `piece`'s middle lands in the world, of cactus `t` standing at `foot`. */
   private place(piece: CactusPiece, t: { scale: number }, foot: THREE.Vector3): THREE.Vector3 {
-    return piece.shape.centre.clone().multiplyScalar(t.scale).applyQuaternion(_yaw).add(foot);
+    return piece.centre.clone().multiplyScalar(t.scale).applyQuaternion(_yaw).add(foot);
   }
 
   /** Sets `piece` (scaled by `scale`) loose with its middle at `centre`. */
   private spawn(piece: CactusPiece, scale: number, centre: THREE.Vector3, velocity: THREE.Vector3, spin: THREE.Vector3): void {
-    const shape = piece.shape;
-    const c = shape.centre.clone().multiplyScalar(scale);
+    const c = piece.centre.clone().multiplyScalar(scale);
     const geometry = piece.geometry.clone().scale(scale, scale, scale).translate(-c.x, -c.y, -c.z);
     geometry.computeVertexNormals();
     const mesh = new THREE.Mesh(geometry, this.material);
@@ -219,19 +293,23 @@ export class CactusBreaks {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
-    let desc: RAPIER.ColliderDesc | null;
-    if (shape.kind === 'cylinder') desc = RAPIER.ColliderDesc.cylinder(((shape.y1 - shape.y0) / 2) * scale, shape.radius * scale);
-    else {
-      const points = new Float32Array(shape.points.length);
-      for (let k = 0; k < points.length; k += 3) {
-        points[k] = shape.points[k] * scale - c.x;
-        points[k + 1] = shape.points[k + 1] * scale - c.y;
-        points[k + 2] = shape.points[k + 2] * scale - c.z;
+    const colliders = piece.shapes.map((shape) => {
+      let desc: RAPIER.ColliderDesc | null;
+      if (shape.kind === 'cylinder') {
+        desc = RAPIER.ColliderDesc.cylinder(((shape.y1 - shape.y0) / 2) * scale, shape.radius * scale);
+        desc?.setTranslation(shape.centre.x * scale - c.x, shape.centre.y * scale - c.y, shape.centre.z * scale - c.z);
+      } else {
+        const points = new Float32Array(shape.points.length);
+        for (let k = 0; k < points.length; k += 3) {
+          points[k] = shape.points[k] * scale - c.x;
+          points[k + 1] = shape.points[k + 1] * scale - c.y;
+          points[k + 2] = shape.points[k + 2] * scale - c.z;
+        }
+        desc = RAPIER.ColliderDesc.convexHull(points);
       }
-      desc = RAPIER.ColliderDesc.convexHull(points);
-    }
-    if (!desc) throw new Error('A cactus piece has no collider shape (its hull failed)');
-    desc.setDensity(BREAK.density).setFriction(0.7).setRestitution(0.05);
-    this.debris.spawn(mesh, [desc], velocity, spin);
+      if (!desc) throw new Error('A cactus piece has no collider shape (its hull failed)');
+      return desc.setDensity(BREAK.density).setFriction(0.7).setRestitution(0.05);
+    });
+    this.debris.spawn(mesh, colliders, velocity, spin);
   }
 }
