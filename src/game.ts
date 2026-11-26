@@ -23,7 +23,7 @@ import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
-import type { DescentStyle } from './world/descents';
+import { DESCENT_CHOICES, type DescentStyle } from './world/descents';
 import { BIOMES } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
@@ -430,11 +430,11 @@ export class Game {
         this.hud.toast(wipe ? 'Dust wiped off' : 'Car covered in dust');
       }
     }
-    // Dev: switch the desert's descents (O). The ground's shape can't change under built chunks and
+    // Dev: switch the desert's descents (O: steep, gentle, mixed, round again). The ground's shape can't change under built chunks and
     // their colliders, so it reloads with the other style (kept for the next visit), the address as
     // it is: it starts over where it started.
     if (this.devMode && this.input.consume('KeyO')) {
-      const next: DescentStyle = storedDescentStyle() === 'steep' ? 'gentle' : 'steep';
+      const next = DESCENT_CHOICES[(DESCENT_CHOICES.indexOf(storedDescentStyle()) + 1) % DESCENT_CHOICES.length];
       let kept = true;
       try {
         localStorage.setItem(DESCENT_STORE, next);
@@ -959,10 +959,11 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 /** Where the choice of the desert's descents is kept in the browser (see DESCENT_STYLES). */
 const DESCENT_STORE = 'bouncy.descents';
 
-/** The desert's descents chosen last time: steep unless the gentle ones were picked (or nothing is kept). */
+/** The desert's descents chosen last time: steep unless another was picked (or nothing is kept). */
 function storedDescentStyle(): DescentStyle {
   try {
-    return localStorage.getItem(DESCENT_STORE) === 'gentle' ? 'gentle' : 'steep';
+    const kept = localStorage.getItem(DESCENT_STORE);
+    return DESCENT_CHOICES.find((c) => c === kept) ?? 'steep';
   } catch {
     return 'steep';
   }
