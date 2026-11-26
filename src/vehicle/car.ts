@@ -1142,6 +1142,12 @@ export class Car {
   /** Which side the next dev blast goes off under: −1 left, 1 right (they take turns). */
   private blastSide = -1;
 
+  /** Dev: the lights' damage a press at a time (see CarLights.devStep): smashed by chance, then popped out. */
+  smashLights(): { smashed: number; popped: number } | null {
+    this.snapRootToPhysics();
+    return this.lights.devStep((world) => this.pointVelocity(world));
+  }
+
   /**
    * Dev key F: a sudden blast under the car, as if from a small invisible charge (see BLAST), under
    * its left and right sides by turns. It pushes at one point, so it's thrown up and rolled over by
@@ -1225,9 +1231,12 @@ export class Car {
     const lamp = this.braking ? BRAKE_LIGHT.on : BRAKE_LIGHT.off;
     this.model.brakeLight.emissive.copy(lamp.colour);
     this.model.brakeLight.emissiveIntensity = lamp.intensity;
+    this.lights.lightBulbs(this.braking, lamp.intensity, lamp.colour);
     this.model.headLight.emissiveIntensity = this.headlightsOn ? HEADLIGHT_ON : 0;
     for (const { glow, lens, lamp, brake } of this.model.lampGlows) {
-      glow.visible = lens.material === lamp && (brake ? this.braking : this.headlightsOn);
+      // A smashed taillight still glows braking while its bulbs work.
+      const shining = (lens.material === lamp && this.lights.inSocket(lens)) || (brake && this.lights.litBroken(lens));
+      glow.visible = shining && (brake ? this.braking : this.headlightsOn);
     }
     const root = this.model.root;
     root.position.lerpVectors(this.prevPos, this.currPos, alpha);
@@ -1465,6 +1474,7 @@ export class Car {
     this.model.headLight.dispose();
     for (const material of [...this.model.dustyFixtures.front, ...this.model.dustyFixtures.back, ...this.model.dustyUnder]) material.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
+    for (const material of this.model.lampInsides) material.dispose();
     // Each wheel's own materials (see WheelVisual.dusty).
     for (const wheel of this.model.wheels) for (const material of wheel.dusty) material.dispose();
   }

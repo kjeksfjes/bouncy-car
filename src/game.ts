@@ -327,7 +327,9 @@ export class Game {
     const nextBiome = this.input.consume('KeyB');
     const jumpBiome = this.input.consume('shift:KeyB');
     const autopilot = this.input.consume('KeyP');
-    const headlights = this.input.consume('KeyL');
+    // Dev: Shift+L smashes the car's lights (it also presses L, so it goes first).
+    const smashLights = this.devMode && this.input.consume('shift:KeyL');
+    const headlights = this.input.consume('KeyL') && !smashLights;
     // Typing the dev word turns dev mode on or off; its letters' own keys do nothing this time.
     if (this.input.typed(DEV_WORD)) {
       this.setDevMode(!this.devMode);
@@ -346,6 +348,10 @@ export class Game {
       if (drop) this.car.dropOnNose(this.field, NOSE_DROP.height, NOSE_DROP.pitch);
       else if (tip) this.car.blast();
       if (headlights) this.car.headlightsOn = !this.car.headlightsOn;
+      if (smashLights) {
+        const did = this.car.smashLights();
+        this.hud.toast(did ? `Lights: ${did.smashed} smashed, ${did.popped} popped out` : 'No lights left in their sockets');
+      }
     }
     if (this.input.consume('KeyM')) this.audio.toggleMute();
     // Dev: E silences the engines, to hear the rest better (not the E in typing the dev word).

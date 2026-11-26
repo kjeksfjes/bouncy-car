@@ -5,6 +5,7 @@ import type { Debris } from '../world/debris';
 import type { TerrainField } from '../world/terrainField';
 import type { Crush } from './crush';
 import type { BodyOutline } from './outline';
+import { breakLens } from './smashedLens';
 
 /** Light fixture feel values (part of the car's damage config). */
 export interface LightTuning {
@@ -49,11 +50,22 @@ export interface LightFixtureDef {
   socket?: THREE.Mesh;
   /** Car-local direction the light faces. */
   normal: THREE.Vector3;
+  /**
+   * The lamp's inside behind its lens (a housing with its bulb), in the fixture's group: hidden
+   * while the lens is whole, seen through the hole knocked in it once it's smashed (see breakLens).
+   */
+  inside?: THREE.Object3D;
+  /** The bulbs' own material in `inside` (this lamp's alone): lit while they survive (see CarLights.lightBulbs). */
+  bulbs?: THREE.MeshStandardMaterial;
+  /** This lamp's own smashed lens (instead of its kind's shared one): its glass left lit by surviving bulbs. */
+  smashed?: THREE.MeshStandardMaterial;
 }
 
 interface Fixture extends LightFixtureDef {
   state: 'intact' | 'smashed' | 'dangling' | 'gone';
   damage: number;
+  /** Whether its bulbs survived the lens being smashed (see BULB_SURVIVES): they still light up. */
+  bulbAlive: boolean;
   /** Car-local rest positions of the fixture and its socket. */
   mountRest: THREE.Vector3;
   /**
@@ -94,6 +106,25 @@ interface Fixture extends LightFixtureDef {
   /** The shell's triangles near the empty socket (their first index), found when it's first laid (see bendSocket). */
   nearTris?: number[];
 }
+
+/**
+ * The chance a lamp squeezed or knocked out of its socket comes out whole, its lens unbroken: it
+ * hangs on its wire still lit (its bulb still wired) until the wire tears.
+ */
+const WHOLE_POP = 0.25;
+/**
+ * Dev (see CarLights.devStep): the chance a lamp still whole smashes on the first press, and on
+ * later ones; and the share of the lamps still in place each press from the second on pops out.
+ */
+const DEV_SMASH = [0.4, 0.65] as const;
+const DEV_POP = 0.5;
+/** The chance a lamp's bulbs survive its lens being smashed (they go out once it drops out of its socket). */
+const BULB_SURVIVES = 0.5;
+/**
+ * A bare bulb's light: warm white (the red was the lens's), `tail` strong as a tail light and
+ * `brake` braking (far apart: a white bulb washes out to white either way past about 1).
+ */
+const BULB_LIGHT = { colour: new THREE.Color('#ffd9a8'), tail: 0.35, brake: 3, glass: 0.45 };
 
 /** Shards per smashed lens and their tint by kind. */
 const SHARD_COUNT = 10;
@@ -178,6 +209,7 @@ export class CarLights {
         ...def,
         state: 'intact',
         damage: 0,
+        bulbAlive: false,
         mountRest: def.group.position.clone(),
         endsRest,
         endsNow: [endsRest[0].clone(), endsRest[1].clone()],
@@ -243,6 +275,95 @@ export class CarLights {
       const D = this.tuning.lightDropAtCrush;
       if (pushed > D) this.dropOut(f, velocityAt, THREE.MathUtils.clamp((pushed - D) / (2 * D), 0, 1));
     }
+  }
+
+  /**
+   * Lights the bulbs that survived a smash (in a lamp still in its socket): dim as tail lights,
+   * bright `braking` (see BULB_LIGHT); and the glass left round the hole with them, as the lamp's
+   * lens would shine now (`intensity` in `colour`) × BULB_LIGHT.glass (part of it is gone); the
+   * rest stay dark.
+   */
+  lightBulbs(braking: boolean, intensity: number, colour: THREE.Color): void {
+    for (const f of this.fixtures) {
+      if (!f.bulbs) continue;
+      const lit = f.state === 'smashed' && f.bulbAlive;
+      f.bulbs.emissive.copy(BULB_LIGHT.colour);
+      f.bulbs.emissiveIntensity = lit ? (braking ? BULB_LIGHT.brake : BULB_LIGHT.tail) : 0;
+      if (f.smashed) {
+        f.smashed.emissive.copy(colour);
+        f.smashed.emissiveIntensity = lit ? intensity * BULB_LIGHT.glass : 0;
+      }
+    }
+  }
+
+  /** Whether `lens` is a smashed one whose bulbs still work (in its socket): its brake glow still shows. */
+  litBroken(lens: THREE.Object3D): boolean {
+    const f = this.fixtures.find((x) => x.lens === lens);
+    return !!f && f.state === 'smashed' && f.bulbAlive;
+  }
+
+  /**
+   * Unlit copies of whole lenses' materials (their lamp's light gone with the wire), by material:
+   * at most one per kind of lens, kept (torn-off lamps lie about as debris wearing them).
+   */
+  private readonly unlitCopies = new Map<THREE.Material, THREE.Material>();
+
+  private unlit(material: THREE.Material): THREE.Material {
+    let copy = this.unlitCopies.get(material);
+    if (!copy) {
+      const dark = (material as THREE.MeshStandardMaterial).clone();
+      dark.emissiveIntensity = 0;
+      this.unlitCopies.set(material, (copy = dark));
+    }
+    return copy;
+  }
+
+  /** Whether the lamp whose lens is `lens` still sits in its socket (its glow belongs there). */
+  inSocket(lens: THREE.Object3D): boolean {
+    const f = this.fixtures.find((x) => x.lens === lens);
+    return !f || this.mounted(f);
+  }
+
+  /** Dev: how many times devStep has run on this car. */
+  private devPresses = 0;
+
+  /**
+   * Dev, a press at a time, as blows would: each lamp still whole in its socket smashes by chance
+   * (DEV_SMASH: the first press's, then later presses' higher; the first press at least one
+   * headlight and one taillight); from the second press on, some of
+   * the lamps still in place (DEV_POP of them, at least one) pop out of their sockets to hang on
+   * their wires (or snap off), a whole one coming out whole only by chance (WHOLE_POP). Returns
+   * what it did, or null with nothing left in a socket.
+   */
+  devStep(velocityAt: (world: THREE.Vector3) => THREE.Vector3): { smashed: number; popped: number } | null {
+    const mounted = this.fixtures.filter((f) => this.mounted(f));
+    if (mounted.length === 0) return null;
+    const chance = DEV_SMASH[Math.min(this.devPresses, DEV_SMASH.length - 1)];
+    let smashed = 0;
+    for (const f of mounted) {
+      if (f.state === 'intact' && Math.random() < chance) {
+        this.smash(f, velocityAt);
+        smashed++;
+      }
+    }
+    // The first press smashes at least one headlight and one taillight, so there's one of each to see.
+    if (this.devPresses === 0) {
+      for (const kind of ['head', 'tail'] as const) {
+        const ofKind = mounted.filter((f) => f.kind === kind && !f.name.startsWith('marker'));
+        if (ofKind.length === 0 || ofKind.some((f) => f.state === 'smashed')) continue;
+        this.smash(ofKind[Math.floor(Math.random() * ofKind.length)], velocityAt);
+        smashed++;
+      }
+    }
+    let popped = 0;
+    if (this.devPresses > 0) {
+      const out = mounted.filter(() => Math.random() < DEV_POP);
+      if (out.length === 0) out.push(mounted[Math.floor(Math.random() * mounted.length)]);
+      for (const f of out) this.dropOut(f, velocityAt, 0);
+      popped = out.length;
+    }
+    this.devPresses++;
+    return { smashed, popped };
   }
 
   /** Damages fixtures near a car-local hit point. */
@@ -369,7 +490,10 @@ export class CarLights {
 
   private smash(f: Fixture, velocityAt: (world: THREE.Vector3) => THREE.Vector3): void {
     f.state = 'smashed';
-    f.lens.material = this.smashedLens[f.kind];
+    f.lens.material = f.smashed ?? this.smashedLens[f.kind];
+    breakLens(f.lens, f.normal, f.kind === 'head', !!f.inside);
+    if (f.inside) f.inside.visible = true;
+    f.bulbAlive = Math.random() < BULB_SURVIVES;
     this.root.updateMatrixWorld();
     const pos = f.lens.geometry.getAttribute('position');
     const points: THREE.Vector3[] = [];
@@ -381,9 +505,12 @@ export class CarLights {
     this.debris.shatter(points, velocityAt(at), outward, SHARD_TINT[f.kind]);
   }
 
-  /** @param violence how hard it was knocked out, 0 (only just) .. 1 (see lightSnapChanceHard) */
+  /**
+   * @param violence how hard it was knocked out, 0 (only just) .. 1 (see lightSnapChanceHard)
+   */
   private dropOut(f: Fixture, velocityAt: (world: THREE.Vector3) => THREE.Vector3, violence: number): void {
-    if (f.state === 'intact') this.smash(f, velocityAt);
+    // Whole, it comes out whole only by chance (see WHOLE_POP).
+    if (f.state === 'intact' && Math.random() >= WHOLE_POP) this.smash(f, velocityAt);
     f.state = 'dangling';
     this.snapSocket(f);
     this.root.updateMatrixWorld();
@@ -503,6 +630,8 @@ export class CarLights {
 
   private rip(f: Fixture, velocity: THREE.Vector3): void {
     f.state = 'gone';
+    // Its wire torn, a whole lens goes dark.
+    if (f.lens.material !== this.smashedLens[f.kind] && f.lens.material !== f.smashed) f.lens.material = this.unlit(f.lens.material as THREE.Material);
     this.removeWire(f);
     const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(10);
     const collider = RAPIER.ColliderDesc.cuboid(f.half.x, f.half.y, f.half.z).setDensity(300).setFriction(0.8);

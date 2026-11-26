@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { withBreak } from './smashedLens';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, type CarBlueprint, type Panels } from './blueprint';
 import type { CarConfig } from './carConfig';
@@ -19,12 +20,128 @@ import { softDotTexture } from '../render/smoke';
  */
 const BRAKE_GLOW = { colour: '#ff1a0a', size: { x: 1.4, y: 2.4 }, opacity: 0.6 };
 const HEAD_GLOW = { colour: '#ffe2a8', size: 3.2, opacity: 0.45 };
+/**
+ * A taillight's inside, seen through its smashed lens (see lampInside), as a classic car's is: a
+ * chrome housing (`housing`, as rough as `rough`) `depth` m deep behind the lens, its floor stepped
+ * up in a raised panel (`panel`: its share of the floor's width and height, standing `panelRise`
+ * m proud); two bulbs `bulb` m in radius (tail and brake: `bulbsAt`, shares of its half width out
+ * either way from the middle), each in a socket `socket` m in radius and `socketLength` m long
+ * through it, ringed (`ring` m thick), a wire (`wire` m thick) running from one down off the panel;
+ * a screw boss in each corner (`boss` m in radius, `bossAt` shares of its half sizes out, a dark
+ * screw hole in it), and a rib across over the panel (`rib`: m thick). Feel values.
+ */
+const LAMP_INSIDE = {
+  depth: 0.018,
+  housing: '#d4d6d8',
+  rough: 0.22,
+  panel: [0.82, 0.62] as const,
+  panelRise: 0.003,
+  socket: 0.018,
+  socketLength: 0.012,
+  ring: 0.004,
+  socketColour: '#8a8682',
+  bulb: 0.015,
+  bulbColour: '#efe9e0',
+  bulbsAt: [-0.4, 0.35] as const,
+  /**
+   * The light through the whole lens comes from its bulbs: brightest in front of each (`hot` ×),
+   * falling to `cool` × between and toward its ends, over `spread` of its half width round each.
+   */
+  hot: 1.9,
+  cool: 0.25,
+  spread: 0.28,
+  wire: 0.003,
+  wireColour: '#3a2a22',
+  boss: 0.007,
+  bossAt: [0.86, 0.7] as const,
+  rib: 0.004,
+  holeColour: '#141313',
+};
 
 /**
  * A round headlamp seen through its glass, drawn once and shared: a dark rim, the reflector
  * brightening toward the middle, the glass's faint rings and flutes, and the bulb's bright spot.
  */
 let headlampLook: THREE.Texture | null = null;
+let taillampLook: THREE.Texture | null = null;
+
+/**
+ * Lights a taillight lens `w` m wide from its bulbs (see LAMP_INSIDE.hot): its glow stronger in
+ * front of each, weaker between and toward its ends. The lens's UVs are m from its middle (see
+ * extrude); on top of what its shader already does (its dust).
+ */
+function withBulbLight(material: THREE.MeshStandardMaterial, w: number): void {
+  const I = LAMP_INSIDE;
+  const before = material.onBeforeCompile;
+  const key = material.customProgramCacheKey.bind(material);
+  material.customProgramCacheKey = () => `${key()}-bulbLight`;
+  const f = (n: number) => n.toFixed(4);
+  const spots = I.bulbsAt.map((k) => f((k * w) / 2));
+  const reach = f((I.spread * w) / 2);
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vBulbX;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBulbX = uv.x;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vBulbX;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+float bulbNear = 0.0;
+${spots.map((x) => `bulbNear = max( bulbNear, exp( - pow( ( vBulbX - ${x} ) / ${reach}, 2.0 ) ) );`).join('\n')}
+totalEmissiveRadiance *= mix( ${f(I.cool)}, ${f(I.hot)}, bulbNear );`,
+      );
+  };
+}
+
+/**
+ * A taillight lens's moulded prisms (TAIL_PRISMS): a grid of small square facets, each lit along
+ * its upper edge and shaded along its lower, as light catches its sloped faces; a tile of `cells`
+ * × `cells` of them, repeated every `cell` × `cells` m across the lens (its UVs are in metres: see
+ * extrude). White modulates the lens's own red.
+ */
+const TAIL_PRISMS = { cell: 0.015, cells: 4, light: 1, shade: 0.62, flat: 0.84 };
+
+function taillampTexture(): THREE.Texture {
+  if (taillampLook) return taillampLook;
+  const P = TAIL_PRISMS;
+  const px = 16;
+  const n = px * P.cells;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const g = canvas.getContext('2d')!;
+  const grey = (k: number) => `rgb(${Math.round(255 * k)} ${Math.round(255 * k)} ${Math.round(255 * k)})`;
+  for (let i = 0; i < P.cells; i++) {
+    for (let j = 0; j < P.cells; j++) {
+      const x = i * px;
+      const y = j * px;
+      // A pyramid facet: top face lit, bottom shaded, sides between, a flat centre.
+      const m = px / 2;
+      const tri = (ax: number, ay: number, bx: number, by: number, k: number) => {
+        g.fillStyle = grey(k);
+        g.beginPath();
+        g.moveTo(x + ax, y + ay);
+        g.lineTo(x + bx, y + by);
+        g.lineTo(x + m, y + m);
+        g.closePath();
+        g.fill();
+      };
+      tri(0, 0, px, 0, P.light);
+      tri(px, 0, px, px, (P.light + P.shade) / 2 + 0.05);
+      tri(px, px, 0, px, P.shade);
+      tri(0, px, 0, 0, (P.light + P.shade) / 2 - 0.05);
+      g.fillStyle = grey(P.flat);
+      g.fillRect(x + m - 2, y + m - 2, 4, 4);
+    }
+  }
+  taillampLook = new THREE.CanvasTexture(canvas);
+  taillampLook.colorSpace = THREE.SRGBColorSpace;
+  taillampLook.wrapS = taillampLook.wrapT = THREE.RepeatWrapping;
+  taillampLook.repeat.setScalar(1 / (P.cell * P.cells));
+  taillampLook.anisotropy = 4;
+  return taillampLook;
+}
 function headlampTexture(): THREE.Texture {
   if (headlampLook) return headlampLook;
   const n = 128;
@@ -152,6 +269,8 @@ export interface CarModel {
   headLight: THREE.MeshStandardMaterial;
   /** The headlights' chrome rings and the side markers' lenses, this car's own, for the dust at each end (see withFixtureDust). */
   dustyFixtures: { front: THREE.MeshStandardMaterial[]; back: THREE.MeshStandardMaterial[] };
+  /** The taillights' insides' own materials, each lamp's bulbs included (see lampInside), for disposal. */
+  lampInsides: THREE.Material[];
   /** The linkage's steel and alloy, this car's own, for the dust under it. */
   dustyUnder: THREE.MeshStandardMaterial[];
   /**
@@ -326,11 +445,13 @@ function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
       hole: new THREE.MeshBasicMaterial({ color: '#0b0b0c' }),
       tire: std('#1a1a1c', { roughness: 0.9 }),
       headlight: std('#ffffff', { map: headlampTexture(), emissive: '#ffe9bd', emissiveMap: headlampTexture(), emissiveIntensity: 0.7, roughness: 0.25 }),
-      taillight: std('#a3121b', { emissive: '#7a0a10', emissiveIntensity: 0.5 }),
+      taillight: std('#c4161f', { map: taillampTexture(), emissive: '#7a0a10', emissiveMap: taillampTexture(), emissiveIntensity: 0.5, roughness: 0.35 }),
       marker: std('#e08a1e', { emissive: '#7a4208', emissiveIntensity: 0.4 }),
-      brokenHead: std('#c3c9cf', { roughness: 0.35, metalness: 0.8 }),
-      brokenTail: std('#5a1418', { roughness: 0.6 }),
-      brokenMarker: std('#7a4a14', { roughness: 0.6 }),
+      // The glass left in a smashed headlight: the lens's own patterned glass, without its light (see smashedLens).
+      brokenHead: std('#ffffff', { map: headlampTexture(), roughness: 0.25 }),
+      // The glass left in smashed tail- and marker lights: their lenses' own colour, without the bulb's glow.
+      brokenTail: std('#c4161f', { map: taillampTexture(), roughness: 0.6 }),
+      brokenMarker: std('#e08a1e', { roughness: 0.6 }),
       engineBlock: std('#2c2d31', { roughness: 0.65, metalness: 0.35 }),
       valveCover: std('#df6328', { roughness: 0.45, metalness: 0.15 }),
       aluminium: std('#b7bdc4', { roughness: 0.45, metalness: 0.5 }),
@@ -722,6 +843,10 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   const rearMarker = own(mat.taillight, false);
   // Smashed lenses (see CarLights.smash) dusty too, as the end they're on.
   const smashed = { head: own(mat.brokenHead, false), tail: own(mat.brokenTail, false), marker: own(mat.brokenMarker, false) };
+  // Each draws the break in the lens it's on (see smashedLens).
+  withBreak(smashed.head, true);
+  withBreak(smashed.tail, false);
+  withBreak(smashed.marker, false);
   const headGlow = glowMaterial(HEAD_GLOW);
   headGlow.polygonOffset = false;
   // Headlights at the surround's face: a dark bucket reaching back to the recess's back wall (so
@@ -747,10 +872,83 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // leaning tail panel (built facing +Z, then tilted).
   const tail = bp.openings.tail;
   const origin = new THREE.Vector3();
+  // A taillight's inside (see lampInside): the housing seen from within, the bulb's socket and the bulb.
+  const insideMats = {
+    housing: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.housing, roughness: LAMP_INSIDE.rough, metalness: 1, side: THREE.BackSide }),
+    panel: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.housing, roughness: LAMP_INSIDE.rough, metalness: 1 }),
+    socket: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.socketColour, roughness: 0.5, metalness: 0.6 }),
+    bulb: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.bulbColour, roughness: 0.1, metalness: 0.2 }),
+    wire: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.wireColour, roughness: 0.6 }),
+    hole: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.holeColour, roughness: 0.9 }),
+  };
+  const bulbOwn: THREE.MeshStandardMaterial[] = [];
+  const tailSmashed: THREE.MeshStandardMaterial[] = [];
+  /**
+   * A taillight's inside (see LightFixtureDef.inside): a housing `w` × `h` (as the lens) and
+   * LAMP_INSIDE.depth deep behind the lens's back (22 mm in), seen from inside (light grey, matte),
+   * with its bulb in its socket on its floor, in the middle; tilted as the lens, in `group`, hidden.
+   */
+  const lampInside = (w: number, h: number, tilt: number, group: THREE.Group): { inside: THREE.Object3D; bulbs: THREE.MeshStandardMaterial } => {
+    const I = LAMP_INSIDE;
+    // This lamp's own bulbs (lit or not on their own, see CarLights.lightBulbs).
+    const bulbs = insideMats.bulb.clone();
+    bulbOwn.push(bulbs);
+    const inside = new THREE.Group();
+    const back = -0.022;
+    // An open tray: a box without its front face (seen from within: its walls drawn on their back side).
+    const tray = new THREE.BoxGeometry(w, h, I.depth).translate(0, 0, back - I.depth / 2);
+    const index = tray.getIndex()!;
+    // BoxGeometry's faces in order +x, −x, +y, −y, +z, −z, 6 indices each: drop +z (the front).
+    tray.setIndex(Array.from(index.array).filter((_, i) => Math.floor(i / 6) !== 4));
+    const housing = new THREE.Mesh(tray, insideMats.housing);
+    const floor = back - I.depth;
+    // The raised panel on the floor (its back face hidden against the floor), and the ringed socket through it.
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(w * I.panel[0], h * I.panel[1], I.panelRise).translate(0, 0, floor + I.panelRise / 2), insideMats.panel);
+    const parts: THREE.Mesh[] = [housing, panel];
+    const top = floor + I.panelRise;
+    for (const k of I.bulbsAt) {
+      const x = k * w * 0.5;
+      parts.push(
+        new THREE.Mesh(new THREE.TorusGeometry(I.socket, I.ring, 6, 16).translate(x, 0, top), insideMats.panel),
+        new THREE.Mesh(new THREE.CylinderGeometry(I.socket, I.socket, I.socketLength, 12).rotateX(Math.PI / 2).translate(x, 0, floor + I.socketLength / 2), insideMats.socket),
+        new THREE.Mesh(new THREE.SphereGeometry(I.bulb, 12, 8).translate(x, 0, floor + I.socketLength + I.bulb * 0.6), bulbs),
+      );
+    }
+    // A wire from the first socket down off the panel's edge.
+    const wireLength = h * 0.5 - I.socket;
+    parts.push(new THREE.Mesh(new THREE.CylinderGeometry(I.wire, I.wire, wireLength, 5).translate(I.bulbsAt[0] * w * 0.5 + I.socket * 0.6, -I.socket - wireLength / 2, top + I.wire), insideMats.wire));
+    // Screw bosses in the corners, each with its hole.
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const x = sx * I.bossAt[0] * w * 0.5;
+        const y = sy * I.bossAt[1] * h * 0.5;
+        parts.push(
+          new THREE.Mesh(new THREE.CylinderGeometry(I.boss, I.boss * 1.2, I.panelRise * 2, 8).rotateX(Math.PI / 2).translate(x, y, floor + I.panelRise), insideMats.panel),
+          new THREE.Mesh(new THREE.CircleGeometry(I.boss * 0.45, 8).translate(x, y, floor + I.panelRise * 2 + 0.0005), insideMats.hole),
+        );
+      }
+    }
+    // A rib across, over the panel.
+    parts.push(new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, I.rib, I.rib).translate(0, h * I.panel[1] * 0.5 + I.rib, floor + I.rib / 2), insideMats.panel));
+    for (const mesh of parts) {
+      mesh.geometry.rotateX(tilt);
+      // In the shadows of the glass left round the hole, the panel and the bulb itself.
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      inside.add(mesh);
+    }
+    inside.visible = false;
+    group.add(inside);
+    return { inside, bulbs };
+  };
+
   const brakeLight = (mat.taillight as THREE.MeshStandardMaterial).clone();
   withLampDust(brakeLight);
+  withBulbLight(brakeLight, tail.width - 0.008);
   const brakeGlow = glowMaterial(BRAKE_GLOW);
   const SEAM = 0.006;
+  /** How deep (m) the groove across a taillight's middle is moulded into its glass. */
+  const GROOVE = 0.008;
   for (const side of [-1, 1]) {
     const tilt = endTilt(bp.rear, side * tail.x, tail.h);
     const w = tail.width - 0.008;
@@ -758,6 +956,14 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const r = tail.radius - 0.004;
     // Nearly flush: 8 mm proud of the panel, the rest down in the recess.
     const halves = [1, -1].map((up) => extrude(lensHalf(w, h, r, SEAM, up), 0.03).translate(0, 0, -0.022));
+    // Across the middle, the glass moulded in a groove (set back GROOVE from its face) rather than split.
+    const groove = new THREE.Shape();
+    groove.moveTo(-w / 2, -SEAM / 2);
+    groove.lineTo(w / 2, -SEAM / 2);
+    groove.lineTo(w / 2, SEAM / 2);
+    groove.lineTo(-w / 2, SEAM / 2);
+    groove.closePath();
+    halves.push(extrude(groove, 0.03 - GROOVE).translate(0, 0, -0.022));
     const lens = mergeGeometries(halves);
     halves.forEach((g) => g.dispose());
     if (!lens) throw new Error('Taillight lens failed to merge');
@@ -765,6 +971,16 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     fixture(`taillight-${side}`, 'tail', onEnd(side * tail.x, tail.h, bp.rear), facing, [
       [lens.rotateX(tilt), brakeLight, origin],
     ]);
+    const built = lampInside(w, h, tilt, lights[lights.length - 1].group);
+    lights[lights.length - 1].inside = built.inside;
+    lights[lights.length - 1].bulbs = built.bulbs;
+    // Its own smashed lens, so its glass can stay lit by its own surviving bulbs (see CarLights.lightBulbs).
+    const ownSmashed = own(mat.brokenTail, false);
+    withBreak(ownSmashed, false);
+    // Lit, it's brightest over its bulbs as a whole lens is.
+    withBulbLight(ownSmashed, w);
+    tailSmashed.push(ownSmashed);
+    lights[lights.length - 1].smashed = ownSmashed;
     // Built facing +Z like the lens, at the panel's face (the lens stands 8 mm proud of it), then tilted.
     addGlow(new THREE.PlaneGeometry(tail.width * BRAKE_GLOW.size.x, tail.height * BRAKE_GLOW.size.y).translate(0, 0, 0.002).rotateX(tilt), brakeGlow, true);
   }
@@ -953,7 +1169,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     smashedLens: smashed,
     brakeLight,
     headLight,
-    dustyFixtures: { front: [headRing, frontMarker, smashed.head, smashed.marker], back: [rearMarker, smashed.tail] },
+    dustyFixtures: { front: [headRing, frontMarker, smashed.head, smashed.marker], back: [rearMarker, smashed.tail, ...tailSmashed] },
+    lampInsides: [...Object.values(insideMats), ...bulbOwn],
     dustyUnder: [linkSteel, linkAlloy],
     lampGlows,
     linkage,
