@@ -35,8 +35,8 @@ const WALL = {
   top: 480,
   ragged: 160,
   below: 3000,
-  low: new THREE.Color('#5e4130'),
-  high: new THREE.Color('#c99c6c'),
+  low: new THREE.Color('#573a22'),
+  high: new THREE.Color('#bd8c5c'),
   opacity: 1,
   /** Faded out nearer the camera than this (m): the haze does the rest. */
   near: 60,

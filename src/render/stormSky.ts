@@ -14,9 +14,9 @@ import { stormFront } from './stormFront';
  * land meets the sky in one colour. A lightning flash lights it (see Stage.setWarmth). Feel values.
  */
 export const STORM_SKY = {
-  hue: new THREE.Color('#b08458'),
-  colour: new THREE.Color('#3d2c20'),
-  amount: 0.8,
+  hue: new THREE.Color('#b47e4a'),
+  colour: new THREE.Color('#362216'),
+  amount: 0.85,
   overhead: 0.35,
   height: 3000,
   side: [-0.5, 0.8] as const,
