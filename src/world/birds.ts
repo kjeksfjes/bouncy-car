@@ -558,6 +558,7 @@ export class Birds {
     const ix = Math.round(tree.x * 10);
     const iz = Math.round(tree.z * 10);
     if (tree.oak) return Math.round(between(R.oakBirds, hash2(ix, iz, 71)));
+    if (tree.species === 'cactus') return 0;
     const kind = R[tree.species];
     if (tree.snow > 0 || tree.scale < kind.minScale || hash2(ix, iz, 70) >= kind.chance) return 0;
     return Math.round(between(kind.birds, hash2(ix, iz, 72)));

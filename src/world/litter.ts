@@ -54,7 +54,9 @@ type BitKind = 'twig' | 'cone' | 'snow';
 
 /** What a tree drops, by what it is (a snowy spruce's snow by its load: see Litter.shake). */
 type DropKind = 'broadleaf' | 'oak' | 'pine' | 'spruce' | 'spruceSnowy';
-const dropKind = (t: Tree): DropKind => (t.oak ? 'oak' : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.species);
+/** What `t` drops when shaken: none from a cactus, which has nothing loose. */
+const dropKind = (t: Tree): DropKind | null =>
+  t.oak ? 'oak' : t.species === 'cactus' ? null : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.species;
 
 /**
  * What a tree drops when shaken through and through (a scale-1 tree; see Litter.shake), its crown
@@ -295,6 +297,8 @@ export class Litter {
    * DROPS): it drops that share of its leaves and bits, as far as it has any loose.
    */
   private shake(tree: Tree, from: THREE.Vector3, amount: number): void {
+    const kind = dropKind(tree);
+    if (!kind) return;
     const key = treeKey(tree);
     const state = this.loose.get(key) ?? { share: 1, at: this.time };
     state.share = Math.min(1, state.share + (this.time - state.at) / SHAKE.recover);
@@ -304,7 +308,6 @@ export class Litter {
     this.loose.set(key, state);
     if (take <= 0 || Math.hypot(tree.x - this.eye.x, tree.z - this.eye.z) > SHAKE.seen) return;
 
-    const kind = dropKind(tree);
     const drop = DROPS[kind];
     // A bigger tree holds more: by its crown's spread.
     const share = take * tree.scale * tree.scale;

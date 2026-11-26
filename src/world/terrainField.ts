@@ -80,6 +80,19 @@ const SHAPE = {
  * grow denser and taller further down, up to a cap.
  * Distance is measured downhill (−Z) from the spawn.
  */
+/**
+ * The desert's cacti (see TreeLayout): at most `chance` per 6 m cell, in patches (noise at
+ * `patchScale` m past `patch[0]`, full by `patch[1]`), on the low ground between the dunes (gone
+ * from `low[0]` to `low[1]` m up a dune), in the desert proper (by its dryness, `dry`). Feel values.
+ */
+const CACTI = {
+  chance: 0.004,
+  patchScale: 300,
+  patch: [-0.1, 0.5] as const,
+  low: [1.5, 5] as const,
+  dry: [0.8, 1] as const,
+};
+
 const TREES = {
   rampStart: 400,
   rampEnd: 2500,
@@ -148,6 +161,8 @@ export class TerrainField {
   private readonly swell: NoiseFunction2D;
   private readonly rough: NoiseFunction2D;
   private readonly bigKicker: NoiseFunction2D;
+  /** Where the desert's cacti grow in patches (see CACTI). */
+  private readonly cactusPatch: NoiseFunction2D;
   readonly features: DescentFeatures;
   readonly landforms: Landform;
   /** The desert's dunes, which the landforms give way to (see Dunes). */
@@ -182,6 +197,7 @@ export class TerrainField {
     this.swell = makeNoise(seed + 8);
     this.rough = makeNoise(seed + 9);
     this.bigKicker = makeNoise(seed + 10);
+    this.cactusPatch = makeNoise(seed + 71);
     // No set pieces past the steppe's start: the dunes are the desert's.
     this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
     this.descents = new Descents(seed, descentStyle);
@@ -361,6 +377,20 @@ export class TerrainField {
     out.chance = forest + (copse.chance * keep * this.biome.treesLeft(z) - forest) * g;
     out.maturity = patches + (copse.maturity - patches) * g;
     return out;
+  }
+
+  /**
+   * The chance a 6 m cell holds a cactus at (x, z) (see CACTI): none outside the desert proper, on
+   * the dunes' slopes or on a descent's calmed face.
+   */
+  cactusChance(x: number, z: number): number {
+    const C = CACTI;
+    const dry = smoothstep(C.dry[0], C.dry[1], this.biome.dryness(z));
+    if (dry <= 0) return 0;
+    const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
+    if (low <= 0) return 0;
+    const patch = smoothstep(C.patch[0], C.patch[1], this.cactusPatch(x / C.patchScale, z / C.patchScale));
+    return C.chance * dry * low * patch * (1 - this.descents.face(x, z));
   }
 
   /** Tree size multiplier: small near the treeline, full size further down. */

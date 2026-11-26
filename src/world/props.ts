@@ -6,6 +6,7 @@ import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
 import { OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
+import { buildCactus, CACTUS_PLANS } from './cactus';
 import type { EnvGrid } from './environment';
 
 export const COLORS = {
@@ -451,9 +452,10 @@ function buildOak(): { crown: THREE.BufferGeometry; foot: THREE.BufferGeometry }
 }
 
 /** The tree meshes: one geometry per kind of tree (spruce bare and under each snow load), and the landmark oak. */
-export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'oak';
+export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'oak' | `cactus${number}`;
 export const kindOf = (t: Tree): TreeKind => {
   if (t.oak) return 'oak';
+  if (t.species === 'cactus') return `cactus${t.shape}`;
   if (t.species !== 'spruce') return t.species;
   return t.snow > 0 ? SNOW_LOADS.find((l) => t.snow <= l.upTo)!.kind : 'spruce';
 };
@@ -488,7 +490,13 @@ export function buildFarTrees(): Record<TreeKind, THREE.BufferGeometry> {
       blob(4.2, 11.5, 0.7, COLORS.oakLeafMid),
       ...[0, 1, 2, 3, 4].map((i) => blob(3.4, 9.5, 0.7, i % 2 ? COLORS.oakLeafLight : COLORS.oakLeafDeep, Math.cos(i * 1.26) * 5.5, Math.sin(i * 1.26) * 5.5)),
     ]),
+    ...cacti(true),
   };
+}
+
+/** The cactus shapes by kind (see kindOf), as near models or (`far`) far stand-ins. */
+function cacti(far: boolean): Record<`cactus${number}`, THREE.BufferGeometry> {
+  return Object.fromEntries(CACTUS_PLANS.map((_, i) => [`cactus${i}`, mergeTree(buildCactus(i, far))]));
 }
 
 export interface ChunkProps {
@@ -507,6 +515,7 @@ export class PropScatter {
     pine: buildPine(),
     broadleaf: buildBroadleaf(),
     oak: this.oak.crown,
+    ...cacti(false),
   };
   /** A tree that hides the car thins its leaves, so it doesn't hide it (see cutSightLine). */
   private readonly material = new THREE.MeshStandardMaterial({
@@ -542,7 +551,7 @@ export class PropScatter {
         if (!matrices.has(kind)) matrices.set(kind, []);
         matrices.get(kind)!.push(new THREE.Matrix4().compose(p.set(t.x, t.y, t.z), q, s.setScalar(t.scale)));
         if (t.oak) objects.push(this.drapedFoot(t));
-        const halfHeight = (t.oak ? OAK.halfHeight : SPECIES[t.species].halfHeight) * t.scale;
+        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? CACTUS_PLANS[t.shape].height / 2 : SPECIES[t.species].halfHeight) * t.scale;
         this.world.createCollider(
           // Slippery bark (averaged with the car body's 0.2): a car pressed against a trunk slides
           // off it instead of hanging there.

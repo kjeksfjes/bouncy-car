@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Stand } from './biome';
 import { FOOTPRINT } from '../vehicle/clearPose';
 import { emptySample, type EnvGrid } from './environment';
+import { CACTUS_PLANS, pickCactusShape } from './cactus';
 import { hash2 } from './noise';
 import type { TerrainField } from './terrainField';
 
@@ -17,6 +18,11 @@ export const SPECIES: Record<Species, { radius: number; halfHeight: number }> = 
   pine: { radius: 0.24, halfHeight: 2.6 },
   broadleaf: { radius: 0.28, halfHeight: 2.0 },
 };
+/**
+ * The desert's cacti (see cactus.ts, TerrainField.cactusChance): sized `scale` (min..max) × their
+ * shape's own, on ground no steeper than `minUp` (normal y, ≈26°).
+ */
+const CACTI = { scale: [0.75, 1.2] as const, minUp: 0.9 };
 /** The widest collider radius per unit of scale, for search reach. */
 const MAX_RADIUS = Math.max(...Object.values(SPECIES).map((s) => s.radius));
 /**
@@ -30,7 +36,11 @@ const SIZE = { young: 0.6, old: 1.45, vary: 0.15 };
  */
 export const OAK = { radius: 1.8, halfHeight: 2.7, scale: [0.9, 1.1] as const };
 /** The widest collider there can be (m), for search reach. */
-const MAX_REACH = Math.max(MAX_RADIUS * SIZE.old * (1 + SIZE.vary), OAK.radius * OAK.scale[1]);
+const MAX_REACH = Math.max(
+  MAX_RADIUS * SIZE.old * (1 + SIZE.vary),
+  OAK.radius * OAK.scale[1],
+  ...CACTUS_PLANS.map((p) => p.radius * CACTI.scale[1]),
+);
 /** Cache cap; the cache is simply cleared when full (lookups are cheap to redo). */
 const CACHE_LIMIT = 20000;
 
@@ -40,7 +50,9 @@ export interface Tree {
   z: number;
   scale: number;
   yaw: number;
-  species: Species;
+  species: Species | 'cactus';
+  /** Which of the cactus shapes it is (see CACTUS_PLANS); 0 for the trees. */
+  shape: number;
   /** Snow on the branches, 0 (none) .. 1 (weighed down): a spruce standing where the ground is snowy (see Biome.treeSnow). */
   snow: number;
   /** Collider radius (m). */
@@ -119,9 +131,34 @@ export class TreeLayout {
         snow: species === 'spruce' ? this.field.biome.treeSnow(x, z, _n, env, hash2(cellX, cellZ, seed + 18)) : 0,
         radius: SPECIES[species].radius * scale,
         oak: false,
+        shape: 0,
       };
     }
-    return tree;
+    return tree ?? this.cactus(cellX, cellZ, x, z, grid);
+  }
+
+  /** The cactus standing at (x, z), in cell (cellX, cellZ), if the desert grows one there (see TerrainField.cactusChance). */
+  private cactus(cellX: number, cellZ: number, x: number, z: number, grid?: EnvGrid): Tree | null {
+    const seed = this.field.seed;
+    const chance = this.field.cactusChance(x, z);
+    if (chance <= 0 || hash2(cellX, cellZ, seed + 19) >= chance) return null;
+    if (this.field.normal(x, z, _n).y < CACTI.minUp) return null;
+    // Not on a rocky outcrop.
+    if (this.field.biome.isRock(x, z, this.field.environment.atNode(x, z, grid, _env))) return null;
+    const shape = pickCactusShape(hash2(cellX, cellZ, seed + 20));
+    const scale = CACTI.scale[0] + (CACTI.scale[1] - CACTI.scale[0]) * hash2(cellX, cellZ, seed + 21);
+    return {
+      x,
+      y: this.field.height(x, z),
+      z,
+      scale,
+      yaw: hash2(cellX, cellZ, seed + 15) * Math.PI * 2,
+      species: 'cactus',
+      snow: 0,
+      radius: CACTUS_PLANS[shape].radius * scale,
+      oak: false,
+      shape,
+    };
   }
 
   /** Forgets every cached tree (after the biomes change, see Biome.shift). */
