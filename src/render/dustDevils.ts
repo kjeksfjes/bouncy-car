@@ -51,8 +51,8 @@ const DEVILS = {
   size: [0.25, 1.5] as const,
   vary: 0.15,
   height: 100,
-  foot: 6,
-  skirt: 3,
+  foot: 8,
+  skirt: 2.5,
   skirtHigh: 4,
   skirtShare: 0.15,
   sink: 10,
@@ -65,26 +65,55 @@ const DEVILS = {
    * shade and lit colours.
    */
   puffs: {
-    rate: 14,
-    ring: 0.6,
+    rate: 30,
+    ring: 1,
     whirl: [4, 8] as const,
     out: [0.5, 2] as const,
     up: [0.3, 1.5] as const,
-    size: [3, 6] as const,
-    grow: [1.5, 3] as const,
-    life: [2.5, 4.5] as const,
-    alpha: 0.4,
+    size: [4, 9] as const,
+    grow: [2, 4] as const,
+    life: [3, 6] as const,
+    alpha: 0.6,
     drag: 0.8,
   },
+  /**
+   * Grit whirled round its lower part and flung out: `rate` specks a second (× its size), from
+   * `from` × its foot's width out (min..max) and up to `high` m up (× its size), whirling round at
+   * `whirl` m/s and out at `out`, rising `up` m/s (min..max each), falling back at `gravity` of
+   * gravity through air slowing them by `drag`; `size` m across (min..max), `colour`, living `life` s.
+   */
+  grit: {
+    rate: 14,
+    from: [0.8, 2.5] as const,
+    high: 40,
+    whirl: [8, 14] as const,
+    out: [2, 5] as const,
+    up: [1, 5] as const,
+    gravity: 0.25,
+    drag: 0.4,
+    size: [0.12, 0.3] as const,
+    colour: new THREE.Color('#6e5038'),
+    alpha: 0.85,
+    life: [2, 4] as const,
+  },
   top: 28,
+  /** How the column flares toward its top: its width added by k^`flare` (k up it, 0..1), so it stays a narrow neck low down. */
+  flare: 1.6,
   thin: 0.45,
   lean: 0.15,
   snake: 10,
+  /** How far its dust winds round per m up (rad), and how strong the spiral bands that wind with it are. */
+  twist: 0.04,
+  bands: 0,
+  /** How far its rim is eaten into by its dust (so its edge is torn, not a soft blur). */
+  torn: 0.15,
+  /** Its dust's colour, the sand's dust deepened and warmed by this (it's thick, not a thin haze). */
+  warm: new THREE.Color(0.97, 0.84, 0.66),
   spin: [1.2, 2.5] as const,
   rise: [3, 6] as const,
-  opacity: 0.75,
-  lit: 1.08,
-  shade: 0.8,
+  opacity: 0.92,
+  lit: 1.05,
+  shade: 0.62,
   recolour: 1,
   ease: 3,
   near: [0.6, 1.2] as const,
@@ -123,7 +152,7 @@ const VERTEX = /* glsl */ `
     vec3 side = normalize( vec3( -toEye.z, 0.0, toEye.x ) + vec3( 1e-5, 0.0, 0.0 ) );
     // A skirt at the foot settling into the column, flaring out above.
     float settle = max( ${f(DEVILS.skirtHigh)}, ${f(DEVILS.skirtShare)} * height );
-    float width = mix( widths.x, widths.y, smoothstep( 0.0, settle, max( h, 0.0 ) ) ) + ( widths.z - widths.y ) * pow( k, 1.6 );
+    float width = mix( widths.x, widths.y, smoothstep( 0.0, settle, max( h, 0.0 ) ) ) + ( widths.z - widths.y ) * pow( k, ${f(DEVILS.flare)} );
     vec3 at = middle + side * position.x * 0.5 * width;
     vAcross = vec2( position.x, k );
     vUp = h;
@@ -153,21 +182,29 @@ const FRAGMENT = /* glsl */ `
   #include <fog_pars_fragment>
   // The dust on the column's round at angle 'a' (rad), 'h' m up: streaks winding up it, carried
   // round and up as it turns.
-  float devilDust( float a, float h ) {
-    float turn = a + time * spin + h * 0.04;
+  float devilDust( float a, float h, float bands ) {
+    float turn = a + time * spin + h * ${f(DEVILS.twist)};
     float up = h * 0.07 - time * rise * 0.07;
-    return 0.6 * wearNoise( vec3( cos( turn ) * 1.6, up, sin( turn ) * 1.6 ) + seed ) + 0.4 * wearNoise( vec3( cos( turn ) * 4.0, up * 2.5, sin( turn ) * 4.0 ) + seed + 11.0 );
+    float n = 0.6 * wearNoise( vec3( cos( turn ) * 1.6, up, sin( turn ) * 1.6 ) + seed ) + 0.4 * wearNoise( vec3( cos( turn ) * 4.0, up * 2.5, sin( turn ) * 4.0 ) + seed + 11.0 );
+    // Bands of thicker dust spiralling up it, wavering with the dust.
+    return n + bands * sin( turn * 2.0 + n * 1.5 );
   }
   void main() {
     float x = clamp( vAcross.x, -0.999, 0.999 );
     // How much of the column the line of sight passes through, and its near and far sides there.
-    float through = sqrt( 1.0 - x * x );
+    float through = pow( 1.0 - x * x, 0.25 );
     float a = asin( x );
-    float dust = 0.55 + 0.3 * devilDust( a, vUp ) + 0.25 * devilDust( 3.14159 - a, vUp );
+    // The near side's spiral bands only: the far side's wind the other way on screen and would cross them.
+    float dust = 0.55 + 0.3 * devilDust( a, vUp, ${f(DEVILS.bands)} ) + 0.2 * devilDust( 3.14159 - a, vUp, 0.0 );
     float k = vAcross.y;
     float foot = 1.0 - smoothstep( 0.0, 0.25, k );
-    float alpha = clamp( dust * ( 1.0 + ${f(DEVILS.footDense)} * foot ), 0.0, 1.0 ) * through * ( 1.0 - smoothstep( ${f(DEVILS.thin)}, 1.0, k ) ) * smoothstep( 1.0, 0.7, abs( x ) );
+    // Its rim eaten into by its dust: torn, not a soft blur.
+    float rim = abs( x ) + ${f(DEVILS.torn)} * wearNoise( vec3( x * 2.5, vUp * 0.12 - time * rise * 0.1, seed + 23.0 ) );
+    float torn = 1.0 - smoothstep( 0.72, 0.98, rim );
+    float alpha = clamp( dust * ( 1.0 + ${f(DEVILS.footDense)} * foot ), 0.0, 1.0 ) * through * ( 1.0 - smoothstep( ${f(DEVILS.thin)}, 1.0, k ) ) * torn;
     alpha *= ${f(DEVILS.opacity)} * fade * smoothstep( ${f(DEVILS.near[0])} * vRadius, ${f(DEVILS.near[1])} * vRadius, vEye );
+    // Gone just under the ground, so where a slope leaves some of its sunk foot showing, it doesn't.
+    alpha *= smoothstep( -5.0, 0.5, vUp );
     if ( alpha < 0.004 ) discard;
     vec3 colour = mix( shade, lit, clamp( 0.5 + 0.5 * x * vSunSide + 0.15 * ( dust - 0.55 ), 0.0, 1.0 ) );
     gl_FragColor = vec4( colour, alpha );
@@ -187,6 +224,8 @@ interface Devil {
   life: number;
   /** Foot puffs owed (fractions carry over), and s till its colour is looked up again. */
   carry: number;
+  /** Grit specks owed (see DEVILS.grit). */
+  grit: number;
   recolour: number;
   /** The colour it eases toward (see DustDevils.tint). */
   colour: THREE.Color;
@@ -205,8 +244,9 @@ export class DustDevils {
   /** Whether one has risen in view yet (see DEVILS.first). */
   private seenOne = false;
   private readonly geometry: THREE.BufferGeometry;
-  /** The dust they churn up round their feet (see DEVILS.puffs). */
+  /** The dust they churn up round their feet (see DEVILS.puffs), and the grit they fling (DEVILS.grit). */
   private readonly puffs: Particles;
+  private readonly specks: Particles;
   private readonly still = new THREE.Vector3();
 
   constructor(
@@ -224,8 +264,17 @@ export class DustDevils {
       positions.push(-1, k, 0, 1, k, 0);
       if (i < SEGMENTS) index.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
     }
+    this.specks = new Particles(scene, field, {
+      capacity: 500,
+      blending: THREE.NormalBlending,
+      gravity: DEVILS.grit.gravity,
+      drag: DEVILS.grit.drag,
+      wind: this.still,
+      landFade: 0.5,
+      hold: 0.7,
+    });
     this.puffs = new Particles(scene, field, {
-      capacity: 600,
+      capacity: 1000,
       blending: THREE.NormalBlending,
       gravity: 0,
       drag: DEVILS.puffs.drag,
@@ -295,8 +344,10 @@ export class DustDevils {
       if (d.recolour <= 0) this.recolour(d);
       this.tint(d, dt);
       this.churn(dt, d);
+      this.fling(dt, d);
     }
     this.puffs.update(dt, halfHeight);
+    this.specks.update(dt, halfHeight);
   }
 
   /** Colours a devil as the sand's dust at its foot (see DEVILS.recolour). */
@@ -309,8 +360,8 @@ export class DustDevils {
   private tint(d: Devil, dt: number, now = false): void {
     const u = d.mesh.material.uniforms;
     const k = now ? 1 : 1 - Math.exp(-dt / DEVILS.ease);
-    u.lit.value.lerp(_tint.copy(d.colour).multiplyScalar(DEVILS.lit), k);
-    u.shade.value.lerp(_tint.copy(d.colour).multiplyScalar(DEVILS.shade), k);
+    u.lit.value.lerp(_tint.copy(d.colour).multiply(DEVILS.warm).multiplyScalar(DEVILS.lit), k);
+    u.shade.value.lerp(_tint.copy(d.colour).multiply(DEVILS.warm).multiplyScalar(DEVILS.shade), k);
   }
 
   /** Dust whirled up round a devil's foot (see DEVILS.puffs). */
@@ -330,6 +381,25 @@ export class DustDevils {
       _v.set(-s * whirl + c * out, between(P.up), c * whirl + s * out);
       _tint.copy(u.shade.value).lerp(u.lit.value, Math.random());
       this.puffs.emit({ position: _p, velocity: _v, size: between(P.size) * d.size, grow: between(P.grow) * d.size, life: between(P.life), color: _tint, alpha: P.alpha * u.fade.value });
+    }
+  }
+
+  /** Grit whirled round a devil's lower part and flung out (see DEVILS.grit). */
+  private fling(dt: number, d: Devil): void {
+    const G = DEVILS.grit;
+    const u = d.mesh.material.uniforms;
+    d.grit += G.rate * d.size * dt;
+    const way = Math.sign(u.spin.value);
+    for (; d.grit >= 1; d.grit--) {
+      const a = Math.random() * 2 * Math.PI;
+      const r = between(G.from) * u.widths.value.y;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      _p.set(d.at.x + c * r, d.at.y + Math.random() * G.high * d.size, d.at.z + s * r);
+      const whirl = between(G.whirl) * way;
+      const out = between(G.out);
+      _v.set(-s * whirl + c * out, between(G.up), c * whirl + s * out);
+      this.specks.emit({ position: _p, velocity: _v, size: between(G.size), grow: 0, life: between(G.life), color: G.colour, alpha: G.alpha * u.fade.value });
     }
   }
 
@@ -373,7 +443,7 @@ export class DustDevils {
     this.scene.add(mesh);
     const at = new THREE.Vector3(x, this.field.quickHeight(x, z), z);
     material.uniforms.base.value.copy(at);
-    this.devils.push({ mesh, at, speed: between(D.speed), heading: 0, age: 0, life: between(D.life), carry: 0, recolour: 0, colour: new THREE.Color(), size });
+    this.devils.push({ mesh, at, speed: between(D.speed), heading: 0, age: 0, life: between(D.life), carry: 0, grit: 0, recolour: 0, colour: new THREE.Color(), size });
     const devil = this.devils[this.devils.length - 1];
     this.recolour(devil);
     this.tint(devil, 0, true);
