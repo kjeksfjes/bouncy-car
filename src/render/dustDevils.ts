@@ -8,12 +8,16 @@ import { SUN_DIR } from './stage';
 /**
  * Dust devils: small whirlwinds of dust over the hot desert on calm, clear days (a storm's wind
  * breaks them up, so none while a sandstorm's gloom is about: see DustDevils.update). Now and
- * then (`every` s apart on average, at most `max` at once) one rises `distance` m (min..max) off,
- * within `ahead` rad of the way the camera looks (well ahead: driving, the camera soon passes what
- * rises beside it; past the far end the haze hides it), on the desert's sand; it drifts with the desert
+ * then (`every` s apart on average, `first` s till the first has risen in view, so one shows soon
+ * in the desert, before the sandstorm; at most `max` at once) one rises `distance` m (min..max) off
+ * (well ahead: driving, the camera soon passes what rises beside it; past the far end the haze
+ * hides it), always on the downhill side, where the run goes: `inView` of them within `ahead` rad
+ * of the way the camera looks, the rest (and all while it looks uphill) anywhere within `downhill`
+ * rad of straight down the slope (the first always in view, unless it looks uphill), on the desert's sand; it drifts with the desert
  * wind at `speed` m/s (min..max), wandering by `wander` rad, and lives `life` s (min..max),
  * coming and going over `fade` s (in, out). Gone past `gone` m from the camera, or once it's
- * behind the camera and `behind` m off (passed: unseen, it would only hold back new ones).
+ * more than `behind` m uphill of the camera (passed on the way down: it would only hold back new
+ * ones; by the slope, not the way the camera looks, so a spin or a look round keeps it).
  *
  * Each its own size: `size` (min..max, most of them small: by the square of a uniform draw) ×
  * the sizes below, which are a size 1's, each ± `vary` on top so no two are alike. A column of
@@ -26,14 +30,18 @@ import { SUN_DIR } from './stage';
  * through its middle (as a column seen through is), `opacity` at most; coloured as the cars'
  * dust plume is (the sand's dust at its foot, in the sun: see Juice.dustAt, looked up every
  * `recolour` s and eased toward over `ease` s, so it never jumps), `lit` × that on the sun's side
- * and `shade` × on the other. It fades out nearer the camera than `near`
- * m (from..to): seen from inside, a strip has no inside. Feel values.
+ * and `shade` × on the other. It fades out as the camera enters it, from
+ * `near[1]` × its radius there (at that height) from its middle to `near[0]` ×: seen from inside, a
+ * strip has no inside. Feel values.
  */
 const DEVILS = {
-  every: 90,
+  every: 70,
+  first: 40,
   max: 2,
   distance: [350, 850] as const,
   ahead: 0.45,
+  inView: 0.75,
+  downhill: 1.4,
   speed: [2, 5] as const,
   wander: 0.6,
   life: [70, 160] as const,
@@ -79,7 +87,7 @@ const DEVILS = {
   shade: 0.8,
   recolour: 1,
   ease: 3,
-  near: [12, 30] as const,
+  near: [0.6, 1.2] as const,
 };
 
 /** Segments up a column (its strip bends along them). */
@@ -99,6 +107,7 @@ const VERTEX = /* glsl */ `
   varying float vUp;
   varying float vSunSide;
   varying float vEye;
+  varying float vRadius;
   #include <fog_pars_vertex>
   uniform float sink;
   uniform float snake;
@@ -120,6 +129,7 @@ const VERTEX = /* glsl */ `
     vUp = h;
     vSunSide = dot( side, normalize( vec3( sunDir.x, 0.0, sunDir.z ) + vec3( 1e-5, 0.0, 0.0 ) ) );
     vEye = length( toEye.xz );
+    vRadius = 0.5 * width;
     vec4 mvPosition = viewMatrix * vec4( at, 1.0 );
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
@@ -138,6 +148,7 @@ const FRAGMENT = /* glsl */ `
   varying float vUp;
   varying float vSunSide;
   varying float vEye;
+  varying float vRadius;
   ${NOISE_GLSL}
   #include <fog_pars_fragment>
   // The dust on the column's round at angle 'a' (rad), 'h' m up: streaks winding up it, carried
@@ -156,7 +167,7 @@ const FRAGMENT = /* glsl */ `
     float k = vAcross.y;
     float foot = 1.0 - smoothstep( 0.0, 0.25, k );
     float alpha = clamp( dust * ( 1.0 + ${f(DEVILS.footDense)} * foot ), 0.0, 1.0 ) * through * ( 1.0 - smoothstep( ${f(DEVILS.thin)}, 1.0, k ) ) * smoothstep( 1.0, 0.7, abs( x ) );
-    alpha *= ${f(DEVILS.opacity)} * fade * smoothstep( ${f(DEVILS.near[0])}, ${f(DEVILS.near[1])}, vEye );
+    alpha *= ${f(DEVILS.opacity)} * fade * smoothstep( ${f(DEVILS.near[0])} * vRadius, ${f(DEVILS.near[1])} * vRadius, vEye );
     if ( alpha < 0.004 ) discard;
     vec3 colour = mix( shade, lit, clamp( 0.5 + 0.5 * x * vSunSide + 0.15 * ( dust - 0.55 ), 0.0, 1.0 ) );
     gl_FragColor = vec4( colour, alpha );
@@ -184,7 +195,6 @@ interface Devil {
 }
 
 const _toward = new THREE.Vector3();
-const _look = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _tint = new THREE.Color();
@@ -192,6 +202,8 @@ const _tint = new THREE.Color();
 /** The dust devils round the camera (see DEVILS). */
 export class DustDevils {
   private readonly devils: Devil[] = [];
+  /** Whether one has risen in view yet (see DEVILS.first). */
+  private seenOne = false;
   private readonly geometry: THREE.BufferGeometry;
   /** The dust they churn up round their feet (see DEVILS.puffs). */
   private readonly puffs: Particles;
@@ -244,12 +256,15 @@ export class DustDevils {
    */
   update(dt: number, camera: THREE.Camera, allowed: number, halfHeight: number): void {
     const D = DEVILS;
-    camera.getWorldDirection(_look);
-    if (allowed > 0 && this.devils.length < D.max && Math.random() < (allowed * dt) / D.every) {
+    const every = this.seenOne ? D.every : D.first;
+    if (allowed > 0 && this.devils.length < D.max && Math.random() < (allowed * dt) / every) {
       camera.getWorldDirection(_toward);
-      const look = Math.atan2(_toward.z, _toward.x) + (Math.random() * 2 - 1) * D.ahead;
+      // Down the slope is −z; a way off it is uphill when it heads +z.
+      let way = Math.atan2(_toward.z, _toward.x) + (Math.random() * 2 - 1) * D.ahead;
+      const inView = Math.sin(way) <= 0 && (!this.seenOne || Math.random() < D.inView);
+      if (!inView) way = -Math.PI / 2 + (Math.random() * 2 - 1) * D.downhill;
       const r = between(D.distance);
-      this.spawn(camera.position.x + Math.cos(look) * r, camera.position.z + Math.sin(look) * r);
+      if (this.spawn(camera.position.x + Math.cos(way) * r, camera.position.z + Math.sin(way) * r) && inView) this.seenOne = true;
     }
     for (let i = this.devils.length - 1; i >= 0; i--) {
       const d = this.devils[i];
@@ -264,7 +279,8 @@ export class DustDevils {
       const dx = d.at.x - camera.position.x;
       const dz = d.at.z - camera.position.z;
       const off = Math.hypot(dx, dz);
-      const passed = off > D.behind && dx * _look.x + dz * _look.z < 0;
+      // Downhill is −z.
+      const passed = dz > D.behind;
       if (d.age >= d.life || off > D.gone || passed) {
         this.scene.remove(d.mesh);
         d.mesh.material.dispose();
