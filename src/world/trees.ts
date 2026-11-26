@@ -53,6 +53,8 @@ export interface Tree {
   species: Species | 'cactus';
   /** Which of the cactus shapes it is (see CACTUS_PLANS); 0 for the trees. */
   shape: number;
+  /** A broken cactus: the height (m, at scale 1) its stump is left standing (see CactusBreaks). */
+  cut?: number;
   /** Snow on the branches, 0 (none) .. 1 (weighed down): a spruce standing where the ground is snowy (see Biome.treeSnow). */
   snow: number;
   /** Collider radius (m). */
@@ -76,6 +78,8 @@ const _stand: Stand = { chance: 0, maturity: 0 };
  */
 export class TreeLayout {
   private readonly cache = new Map<number, Tree | null>();
+  /** Broken cacti: their stumps' heights, by treeKey (see fell). */
+  private readonly cuts = new Map<string, number>();
 
   constructor(private readonly field: TerrainField) {}
 
@@ -158,7 +162,17 @@ export class TreeLayout {
       radius: CACTUS_PLANS[shape].radius * scale,
       oak: false,
       shape,
+      cut: this.cuts.get(treeKeyAt(x, z)),
     };
+  }
+
+  /**
+   * Breaks cactus `tree` for good, leaving a stump `cut` m high (at scale 1): it's drawn and
+   * collides as one from now on, wherever it's asked for.
+   */
+  fell(tree: Tree, cut: number): void {
+    this.cuts.set(treeKey(tree), cut);
+    this.cache.delete(cellKey(Math.floor(tree.x / TREE_CELL), Math.floor(tree.z / TREE_CELL)));
   }
 
   /** Forgets every cached tree (after the biomes change, see Biome.shift). */
@@ -213,7 +227,11 @@ export class TreeLayout {
 
 /** A key for `tree` by its position, for remembering what happened to it. */
 export function treeKey(tree: Tree): string {
-  return `${Math.round(tree.x * 10)}:${Math.round(tree.z * 10)}`;
+  return treeKeyAt(tree.x, tree.z);
+}
+
+function treeKeyAt(x: number, z: number): string {
+  return `${Math.round(x * 10)}:${Math.round(z * 10)}`;
 }
 
 /** Cantor-free key: cells stay well inside ±2^20 for any reachable distance. */

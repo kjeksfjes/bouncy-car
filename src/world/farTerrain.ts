@@ -246,6 +246,8 @@ export class FarTerrain {
   private plant(trees: Tree[]): THREE.InstancedMesh[] {
     const byKind = new Map<TreeKind, Tree[]>();
     for (const t of trees) {
+      // A broken cactus's stump is too small to see from this far.
+      if (t.cut !== undefined) continue;
       const kind = kindOf(t);
       const list = byKind.get(kind);
       if (list) list.push(t);

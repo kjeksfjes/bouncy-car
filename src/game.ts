@@ -30,6 +30,7 @@ import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspec
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
 import { TerrainField } from './world/terrainField';
 import { Boulders } from './world/boulders';
+import { CactusBreaks } from './world/cactusBreaks';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
@@ -161,6 +162,8 @@ export class Game {
   private readonly trees: TreeLayout;
   private readonly rocks: RockLayout;
   private readonly boulders: Boulders;
+  /** Cacti giving to a knock and breaking under a hard hit. */
+  private readonly cacti: CactusBreaks;
   private readonly clods: Clods;
   /** Rooks, that burst out of rookery trees when a car hits one. */
   private readonly birds: Birds;
@@ -249,6 +252,9 @@ export class Game {
       this.juice.uproot(at, velocity, radius, ground);
       this.clods.burst(at, velocity, radius, ground);
     }, this.audio);
+    this.cacti = new CactusBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
+      this.juice.uproot(at, velocity, radius, 'sand');
+    });
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
@@ -511,12 +517,13 @@ export class Game {
       for (const car of cars) car.step(PHYSICS_STEP, controls.get(car)!);
       this.world.step(this.events);
       this.events.drainContactForceEvents((e) => {
-        // A boulder knocked loose takes its share of the hit (see Boulders).
-        const force = this.boulders.contact(e);
+        // A boulder knocked loose or a cactus broken takes its share of the hit (see Boulders, CactusBreaks).
+        const force = this.cacti.contact(e, this.boulders.contact(e));
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
       this.boulders.afterStep();
+      this.cacti.afterStep();
       this.debris.afterStep();
       this.accumulator -= PHYSICS_STEP;
     }
@@ -541,6 +548,7 @@ export class Game {
     }
     this.view.update(this.stage.camera, this.stage.viewDistance);
     this.debris.update(gt, pos, this.view, alpha);
+    this.cacti.update(gt);
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);

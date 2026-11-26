@@ -6,7 +6,7 @@ import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
 import { OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
-import { buildCactus, CACTUS_PLANS } from './cactus';
+import { buildCactus, CACTUS_PLANS, cactusStump } from './cactus';
 import type { EnvGrid } from './environment';
 
 export const COLORS = {
@@ -504,6 +504,15 @@ export interface ChunkProps {
   dispose(): void;
 }
 
+/** A whole cactus standing in a loaded chunk: drawn as instance `index` of `mesh`, posed by `matrix` (see CactusBreaks). */
+export interface StandingCactus {
+  tree: Tree;
+  mesh: THREE.InstancedMesh;
+  index: number;
+  matrix: THREE.Matrix4;
+  collider: RAPIER.Collider;
+}
+
 /** Scatters trees over terrain chunks, with fixed trunk colliders. */
 export class PropScatter {
   private readonly oak = buildOak();
@@ -517,6 +526,10 @@ export class PropScatter {
     oak: this.oak.crown,
     ...cacti(false),
   };
+  /** The whole cacti in the loaded chunks, by collider handle (see CactusBreaks). */
+  readonly cacti = new Map<number, StandingCactus>();
+  /** Broken cacti's stumps, by shape and height. */
+  private readonly stumps = new Map<string, THREE.BufferGeometry>();
   /** A tree that hides the car thins its leaves, so it doesn't hide it (see cutSightLine). */
   private readonly material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -540,6 +553,7 @@ export class PropScatter {
 
     const matrices = new Map<TreeKind, THREE.Matrix4[]>();
     const objects: THREE.Object3D[] = [];
+    const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider }[] = [];
     // Cells don't align with chunk edges (64 / 9), so scan one extra and keep what falls inside.
     for (let gz = 0; gz <= size / TREE_CELL; gz++) {
       for (let gx = 0; gx <= size / TREE_CELL; gx++) {
@@ -548,19 +562,26 @@ export class PropScatter {
 
         q.setFromAxisAngle(up, t.yaw);
         const kind = kindOf(t);
-        if (!matrices.has(kind)) matrices.set(kind, []);
-        matrices.get(kind)!.push(new THREE.Matrix4().compose(p.set(t.x, t.y, t.z), q, s.setScalar(t.scale)));
+        const matrix = new THREE.Matrix4().compose(p.set(t.x, t.y, t.z), q, s.setScalar(t.scale));
+        // A broken cactus's stump (rare: drawn on its own).
+        if (t.cut !== undefined) objects.push(this.stump(t, matrix));
+        else {
+          if (!matrices.has(kind)) matrices.set(kind, []);
+          matrices.get(kind)!.push(matrix);
+        }
         if (t.oak) objects.push(this.drapedFoot(t));
-        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? CACTUS_PLANS[t.shape].height / 2 : SPECIES[t.species].halfHeight) * t.scale;
-        this.world.createCollider(
+        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? (t.cut ?? CACTUS_PLANS[t.shape].height) / 2 : SPECIES[t.species].halfHeight) * t.scale;
+        const collider = this.world.createCollider(
           // Slippery bark (averaged with the car body's 0.2): a car pressed against a trunk slides
           // off it instead of hanging there.
           RAPIER.ColliderDesc.cylinder(halfHeight, t.radius).setTranslation(t.x, t.y + halfHeight, t.z).setFriction(TRUNK_FRICTION),
           body,
         );
+        if (t.species === 'cactus' && t.cut === undefined) cacti.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, collider });
       }
     }
 
+    const meshes = new Map<TreeKind, THREE.InstancedMesh>();
     for (const [kind, list] of matrices) {
       const mesh = new THREE.InstancedMesh(this.geometries[kind], this.material, list.length);
       list.forEach((mat, i) => mesh.setMatrixAt(i, mat));
@@ -568,6 +589,10 @@ export class PropScatter {
       mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
       objects.push(mesh);
+      meshes.set(kind, mesh);
+    }
+    for (const c of cacti) {
+      this.cacti.set(c.collider.handle, { tree: c.tree, mesh: meshes.get(c.kind)!, index: c.index, matrix: matrices.get(c.kind)![c.index], collider: c.collider });
     }
     objects.forEach((o) => sightBlockers.add(o));
 
@@ -575,13 +600,30 @@ export class PropScatter {
       objects,
       // Tree geometry and the material are shared across chunks; the instance buffers and the oaks'
       // draped feet are the chunk's own.
-      dispose: () =>
+      dispose: () => {
+        for (const c of cacti) this.cacti.delete(c.collider.handle);
         objects.forEach((o) => {
           sightBlockers.delete(o);
           if (o instanceof THREE.InstancedMesh) o.dispose();
-          else (o as THREE.Mesh).geometry.dispose();
-        }),
+          // Stumps share their geometry (see stump).
+          else if (!o.userData.stump) (o as THREE.Mesh).geometry.dispose();
+        });
+      },
     };
+  }
+
+  /** A broken cactus's stump, posed by `matrix` (see TreeLayout.fell). */
+  private stump(t: Tree, matrix: THREE.Matrix4): THREE.Mesh {
+    const key = `${t.shape}:${t.cut}`;
+    let geometry = this.stumps.get(key);
+    if (!geometry) this.stumps.set(key, (geometry = mergeTree([cactusStump(t.shape, t.cut!)])));
+    const mesh = new THREE.Mesh(geometry, this.material);
+    mesh.matrixAutoUpdate = false;
+    mesh.matrix.copy(matrix);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.stump = true;
+    return mesh;
   }
 
   /**

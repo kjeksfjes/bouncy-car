@@ -40,7 +40,8 @@ export class Terrain {
     flatShading: true,
     roughness: 0.95,
   });
-  private readonly props: PropScatter;
+  /** The trees on the loaded chunks (the standing cacti among them: see CactusBreaks). */
+  readonly props: PropScatter;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
   private inspectMode: InspectMode | null = null;
@@ -282,6 +283,18 @@ export class Terrain {
         this.stale.delete(k);
       }
     }
+  }
+
+  /** Builds the loaded chunk under (x, z) afresh (a tree there changed: see TreeLayout.fell). */
+  rebuildAt(x: number, z: number): void {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const k = key(cx, cz);
+    const old = this.chunks.get(k);
+    if (!old) return;
+    this.chunks.set(k, this.build(cx, cz));
+    this.dispose(old);
+    this.stale.delete(k);
   }
 
   /** The drawn ground's height at (x, z), imprints included (see meshHeight), for things laid on it. */
