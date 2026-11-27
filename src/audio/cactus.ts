@@ -16,7 +16,8 @@
  *   few scratches in `band` Hz over `spread` s, `count` light .. full).
  * - `snap`: `crack` (the instant the skin and ribs give), `ribs` (that many more rib cracks over
  *   `spread` s), `tear` (fibres parting: `rate` a second at first, halving every `halfLife` s;
- *   longer for a harder break), `squelch` (the wet flesh) and `weight`.
+ *   longer for a harder break), `squelch` (the wet flesh) and `weight`. By ear: the tear and the squelch only a
+ *   dash under the rest (any more, and it splashes).
  * - `land`: on firm ground or a cactus, `thud`, `slap` and `grains` (spines, on a cactus). On sand
  *   (`sand`), which gives way under it: a muffled thud (`low` and `body`, nothing above their `low`
  *   Hz: like a heavy bag dropped in sand), a firmer one over it (`firm`), and the sand packing
@@ -36,8 +37,8 @@ export const CACTUS_SOUND = {
   snap: {
     crack: { f: 1500, q: 0.9, attack: 0.0005, decay: 0.03, level: 1 },
     ribs: { band: [350, 900], q: 10, decay: 0.06, level: 0.6, count: [1, 4], spread: [0.04, 0.12] },
-    tear: { band: [700, 3500], q: 3, decay: [0.008, 0.03], level: 0.5, rate: 140, halfLife: [0.06, 0.13] },
-    squelch: { f: 1100, to: 380, q: 3, attack: 0.01, decay: 0.2, level: 0.5 },
+    tear: { band: [700, 3500], q: 3, decay: [0.008, 0.03], level: 0.07, rate: 140, halfLife: [0.06, 0.13] },
+    squelch: { f: 900, to: 550, q: 1.8, attack: 0.01, decay: 0.12, level: 0.04 },
     weight: { f: 160, to: 115, q: 0.9, attack: 0.006, decay: 0.25, level: 0.9 },
   },
   land: {
