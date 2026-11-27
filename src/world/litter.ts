@@ -54,9 +54,9 @@ type BitKind = 'twig' | 'cone' | 'snow';
 
 /** What a tree drops, by what it is (a snowy spruce's snow by its load: see Litter.shake). */
 type DropKind = 'broadleaf' | 'oak' | 'pine' | 'spruce' | 'spruceSnowy';
-/** What `t` drops when shaken: none from a cactus, which has nothing loose. */
+/** What `t` drops when shaken: none from a cactus or a dead tree, which have nothing loose. */
 const dropKind = (t: Tree): DropKind | null =>
-  t.oak ? 'oak' : t.species === 'cactus' ? null : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.species;
+  t.oak ? 'oak' : t.species === 'cactus' || t.species === 'dead' ? null : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.species;
 
 /**
  * What a tree drops when shaken through and through (a scale-1 tree; see Litter.shake), its crown

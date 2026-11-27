@@ -61,7 +61,7 @@ export const CACTUS_SOUND = {
   lowCut: 100,
 };
 
-interface Band {
+export interface Band {
   f: number;
   to?: number;
   q: number;
@@ -138,29 +138,29 @@ function lowPass(data: Float32Array, cutoff: number, rate: number): void {
 }
 
 /** A thicker trunk sounds a little deeper: by size against a typical 0.45 m, kept within 0.75..1.3. */
-function sizePitch(size: number): number {
+export function sizePitch(size: number): number {
   return Math.min(1.3, Math.max(0.75, Math.sqrt(0.45 / Math.max(0.1, size)))) * vary();
 }
 
 /** Each hit lands a little differently. */
-function vary(): number {
+export function vary(): number {
   return 0.9 + Math.random() * 0.2;
 }
 
-function scaled(b: Band, by: number): Band {
+export function scaled(b: Band, by: number): Band {
   return { ...b, f: b.f * by, to: b.to === undefined ? undefined : b.to * by };
 }
 
-function lerp([lo, hi]: readonly [number, number] | readonly number[], k: number): number {
+export function lerp([lo, hi]: readonly [number, number] | readonly number[], k: number): number {
   return lo + (hi - lo) * Math.min(1, Math.max(0, k));
 }
 
-function between([lo, hi]: readonly number[]): number {
+export function between([lo, hi]: readonly number[]): number {
   return lo * (hi / lo) ** Math.random();
 }
 
-/** One sound rendered into a buffer, layer by layer. */
-class Render {
+/** One sound rendered into a buffer, layer by layer (also the dead trees': see deadWood.ts). */
+export class Render {
   private readonly rate: number;
   private readonly data: Float32Array<ArrayBuffer>;
 

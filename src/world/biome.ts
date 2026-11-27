@@ -115,6 +115,24 @@ const BIOME = {
   steppeStart: 10_000,
   desertStart: 11_000,
   treesGone: 700,
+  /**
+   * Closed woods (great forests too) end over the last `woodsGone` m before the steppe: out on it
+   * only groups and lone trees stand, dying out (see treesLeft).
+   */
+  woodsGone: 500,
+  /**
+   * Dead trees (see deadTrees): the chance a 6 m cell holds one through the steppe (full from
+   * `deadFrom` m into it), and in the desert, where the odd one lingers over its first `deadLinger` m.
+   */
+  deadChance: 0.004,
+  deadFrom: 300,
+  deadDesert: 0.0008,
+  deadLinger: 1500,
+  /**
+   * The grass yellows ahead of the sand: from `yellow[0]` m before the steppe to straw all over
+   * `yellow[1]` m into it, so it reads yellow before the sand takes it.
+   */
+  yellow: [300, 400] as const,
   /** Sand patches through the steppe: noise scale (m), and how much hollows, lee sides and ridges shift where sand lies. */
   sandPatchScale: 70,
   sandHollow: 0.35,
@@ -273,8 +291,8 @@ export const GROUND = {
   /** Grass in moist ground, and on dry, sunny ground. */
   grassLush: new THREE.Color('#5a8e3e'),
   grassParched: new THREE.Color('#9ea05c'),
-  /** Steppe grass, yellowed and thin. */
-  grassSteppe: new THREE.Color('#b8a868'),
+  /** Steppe grass, yellowed to straw. */
+  grassSteppe: new THREE.Color('#c9b458'),
   /** Desert sand: a paler and a redder ochre the tone drifts between (see SAND). */
   sandPale: new THREE.Color('#eba55c'),
   sandRed: new THREE.Color('#dd8644'),
@@ -538,6 +556,32 @@ export class Biome {
     return smoothstep(BIOME.steppeStart, BIOME.desertStart, this.distance(z));
   }
 
+  /** How yellow the grass is here: 0 down to just before the steppe, 1 (straw) a little into it (see BIOME.yellow). */
+  parched(z: number): number {
+    const B = BIOME;
+    return smoothstep(B.steppeStart - B.yellow[0], B.steppeStart + B.yellow[1], this.distance(z));
+  }
+
+  /**
+   * The chance a tree cell holds a dead tree here (see BIOME.deadChance): none above the steppe,
+   * scattered through it as the living trees die out, the odd one lingering into the desert.
+   */
+  deadTrees(z: number): number {
+    const B = BIOME;
+    const d = this.distance(z);
+    if (d <= B.steppeStart) return 0;
+    const desert = smoothstep(B.desertStart - 200, B.desertStart + 200, d);
+    const steppe = smoothstep(B.steppeStart, B.steppeStart + B.deadFrom, d) * (1 - desert);
+    const linger = desert * (1 - smoothstep(B.desertStart, B.desertStart + B.deadLinger, d));
+    return B.deadChance * steppe + B.deadDesert * linger;
+  }
+
+  /** How much of the grassland's closed woods still grow here: 1 .. 0 at the steppe's start (see BIOME.woodsGone). */
+  woodsLeft(z: number): number {
+    const B = BIOME;
+    return 1 - smoothstep(B.steppeStart - B.woodsGone, B.steppeStart, this.distance(z));
+  }
+
   /** How much of the usual tree stand still grows here: 1 down to the steppe, dying out to 0 over BIOME.treesGone. */
   treesLeft(z: number): number {
     return 1 - smoothstep(BIOME.steppeStart, BIOME.steppeStart + BIOME.treesGone, this.distance(z));
@@ -626,8 +670,10 @@ export class Biome {
     const mature = smoothstep(to, to + B.matureSpan, n);
     // A great forest's old trees stand as close as its young ones: no gaps kept open there.
     const thinning = B.oldThinning * (1 - this.greatForest(x, z));
-    const wood = density * B.copseDensity * smoothstep(from, to, n) * (1 - thinning * mature);
-    const fringe = n > from - B.fringe && n <= from ? density * B.fringeDensity : 0;
+    // Toward the steppe the woods end; groups and lone trees stand on.
+    const left = this.woodsLeft(z);
+    const wood = density * B.copseDensity * smoothstep(from, to, n) * (1 - thinning * mature) * left;
+    const fringe = n > from - B.fringe && n <= from ? density * B.fringeDensity * left : 0;
     // Groups at full density whatever the kind: thinned out, they'd mostly come out as single trees.
     const groupMask = smoothstep(B.groupMaskFrom, B.groupMaskFrom + 0.05, this.copse(x / B.groupMaskScale - 41.9, z / B.groupMaskScale + 88.1));
     const group = B.groupDensity * groupMask * smoothstep(B.groupFrom - shift, B.groupTo - shift, this.copse(x / B.groupScale + 71.3, z / B.groupScale - 19.7));
@@ -645,7 +691,7 @@ export class Biome {
    * else 0: where shrubs gather.
    */
   woodEdge(x: number, z: number, env: EnvSample, band: number): number {
-    if (this.grassland(z) < 0.5 || this.treesLeft(z) < 0.5) return 0;
+    if (this.grassland(z) < 0.5 || this.woodsLeft(z) < 0.5) return 0;
     const B = BIOME;
     const from = B.copseFrom + this.woodsShift(x, z, env) - SUITABILITY.shift * treeSuitability(env, this.areaKind(x, z, env));
     const n = this.copse(x / B.copseScale, z / B.copseScale);
@@ -745,8 +791,8 @@ export class Biome {
         _bare.lerp(GROUND.grassLush, green * smoothstep(C.lushFrom, C.lushTo, env.moisture));
         const sunny = smoothstep(C.sunnyFrom, C.sunnyTo, env.exposure);
         _bare.lerp(GROUND.grassParched, C.parchedMax * green * sunny * smoothstep(C.parchedFrom, C.parchedTo, env.moisture));
-        // Toward the desert the grass yellows, and sand takes over.
-        _bare.lerp(GROUND.grassSteppe, this.dryness(z));
+        // Toward the desert the grass yellows, and then sand takes over.
+        _bare.lerp(GROUND.grassSteppe, this.parched(z));
         const sand = this.sandCover(x, z, normal, env);
         if (sand > 0) _bare.lerp(this.sandColour(x, z, _sand), sand);
       }

@@ -4,7 +4,7 @@ import { PHYSICS_STEP } from '../constants';
 import type { CactusLanding } from '../audio/cactus';
 import { armHalves, breaksClear, CACTUS_PLANS, cactusPieces, lowestArm, type CactusPiece, type PiecePart, type TrunkBreak } from './cactus';
 import type { Debris } from './debris';
-import type { StandingCactus } from './props';
+import { Sways } from './sway';
 import type { Terrain } from './terrain';
 import type { Tree, TreeLayout } from './trees';
 
@@ -120,22 +120,10 @@ interface Again {
   hard: number;
 }
 
-/** A cactus leaning from a knock and springing back (see BREAK.sway): its lean toward x and z (rad) and how fast it changes. */
-interface Swaying {
-  cactus: StandingCactus;
-  lean: THREE.Vector2;
-  rate: THREE.Vector2;
-}
-
 const UP = new THREE.Vector3(0, 1, 0);
 const _f = new THREE.Vector3();
 const _v = new THREE.Vector3();
-const _axis = new THREE.Vector3();
-const _q = new THREE.Quaternion();
-const _yaw = new THREE.Quaternion();
 const _p = new THREE.Vector3();
-const _s = new THREE.Vector3();
-const _m = new THREE.Matrix4();
 /** To the cm: a stump's break is a key for its drawn geometry (see PropScatter.stump). */
 const round = (n: number) => Math.round(n * 100) / 100;
 /** How hard a hit closing on a cactus's trunk (or arm) `radius` m thick must be to break it (m/s; see BREAK). */
@@ -158,7 +146,7 @@ export class CactusBreaks {
   private readonly again = new Map<number, Again>();
   /** The cars' velocities before this step, by body handle (see beforeStep). */
   private readonly before = new Map<number, RAPIER.Vector>();
-  private readonly swaying = new Map<number, Swaying>();
+  private readonly sways: Sways;
   /** Each standing cactus's (or stump's) last knock heard (physics step), by trunk collider handle. */
   private readonly knocked = new Map<number, number>();
   /** The broken cacti's pieces, by collider handle, and each once. */
@@ -182,7 +170,9 @@ export class CactusBreaks {
     private readonly debris: Debris,
     private readonly onBreak: (at: THREE.Vector3, velocity: THREE.Vector3, radius: number) => void,
     private readonly sounds: CactusSounds,
-  ) {}
+  ) {
+    this.sways = new Sways(BREAK.sway, (key) => this.terrain.props.cacti.get(key));
+  }
 
   /**
    * Reads a contact-force event: a cactus or stump hit hard enough breaks (queued, see afterStep),
@@ -242,7 +232,7 @@ export class CactusBreaks {
     // A stump too short to break where its torn edges keep apart only takes the knock.
     const breaks = closing < tough ? null : upper ? this.stumpBreak(t, upper, cut, hard, dir) : this.breaks(t, cut, hard, dir);
     if (!breaks) {
-      if (cactus) this.give(cactus, dir, closing);
+      if (cactus) this.sways.give(cactus.collider.handle, cactus, dir, closing, plan.height * s);
       this.knock(key, t, closing, tough, hitY * s + t.y);
       return force;
     }
@@ -460,49 +450,7 @@ export class CactusBreaks {
 
   /** Leans the knocked cacti and springs them back (see BREAK.sway). */
   update(dt: number): void {
-    const S = BREAK.sway;
-    const w = 2 * Math.PI * S.hz;
-    for (const [handle, sw] of this.swaying) {
-      const c = sw.cactus;
-      // Its chunk went (or it broke): forget it.
-      if (this.terrain.props.cacti.get(handle) !== c) {
-        this.swaying.delete(handle);
-        continue;
-      }
-      // A damped spring, stepped semi-implicitly.
-      sw.rate.addScaledVector(sw.lean, -w * w * dt).multiplyScalar(Math.max(0, 1 - 2 * S.damping * w * dt));
-      sw.lean.addScaledVector(sw.rate, dt);
-      if (sw.lean.length() > S.max) sw.lean.setLength(S.max);
-      const settled = sw.lean.lengthSq() < 1e-6 && sw.rate.lengthSq() < 1e-6;
-      if (settled) sw.lean.set(0, 0);
-      this.pose(c, sw.lean);
-      if (settled) this.swaying.delete(handle);
-    }
-  }
-
-  /** A knock on `cactus` toward `dir`, closing on it at `speed` m/s: it gives. */
-  private give(cactus: StandingCactus, dir: THREE.Vector3, speed: number): void {
-    const S = BREAK.sway;
-    const t = cactus.tree;
-    const kick = (S.kick * speed) / ((CACTUS_PLANS[t.shape].height * t.scale) / 2);
-    let sw = this.swaying.get(cactus.collider.handle);
-    if (!sw) this.swaying.set(cactus.collider.handle, (sw = { cactus, lean: new THREE.Vector2(), rate: new THREE.Vector2() }));
-    // Pressed on, it leans no faster than the push gives it (a car leaning on it doesn't wind it up).
-    const along = sw.rate.x * dir.x + sw.rate.y * dir.z;
-    if (along < kick) sw.rate.add(new THREE.Vector2(dir.x, dir.z).multiplyScalar(kick - Math.max(0, along)));
-  }
-
-  /** Draws `cactus` leaning by `lean` (rad toward x and z), pivoting at its foot. */
-  private pose(cactus: StandingCactus, lean: THREE.Vector2): void {
-    cactus.matrix.decompose(_p, _yaw, _s);
-    const angle = lean.length();
-    if (angle > 1e-6) {
-      // Its top toward the lean: about the level axis across it.
-      _axis.set(lean.y, 0, -lean.x).normalize();
-      _q.setFromAxisAngle(_axis, angle).multiply(_yaw);
-    } else _q.copy(_yaw);
-    cactus.mesh.setMatrixAt(cactus.index, _m.compose(_p, _q, _s));
-    cactus.mesh.instanceMatrix.needsUpdate = true;
+    this.sways.update(dt);
   }
 
   /** Breaks a cactus or a stump: it falls for good to a (lower) stump (see TreeLayout.fell) and its pieces topple away from the hit. */

@@ -5,7 +5,7 @@ import { createNoise3D } from 'simplex-noise';
 import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
-import { OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
+import { DEAD_TREE, OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
 import { buildCactus, CACTUS_PLANS, cactusArms, cactusStump } from './cactus';
 import type { EnvGrid } from './environment';
 
@@ -244,6 +244,201 @@ function buildBroadleaf(): THREE.BufferGeometry {
   return mergeTree(parts);
 }
 
+/**
+ * A dead tree's weathered wood: silver-grey where it faces up or to the sun, darker beneath; and
+ * the paler raw wood where it has snapped (see deadTreeModel).
+ */
+const DEAD_WOOD = {
+  light: new THREE.Color('#9b9282'),
+  dark: new THREE.Color('#6b6356'),
+  raw: new THREE.Color('#c9b08a'),
+  rawDark: new THREE.Color('#a38a64'),
+};
+
+/** How high (m, at scale 1) a dead tree's trunk snaps (see deadTreeModel, DeadTreeBreaks). */
+export const DEAD_SNAP = 0.8;
+
+/** A straight stretch of a dead tree's wood, as it collides once loose: a cylinder `radius` thick from `from` to `to` (scale 1, the tree's own frame). */
+export interface WoodSegment {
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  radius: number;
+}
+
+/** A part of a dead tree (see deadTreeModel): what it looks like, what it collides as loose, its middle, and its volume (m³), all at scale 1 in the tree's own frame. */
+export interface DeadTreePart {
+  geometry: THREE.BufferGeometry;
+  segments: WoodSegment[];
+  centre: THREE.Vector3;
+  volume: number;
+}
+
+/**
+ * A dead tree, ≈5.3 m tall, in the parts it can break into: the stump below DEAD_SNAP; the trunk
+ * above it in `sections` (the lowest with the low limb broken off short, its foot raw and
+ * splintered where it snapped), which a hard hit breaks apart at the `joints` between them (each
+ * joint's raw, splintered `lower` end, on the section below, and `upper` end, on the one above);
+ * and three forking `limbs` that can come off on their own, each growing from section `limbOn[k]`.
+ * Standing, it's one bare, leaning, twisting tree: `trunk` and the limbs it still has (see
+ * deadTreeStanding).
+ */
+export interface DeadTreeModel {
+  /** Standing: its whole trunk (with the short low limb), without the limbs that can come off. */
+  trunk: THREE.BufferGeometry;
+  stump: DeadTreePart;
+  sections: DeadTreePart[];
+  joints: { lower: THREE.BufferGeometry; upper: THREE.BufferGeometry }[];
+  limbs: DeadTreePart[];
+  limbOn: number[];
+}
+
+let deadModel: DeadTreeModel | undefined;
+
+export function deadTreeModel(): DeadTreeModel {
+  if (deadModel) return deadModel;
+  const random = mulberry32(9301);
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  // Each bough gnarls by its own stream, so a limb looks the same standing as broken off.
+  let next = 0;
+  const S = DEAD_SNAP;
+  const part = () => ({ parts: [] as THREE.BufferGeometry[], segments: [] as WoodSegment[] });
+  const wood = (into: ReturnType<typeof part>, points: THREE.Vector3[], radii: number[], sides: number, raw?: (centroid: THREE.Vector3) => boolean, seed = 9400 + next++) => {
+    const g = bough(points, radii, sides, mulberry32(seed), 0.14);
+    paintFaces(g, (c, n) => (raw?.(c) ? (n.y > 0 ? DEAD_WOOD.raw : DEAD_WOOD.rawDark) : n.y > 0.3 || n.x + n.z > 0.8 ? DEAD_WOOD.light : DEAD_WOOD.dark));
+    into.parts.push(g);
+    for (let k = 1; k < points.length; k++) into.segments.push({ from: points[k - 1], to: points[k], radius: (radii[k - 1] + radii[k]) / 2 });
+  };
+  const foot = V(0.03, S, 0.03);
+  const r = 0.27;
+  // The stump, from under the ground (it stays rooted on a slope) up to the snap, its blunt top raw.
+  const stump = part();
+  wood(stump, [V(0, -0.5, 0), foot], [0.3, r], 7, (c) => c.y > S - 0.005);
+  stump.parts.push(splinters(foot, r, 1, random));
+  // The trunk above, up to its weathered top, in sections that a hard hit breaks apart; the lowest
+  // with its foot closed with raw wood and splintered, and its low limb, broken off short.
+  const joint = [V(0.3, 2.4, -0.1), V(0.45, 4.2, 0.1)];
+  const jointRadius = [0.2, 0.1];
+  const sections = [part(), part(), part()];
+  wood(sections[0], [foot, V(0.05, 1.2, 0.05), joint[0]], [r, 0.26, jointRadius[0]], 7);
+  sections[0].parts.push(woodCap(foot, r * 0.97, -1), splinters(foot, r, -1, random));
+  wood(sections[0], [V(0.1, 1.4, 0.05), V(-0.5, 1.7, 0.35)], [0.08, 0.06], 5, undefined, 9490);
+  wood(sections[1], [joint[0], V(0.25, 3.4, 0.15), joint[1]], [jointRadius[0], 0.15, jointRadius[1]], 7);
+  wood(sections[2], [joint[1], V(0.35, 4.9, 0.3), V(0.5, 5.3, 0.2)], [jointRadius[1], 0.07, 0.03], 6);
+  const joints = joint.map((at, j) => ({
+    lower: mergeTree([splinters(at, jointRadius[j], 1, random)]),
+    upper: mergeTree([woodCap(at, jointRadius[j] * 0.97, -1), splinters(at, jointRadius[j], -1, random)]),
+  }));
+  // Limbs forking out and up, each with a twig.
+  const limbs = [part(), part(), part()];
+  const limb = (into: ReturnType<typeof part>, k: number, n: number) => {
+    const L = DEAD_LIMBS[k][n];
+    wood(into, L.points.map(([x, y, z]) => V(x, y, z)), L.radii, L.sides, undefined, 9500 + k * 10 + n);
+  };
+  for (let k = 0; k < DEAD_LIMBS.length; k++) for (let n = 0; n < DEAD_LIMBS[k].length; n++) limb(limbs[k], k, n);
+  // Standing: one unbroken trunk up from under the ground, and its short low limb.
+  const whole = part();
+  wood(whole, [V(0, -0.5, 0), V(0.05, 1.2, 0.05), V(0.3, 2.4, -0.1), V(0.25, 3.4, 0.15), V(0.45, 4.2, 0.1), V(0.35, 4.9, 0.3), V(0.5, 5.3, 0.2)], [0.3, 0.26, 0.2, 0.15, 0.1, 0.07, 0.03], 7);
+  wood(whole, [V(0.1, 1.4, 0.05), V(-0.5, 1.7, 0.35)], [0.08, 0.06], 5, undefined, 9490);
+  const finish = (p: ReturnType<typeof part>): DeadTreePart => {
+    const centre = new THREE.Vector3();
+    let volume = 0;
+    for (const g of p.segments) {
+      const v = Math.PI * g.radius ** 2 * g.from.distanceTo(g.to);
+      centre.addScaledVector(_mid.addVectors(g.from, g.to).multiplyScalar(0.5), v);
+      volume += v;
+    }
+    return { geometry: mergeTree(p.parts), segments: p.segments, centre: centre.divideScalar(volume), volume };
+  };
+  // Each limb grows from the section its base is on.
+  const limbOn = DEAD_LIMBS.map((l) => (l[0].points[0][1] < joint[0].y ? 0 : l[0].points[0][1] < joint[1].y ? 1 : 2));
+  deadModel = { trunk: mergeTree(whole.parts), stump: finish(stump), sections: sections.map(finish), joints, limbs: limbs.map(finish), limbOn };
+  return deadModel;
+}
+
+const _mid = new THREE.Vector3();
+
+/** A dead tree standing, without the limbs it has lost (bit k: limb k; see deadTreeModel). */
+function deadTreeStanding(lost: number): THREE.BufferGeometry {
+  const m = deadTreeModel();
+  return mergeTree([m.trunk.clone(), ...m.limbs.filter((_, k) => !(lost & (1 << k))).map((l) => l.geometry.clone())]);
+}
+
+/** Dead trees that have lost limbs, by kind (see kindOf): drawn without them, or as `far` (their far stand-in). */
+function deadLess(far?: THREE.BufferGeometry): Record<`deadLess${number}`, THREE.BufferGeometry> {
+  const masks = Array.from({ length: (1 << DEAD_LIMBS.length) - 1 }, (_, i) => i + 1);
+  return Object.fromEntries(masks.map((lost) => [`deadLess${lost}`, far ? far.clone() : deadTreeStanding(lost)]));
+}
+
+/** A dead tree's limbs that can come off (see deadTreeModel): each a bough and its twig, at scale 1 in the tree's own frame. */
+const DEAD_LIMBS: { points: [number, number, number][]; radii: number[]; sides: number }[][] = [
+  [
+    { points: [[0.15, 2, 0], [0.9, 2.6, 0.3], [1.6, 3.4, 0.5], [1.9, 4, 0.4]], radii: [0.12, 0.09, 0.06, 0.03], sides: 5 },
+    { points: [[1.6, 3.4, 0.5], [1.5, 4.1, 1], [1.7, 4.6, 1.3]], radii: [0.05, 0.035, 0.02], sides: 4 },
+  ],
+  [
+    { points: [[0.28, 2.6, -0.05], [-0.4, 3.2, -0.5], [-1.1, 3.9, -0.8], [-1.3, 4.6, -0.7]], radii: [0.11, 0.08, 0.05, 0.03], sides: 5 },
+    { points: [[-0.4, 3.2, -0.5], [-0.6, 3.9, -0.1], [-0.5, 4.4, 0.1]], radii: [0.045, 0.03, 0.02], sides: 4 },
+  ],
+  [{ points: [[0.3, 3.3, 0.12], [0.6, 3.9, -0.6], [0.9, 4.5, -1]], radii: [0.08, 0.05, 0.03], sides: 5 }],
+];
+
+/** A triangle `a`, `b`, `c` into `out`, wound to face away from `inside`. */
+function outwardTri(out: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, inside: THREE.Vector3): void {
+  const n = _e1.subVectors(b, a).cross(_e2.subVectors(c, a));
+  const centroid = _e3.addVectors(a, b).add(c).divideScalar(3).sub(inside);
+  const [p, q] = n.dot(centroid) >= 0 ? [b, c] : [c, b];
+  out.push(a.x, a.y, a.z, p.x, p.y, p.z, q.x, q.y, q.z);
+}
+const _e1 = new THREE.Vector3();
+const _e2 = new THREE.Vector3();
+const _e3 = new THREE.Vector3();
+
+/** A disc of raw wood `radius` across round `centre`, facing up (`dir` 1) or down (−1): where a trunk snapped. */
+function woodCap(centre: THREE.Vector3, radius: number, dir: 1 | -1): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const sides = 7;
+  const inside = centre.clone().add(new THREE.Vector3(0, -dir, 0));
+  for (let k = 0; k < sides; k++) {
+    const a0 = (k / sides) * Math.PI * 2;
+    const a1 = ((k + 1) / sides) * Math.PI * 2;
+    const p0 = centre.clone().add(new THREE.Vector3(Math.cos(a0) * radius, 0, Math.sin(a0) * radius));
+    const p1 = centre.clone().add(new THREE.Vector3(Math.cos(a1) * radius, 0, Math.sin(a1) * radius));
+    outwardTri(positions, centre, p0, p1, inside);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  paintFaces(g, () => DEAD_WOOD.raw);
+  return g;
+}
+
+/**
+ * Splinters of raw wood round a snapped trunk's rim (`radius` round `centre`), standing up (`dir`
+ * 1, a stump's) or hanging down (−1, the piece above's): thin, uneven spikes, a few a little in
+ * from the bark.
+ */
+function splinters(centre: THREE.Vector3, radius: number, dir: 1 | -1, random: () => number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const count = 9;
+  for (let k = 0; k < count; k++) {
+    const a = ((k + random() * 0.6) / count) * Math.PI * 2;
+    const w = 0.22 + random() * 0.15;
+    const out = (angle: number, share: number, rise = 0) =>
+      centre.clone().add(new THREE.Vector3(Math.cos(angle) * radius * share, dir * rise, Math.sin(angle) * radius * share));
+    const rimA = out(a - w / 2, 1);
+    const rimB = out(a + w / 2, 1);
+    const inner = out(a, 0.55);
+    const tip = out(a + (random() - 0.5) * w, 0.8 + random() * 0.15, 0.04 + random() * 0.16);
+    const middle = rimA.clone().add(rimB).add(inner).add(tip).multiplyScalar(0.25);
+    outwardTri(positions, rimA, rimB, tip, middle);
+    outwardTri(positions, rimB, inner, tip, middle);
+    outwardTri(positions, inner, rimA, tip, middle);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  paintFaces(g, (_, n) => (n.y * dir > 0.2 ? DEAD_WOOD.raw : DEAD_WOOD.rawDark));
+  return g;
+}
+
 /** A tapering branch (or trunk) from `from` to `to`, `r0` thick at its base and `r1` at its tip. */
 function limb(from: THREE.Vector3, to: THREE.Vector3, r0: number, r1: number, color: THREE.Color): THREE.BufferGeometry {
   const dir = to.clone().sub(from);
@@ -452,10 +647,11 @@ function buildOak(): { crown: THREE.BufferGeometry; foot: THREE.BufferGeometry }
 }
 
 /** The tree meshes: one geometry per kind of tree (spruce bare and under each snow load), and the landmark oak. */
-export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'oak' | `cactus${number}`;
+export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'oak' | 'dead' | 'deadStump' | `deadLess${number}` | `cactus${number}`;
 export const kindOf = (t: Tree): TreeKind => {
   if (t.oak) return 'oak';
   if (t.species === 'cactus') return `cactus${t.shape}`;
+  if (t.species === 'dead') return t.snapped ? 'deadStump' : t.lost ? `deadLess${t.lost}` : 'dead';
   if (t.species !== 'spruce') return t.species;
   return t.snow > 0 ? SNOW_LOADS.find((l) => t.snow <= l.upTo)!.kind : 'spruce';
 };
@@ -478,6 +674,11 @@ export function buildFarTrees(): Record<TreeKind, THREE.BufferGeometry> {
     paintFaces(cone, (c, n) => (load && c.y > load.farFrom && n.y > 0 ? COLORS.snow : COLORS.needles));
     return mergeTree([cone]);
   };
+  const farDead = mergeTree([
+    limb(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0.4, 4.6, 0.1), 0.28, 0.1, DEAD_WOOD.light),
+    limb(new THREE.Vector3(0.2, 2.2, 0), new THREE.Vector3(1.8, 4, 0.4), 0.11, 0.04, DEAD_WOOD.light),
+    limb(new THREE.Vector3(0.3, 2.7, 0), new THREE.Vector3(-1.2, 4.4, -0.7), 0.1, 0.04, DEAD_WOOD.dark),
+  ]);
   return {
     spruceSnowMid: spruce(SNOW_LOADS[0]),
     spruceSnowHeavy: spruce(SNOW_LOADS[1]),
@@ -485,6 +686,10 @@ export function buildFarTrees(): Record<TreeKind, THREE.BufferGeometry> {
     spruce: spruce(null),
     pine: mergeTree([limb(new THREE.Vector3(), new THREE.Vector3(0, 5, 0), 0.25, 0.13, COLORS.pineBark), blob(1.7, 5, 0.55, COLORS.pineNeedles)]),
     broadleaf: mergeTree([limb(new THREE.Vector3(), new THREE.Vector3(0, 2.6, 0), 0.26, 0.16, COLORS.broadTrunk), blob(2, 3.5, 0.85, COLORS.leaves)]),
+    dead: farDead,
+    // Seen from afar, a dead tree that has lost a limb or two looks the same.
+    ...deadLess(farDead),
+    deadStump: mergeTree([limb(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, DEAD_SNAP, 0), 0.28, 0.26, DEAD_WOOD.light)]),
     oak: mergeTree([
       limb(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, 6, 0), 1.6, 1.1, COLORS.oakBark),
       blob(4.2, 11.5, 0.7, COLORS.oakLeafMid),
@@ -504,15 +709,25 @@ export interface ChunkProps {
   dispose(): void;
 }
 
-/**
- * A whole cactus standing in a loaded chunk: drawn as instance `index` of `mesh`, posed by
- * `matrix` (see CactusBreaks); colliding as its trunk's `collider` and each arm's stretches (see cactusArms).
- */
-export interface StandingCactus {
+/** A tree standing in a loaded chunk, drawn as instance `index` of `mesh`, posed by `matrix` (see Sways). */
+export interface StandingTree {
   tree: Tree;
   mesh: THREE.InstancedMesh;
   index: number;
   matrix: THREE.Matrix4;
+}
+
+/** A dead tree standing in a loaded chunk, as one of its colliders sees it: its `trunk`'s collider handle, and which `limb` this one is (−1: the trunk). */
+export interface StandingDeadTree extends StandingTree {
+  trunk: number;
+  limb: number;
+}
+
+/**
+ * A whole cactus standing in a loaded chunk (see CactusBreaks): colliding as its trunk's `collider`
+ * and each arm's stretches (see cactusArms).
+ */
+export interface StandingCactus extends StandingTree {
   collider: RAPIER.Collider;
   arms: RAPIER.Collider[][];
 }
@@ -533,10 +748,15 @@ export class PropScatter {
     pine: buildPine(),
     broadleaf: buildBroadleaf(),
     oak: this.oak.crown,
+    dead: deadTreeStanding(0),
+    ...deadLess(),
+    deadStump: mergeTree([deadTreeModel().stump.geometry.clone()]),
     ...cacti(false),
   };
   /** The whole cacti in the loaded chunks, by the handle of each of their colliders, trunk and arms (see CactusBreaks). */
   readonly cacti = new Map<number, StandingCactus>();
+  /** Dead trees standing (not snapped) in the loaded chunks, by the handle of each of their colliders, trunk and limbs (see DeadTreeBreaks). */
+  readonly deadTrees = new Map<number, StandingDeadTree>();
   /** Broken cacti's stumps standing in the loaded chunks, by their collider's handle (see CactusBreaks). */
   readonly stumps = new Map<number, Tree>();
   /** Broken cacti's stumps' geometry, by shape and height. */
@@ -566,6 +786,7 @@ export class PropScatter {
     const objects: THREE.Object3D[] = [];
     const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider; arms: RAPIER.Collider[][] }[] = [];
     const stumps: number[] = [];
+    const dead: { tree: Tree; kind: TreeKind; index: number; handle: number; limbs: RAPIER.Collider[][] }[] = [];
     // Cells don't align with chunk edges (64 / 9), so scan one extra and keep what falls inside.
     for (let gz = 0; gz <= size / TREE_CELL; gz++) {
       for (let gx = 0; gx <= size / TREE_CELL; gx++) {
@@ -582,7 +803,16 @@ export class PropScatter {
           matrices.get(kind)!.push(matrix);
         }
         if (t.oak) objects.push(this.drapedFoot(t));
-        const halfHeight = (t.oak ? OAK.halfHeight : t.species === 'cactus' ? (t.cut?.y ?? CACTUS_PLANS[t.shape].height) / 2 : SPECIES[t.species].halfHeight) * t.scale;
+        const halfHeight =
+          (t.oak
+            ? OAK.halfHeight
+            : t.species === 'cactus'
+              ? (t.cut?.y ?? CACTUS_PLANS[t.shape].height) / 2
+              : t.species === 'dead'
+                ? t.snapped
+                  ? DEAD_SNAP / 2
+                  : DEAD_TREE.halfHeight
+                : SPECIES[t.species].halfHeight) * t.scale;
         const collider = this.world.createCollider(
           // Slippery bark (averaged with the car body's 0.2): a car pressed against a trunk slides
           // off it instead of hanging there.
@@ -594,6 +824,11 @@ export class PropScatter {
         } else if (t.species === 'cactus') {
           this.stumps.set(collider.handle, t);
           stumps.push(collider.handle);
+        } else if (t.species === 'dead' && !t.snapped) {
+          // Its limbs collide too, those it still has.
+          const limbs = deadTreeModel().limbs.map((l, k) => ((t.lost ?? 0) & (1 << k) ? [] : this.stretches(t, l.segments, q, body)));
+          dead.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, handle: collider.handle, limbs });
+          stumps.push(collider.handle, ...limbs.flat().map((c) => c.handle));
         }
       }
     }
@@ -608,6 +843,11 @@ export class PropScatter {
       objects.push(mesh);
       meshes.set(kind, mesh);
     }
+    for (const d of dead) {
+      const standing = { tree: d.tree, mesh: meshes.get(d.kind)!, index: d.index, matrix: matrices.get(d.kind)![d.index], trunk: d.handle };
+      this.deadTrees.set(d.handle, { ...standing, limb: -1 });
+      d.limbs.forEach((colliders, k) => colliders.forEach((c) => this.deadTrees.set(c.handle, { ...standing, limb: k })));
+    }
     for (const c of cacti) {
       const standing: StandingCactus = { tree: c.tree, mesh: meshes.get(c.kind)!, index: c.index, matrix: matrices.get(c.kind)![c.index], collider: c.collider, arms: c.arms };
       for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.set(collider.handle, standing);
@@ -620,7 +860,10 @@ export class PropScatter {
       // draped feet are the chunk's own.
       dispose: () => {
         for (const c of cacti) for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.delete(collider.handle);
-        for (const handle of stumps) this.stumps.delete(handle);
+        for (const handle of stumps) {
+          this.stumps.delete(handle);
+          this.deadTrees.delete(handle);
+        }
         objects.forEach((o) => {
           sightBlockers.delete(o);
           if (o instanceof THREE.InstancedMesh) o.dispose();
@@ -636,8 +879,15 @@ export class PropScatter {
    * cylinder per straight stretch (see cactusArms), slippery like its trunk.
    */
   private cactusArms(t: Tree, yaw: THREE.Quaternion, body: RAPIER.RigidBody): RAPIER.Collider[][] {
-    return cactusArms(t.shape).map((arm) =>
-      arm.map((g) => {
+    return cactusArms(t.shape).map((arm) => this.stretches(t, arm, yaw, body));
+  }
+
+  /**
+   * Colliders on chunk `body` for tree `t`'s `stretches` (straight stretches of an arm or limb, at
+   * scale 1 in its own frame), turned by `yaw` (its quaternion): a slippery cylinder each.
+   */
+  private stretches(t: Tree, stretches: readonly { from: THREE.Vector3; to: THREE.Vector3; radius: number }[], yaw: THREE.Quaternion, body: RAPIER.RigidBody): RAPIER.Collider[] {
+    return stretches.map((g) => {
         _from.copy(g.from).applyQuaternion(yaw).multiplyScalar(t.scale);
         _to.copy(g.to).applyQuaternion(yaw).multiplyScalar(t.scale);
         const length = _from.distanceTo(_to);
@@ -651,8 +901,7 @@ export class PropScatter {
             .setFriction(TRUNK_FRICTION),
           body,
         );
-      }),
-    );
+      });
   }
 
   /** A broken cactus's stump, posed by `matrix` (see TreeLayout.fell). */

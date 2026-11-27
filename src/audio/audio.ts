@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
+import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
 import { glassBreak } from './glass';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
@@ -57,6 +58,8 @@ const MIX = {
   rock: 0.7,
   /** Cacti: knocked, breaking, their pieces landing (see cactus.ts). */
   cactus: 0.8,
+  /** Dead trees: knocked and snapping (see deadWood.ts). Loud enough to come through the car's own crash (by ear: at the cacti's level they were lost under it). */
+  deadWood: 1.6,
   /** Rooks: a group's wingbeats lifting off, and their caws. */
   wings: 0.3,
   caw: 0.38,
@@ -503,6 +506,21 @@ export class GameAudio implements CarEvents {
     this.engine?.cactusLand(at, k, size, on);
   }
 
+  /** A dead tree knocked, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodKnock(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.deadWoodKnock(at, k, size);
+  }
+
+  /** A dead tree snapping, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodSnap(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.deadWoodSnap(at, k, size);
+  }
+
+  /** A fallen piece of dead tree landing on `on`, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodLand(at: THREE.Vector3, k: number, size: number, on: DeadWoodLanding): void {
+    this.engine?.deadWoodLand(at, k, size, on);
+  }
+
   /** Rooks lifting off together, at `birds` (kept moving as they fly): their wingbeats and a few alarm caws. */
   birdsUp(birds: readonly THREE.Vector3[]): void {
     this.engine?.birdsUp(birds);
@@ -757,6 +775,20 @@ class AudioEngine {
 
   cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void {
     if (this.cactusVoice()) cactusLand(this.ctx, this.oneShotOut(at, MIX.cactus), k, size, on, this.pitch);
+  }
+
+  deadWoodKnock(at: THREE.Vector3, k: number, size: number): void {
+    if (this.cactusVoice()) deadWoodKnock(this.ctx, this.oneShotOut(at, MIX.deadWood, true), k, size, this.pitch);
+  }
+
+  // Always heard (a tree snapping is the event), counted against the knocks.
+  deadWoodSnap(at: THREE.Vector3, k: number, size: number): void {
+    this.cactusTimes.push(this.ctx.currentTime);
+    deadWoodSnap(this.ctx, this.oneShotOut(at, MIX.deadWood, true), k, size, this.pitch);
+  }
+
+  deadWoodLand(at: THREE.Vector3, k: number, size: number, on: DeadWoodLanding): void {
+    if (this.cactusVoice()) deadWoodLand(this.ctx, this.oneShotOut(at, MIX.deadWood), k, size, on, this.pitch);
   }
 
   /** Whether another cactus sound may start: at most ROCK_VOICES within ROCK_WINDOW s, as for rocks (a broken cactus's pieces all land at once). */

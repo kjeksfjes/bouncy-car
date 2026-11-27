@@ -31,6 +31,7 @@ import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
 import { TerrainField } from './world/terrainField';
 import { Boulders } from './world/boulders';
 import { CactusBreaks } from './world/cactusBreaks';
+import { DeadTreeBreaks } from './world/deadTreeBreaks';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
@@ -164,6 +165,7 @@ export class Game {
   private readonly boulders: Boulders;
   /** Cacti giving to a knock and breaking under a hard hit. */
   private readonly cacti: CactusBreaks;
+  private readonly deadTrees: DeadTreeBreaks;
   private readonly clods: Clods;
   /** Rooks, that burst out of rookery trees when a car hits one. */
   private readonly birds: Birds;
@@ -254,6 +256,9 @@ export class Game {
     }, this.audio);
     this.cacti = new CactusBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
       this.juice.uproot(at, velocity, radius, 'sand');
+    }, this.audio);
+    this.deadTrees = new DeadTreeBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
+      this.juice.uproot(at, velocity, radius, this.field.groundMix(at.x, at.z).sand > 0.5 ? 'sand' : 'soil');
     }, this.audio);
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
@@ -515,16 +520,20 @@ export class Game {
     this.accumulator = Math.min(this.accumulator + gt, PHYSICS_STEP * MAX_STEPS_PER_FRAME);
     while (this.accumulator >= PHYSICS_STEP) {
       for (const car of cars) car.step(PHYSICS_STEP, controls.get(car)!);
-      this.cacti.beforeStep(cars.map((car) => car.body));
+      const bodies = cars.map((car) => car.body);
+      this.cacti.beforeStep(bodies);
+      this.deadTrees.beforeStep(bodies);
       this.world.step(this.events);
       this.events.drainContactForceEvents((e) => {
-        // A boulder knocked loose or a cactus broken takes its share of the hit (see Boulders, CactusBreaks).
-        const force = this.cacti.contact(e, this.boulders.contact(e));
+        // A boulder knocked loose, a cactus broken or a dead tree snapped takes its share of the hit
+        // (see Boulders, CactusBreaks, DeadTreeBreaks).
+        const force = this.deadTrees.contact(e, this.cacti.contact(e, this.boulders.contact(e)));
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
       this.boulders.afterStep();
       this.cacti.afterStep();
+      this.deadTrees.afterStep();
       this.debris.afterStep();
       this.accumulator -= PHYSICS_STEP;
     }
@@ -550,6 +559,7 @@ export class Game {
     this.view.update(this.stage.camera, this.stage.viewDistance);
     this.debris.update(gt, pos, this.view, alpha);
     this.cacti.update(gt);
+    this.deadTrees.update(gt);
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);

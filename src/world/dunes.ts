@@ -16,8 +16,11 @@ import { makeNoise, smoothstep } from './noise';
  * the ground's shape must never change under chunks and colliders already built. Feel values.
  */
 export const DUNES = {
-  /** They grow in from nothing at the steppe's start, to full height `growFull` m into the desert. */
-  growFull: 1000,
+  /**
+   * They grow in from nothing at the steppe's start, to full height `growFull` m into the desert:
+   * none, so they rise as the mountain's valleys flatten (see flatten) and the steppe never lies flat.
+   */
+  growFull: 0,
   big: {
     /** Distance between crests (m), along the wind. */
     spacing: 300,

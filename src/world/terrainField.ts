@@ -83,7 +83,10 @@ const SHAPE = {
 /**
  * The desert's cacti (see TreeLayout): at most `chance` per 6 m cell, in patches (noise at
  * `patchScale` m past `patch[0]`, full by `patch[1]`), on the low ground between the dunes (gone
- * from `low[0]` to `low[1]` m up a dune), in the desert proper (by its dryness, `dry`). Feel values.
+ * from `low[0]` to `low[1]` m up a dune), in the desert proper (by its dryness, `dry`). Out on the
+ * steppe before them, a few young lone columns (`steppe`): at most `chance` per cell, from
+ * dryness `from[0]` (full by `from[1]`), fading out over `fade` as the desert's own take over.
+ * Feel values.
  */
 const CACTI = {
   chance: 0.004,
@@ -91,6 +94,7 @@ const CACTI = {
   patch: [-0.1, 0.5] as const,
   low: [1.5, 5] as const,
   dry: [0.8, 1] as const,
+  steppe: { chance: 0.0008, from: [0.5, 0.8] as const, fade: [0.9, 1] as const },
 };
 
 const TREES = {
@@ -391,6 +395,21 @@ export class TerrainField {
     if (low <= 0) return 0;
     const patch = smoothstep(C.patch[0], C.patch[1], this.cactusPatch(x / C.patchScale, z / C.patchScale));
     return C.chance * dry * low * patch * (1 - this.descents.face(x, z));
+  }
+
+  /**
+   * The chance a 6 m cell holds a young lone column cactus out on the steppe at (x, z) (see
+   * CACTI.steppe), on top of the desert's own (see cactusChance): not on a dune's slope or a
+   * descent's calmed face.
+   */
+  steppeCactusChance(x: number, z: number): number {
+    const C = CACTI;
+    const S = C.steppe;
+    const dry = this.biome.dryness(z);
+    const share = smoothstep(S.from[0], S.from[1], dry) * (1 - smoothstep(S.fade[0], S.fade[1], dry));
+    if (share <= 0) return 0;
+    const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
+    return S.chance * share * low * (1 - this.descents.face(x, z));
   }
 
   /** Tree size multiplier: small near the treeline, full size further down. */
