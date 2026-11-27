@@ -1522,6 +1522,9 @@ function looseBoxes(piece: CarPiece): THREE.Box3[] {
 
 /** Classifies what a contact touched: convex hulls are boulders, other moving bodies cars or debris, cylinders tree trunks. */
 function surfaceOf(other: RAPIER.Collider): ContactSurface {
+  // A body can say what it is (a broken cactus's pieces: see CactusBreaks).
+  const own = (other.parent()?.userData as { surface?: ContactSurface } | undefined)?.surface;
+  if (own) return own;
   const shape = other.shapeType();
   // Boulders, bedded or knocked loose, are the only convex hulls.
   if (shape === RAPIER.ShapeType.ConvexPolyhedron) return 'rock';

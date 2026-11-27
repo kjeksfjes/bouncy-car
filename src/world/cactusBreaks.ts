@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
+import type { CactusLanding } from '../audio/cactus';
 import { CACTUS_PLANS, cactusPieces, lowestArm, type CactusPiece, type TrunkBreak } from './cactus';
 import type { Debris } from './debris';
 import type { StandingCactus } from './props';
@@ -39,6 +40,27 @@ const BREAK = {
   sway: { kick: 0.5, max: 0.12, hz: 0.9, damping: 0.2 },
 };
 
+/**
+ * When cacti are heard (see CactusSounds). Feel values. A knock from `knock` m/s closing on it,
+ * at full strength at its breaking speed, no sooner than `knockGap` s after the last from it. A
+ * piece landing from `land` m/s closing on what it strikes, full at `landFull`, no sooner than
+ * `landGap` physics steps after its last.
+ */
+const SOUND = { knock: 1.5, knockGap: 0.4, land: 0.8, landFull: 7, landGap: 6 };
+
+/** What CactusBreaks plays: GameAudio. */
+export interface CactusSounds {
+  cactusKnock(at: THREE.Vector3, k: number, size: number): void;
+  cactusBreak(at: THREE.Vector3, k: number, size: number): void;
+  cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void;
+}
+
+/** A piece of a broken cactus, heard as it lands (see SOUND): its trunk's radius (m) and the physics step it was last heard on. */
+interface LoosePiece {
+  size: number;
+  heard: number;
+}
+
 /** A cactus that broke this step, to set in pieces once the cars have read their contacts. */
 interface Breaking {
   cactus: StandingCactus;
@@ -50,6 +72,8 @@ interface Breaking {
   breaks: TrunkBreak[];
   armsOff: boolean[];
   mass: number;
+  /** How hard it was hit: × the breaking speed. */
+  hard: number;
 }
 
 /** A cactus leaning from a knock and springing back (see BREAK.sway): its lean toward x and z (rad) and how fast it changes. */
@@ -82,6 +106,11 @@ export class CactusBreaks {
   /** The cars' velocities before this step, by body handle (see beforeStep). */
   private readonly before = new Map<number, RAPIER.Vector>();
   private readonly swaying = new Map<number, Swaying>();
+  /** Each standing cactus's last knock heard (physics step), by trunk collider handle. */
+  private readonly knocked = new Map<number, number>();
+  /** The broken cacti's pieces, by collider handle (see listen). */
+  private readonly loose = new Map<number, LoosePiece>();
+  private steps = 0;
   /** The pieces are drawn with their own plain material (the trees' thins near the car: see cutSightLine). */
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
 
@@ -93,6 +122,7 @@ export class CactusBreaks {
     private readonly trees: TreeLayout,
     private readonly debris: Debris,
     private readonly onBreak: (at: THREE.Vector3, velocity: THREE.Vector3, radius: number) => void,
+    private readonly sounds: CactusSounds,
   ) {}
 
   /**
@@ -105,7 +135,10 @@ export class CactusBreaks {
     const h2 = event.collider2();
     const cacti = this.terrain.props.cacti;
     const cactus = cacti.get(h1) ?? cacti.get(h2);
-    if (!cactus) return force;
+    if (!cactus) {
+      this.listen(h1, h2);
+      return force;
+    }
     // Its trunk or one of its arms, whichever was hit.
     const own = cacti.get(h1) === cactus ? h1 : h2;
     const struck = this.world.getCollider(own);
@@ -150,6 +183,7 @@ export class CactusBreaks {
     const tough = BREAK.breakSpeed * Math.max(1, Math.sqrt((plan.radius * s) / BREAK.typical));
     if (closing < tough) {
       this.give(cactus, dir, closing);
+      this.knock(cactus, closing, tough, hitY * s + t.y);
       return force;
     }
     const m = hitter.mass();
@@ -164,7 +198,7 @@ export class CactusBreaks {
     // The arm hit comes off.
     const armsOff = plan.arms.map((_, k) => k === arm || Math.random() < off);
     const mass = BREAK.density * area * (breaks[1] ? breaks[1].y - cut : plan.height - cut) * s;
-    this.pending.set(cactus.collider.handle, { cactus, hitter, impulse, dir: dir.clone(), breaks, armsOff, mass });
+    this.pending.set(cactus.collider.handle, { cactus, hitter, impulse, dir: dir.clone(), breaks, armsOff, mass, hard });
     return (force * mass) / (m + mass);
   }
 
@@ -201,6 +235,49 @@ export class CactusBreaks {
   beforeStep(bodies: readonly RAPIER.RigidBody[]): void {
     this.before.clear();
     for (const body of bodies) this.before.set(body.handle, body.linvel());
+    this.steps++;
+  }
+
+  /** A knock on `cactus` closing at `closing` m/s (it breaks at `tough`), `y` m up the world: heard unless it was just heard. */
+  private knock(cactus: StandingCactus, closing: number, tough: number, y: number): void {
+    if (closing < SOUND.knock) return;
+    const handle = cactus.collider.handle;
+    const last = this.knocked.get(handle);
+    if (last !== undefined && (this.steps - last) * PHYSICS_STEP < SOUND.knockGap) return;
+    this.knocked.set(handle, this.steps);
+    if (this.knocked.size > 64) for (const [h, step] of this.knocked) if ((this.steps - step) * PHYSICS_STEP > SOUND.knockGap) this.knocked.delete(h);
+    const t = cactus.tree;
+    const k = (closing - SOUND.knock) / (tough - SOUND.knock);
+    this.sounds.cactusKnock(new THREE.Vector3(t.x, y, t.z), k, CACTUS_PLANS[t.shape].radius * t.scale);
+  }
+
+  /**
+   * Plays a piece landing on the ground, another piece or a standing cactus, from how fast they
+   * close (see SOUND). Cars make their own sound.
+   */
+  private listen(h1: number, h2: number): void {
+    const a = this.loose.get(h1);
+    const b = this.loose.get(h2);
+    if (!a && !b) return;
+    const pieces = [a, b].filter((p): p is LoosePiece => p !== undefined);
+    if (pieces.some((p) => this.steps - p.heard < SOUND.landGap)) return;
+    const b1 = this.world.getCollider(h1)?.parent();
+    const b2 = this.world.getCollider(h2)?.parent();
+    if (!b1 || !b2) return;
+    const other = a ? b2 : b1;
+    const otherHandle = a ? h2 : h1;
+    const onCactus = (a && b) || this.terrain.props.cacti.has(otherHandle);
+    if (!onCactus && other.isDynamic()) return;
+    const v1 = b1.linvel();
+    const v2 = b2.linvel();
+    const closing = Math.hypot(v1.x - v2.x, v1.y - v2.y, v1.z - v2.z);
+    if (closing < SOUND.land) return;
+    for (const p of pieces) p.heard = this.steps;
+    const at = (a ? b1 : b2).translation();
+    const field = this.debris.field;
+    const on: CactusLanding = onCactus ? 'cactus' : field.groundMix(at.x, at.z).sand > 0.5 && !field.isHard(at.x, at.z) ? 'sand' : 'ground';
+    const k = (closing - SOUND.land) / (SOUND.landFull - SOUND.land);
+    this.sounds.cactusLand(new THREE.Vector3(at.x, at.y, at.z), k, Math.max(...pieces.map((p) => p.size)), on);
   }
 
   /** Sets this step's broken cacti in pieces. Call after the cars' afterStep (they read the fixed colliders' contacts). */
@@ -279,9 +356,10 @@ export class CactusBreaks {
       const centre = this.place(piece, t, foot);
       // The hit piece takes the hit; the rest go with it, turning about the stump's top as one.
       const velocity = (i === 0 ? hit.clone() : hit.clone().multiplyScalar(0.4)).add(new THREE.Vector3().crossVectors(spin, centre.clone().sub(pivot)));
-      this.spawn(piece, t.scale, centre, velocity, spin);
+      this.spawn(piece, t.scale, centre, velocity, spin, CACTUS_PLANS[t.shape].radius * s);
     });
     this.onBreak(pivot, hit, CACTUS_PLANS[t.shape].radius * s);
+    this.sounds.cactusBreak(pivot, Math.min(1, b.hard - 1), CACTUS_PLANS[t.shape].radius * s);
   }
 
   /** Where `piece`'s middle lands in the world, of cactus `t` standing at `foot`. */
@@ -289,8 +367,8 @@ export class CactusBreaks {
     return piece.centre.clone().multiplyScalar(t.scale).applyQuaternion(_yaw).add(foot);
   }
 
-  /** Sets `piece` (scaled by `scale`) loose with its middle at `centre`. */
-  private spawn(piece: CactusPiece, scale: number, centre: THREE.Vector3, velocity: THREE.Vector3, spin: THREE.Vector3): void {
+  /** Sets `piece` (scaled by `scale`, its trunk `size` m in radius) loose with its middle at `centre`. */
+  private spawn(piece: CactusPiece, scale: number, centre: THREE.Vector3, velocity: THREE.Vector3, spin: THREE.Vector3, size: number): void {
     const c = piece.centre.clone().multiplyScalar(scale);
     const geometry = piece.geometry.clone().scale(scale, scale, scale).translate(-c.x, -c.y, -c.z);
     geometry.computeVertexNormals();
@@ -317,6 +395,17 @@ export class CactusBreaks {
       if (!desc) throw new Error('A cactus piece has no collider shape (its hull failed)');
       return desc.setDensity(BREAK.density).setFriction(0.7).setRestitution(0.05);
     });
-    this.debris.spawn(mesh, colliders, velocity, spin);
+    const body = this.debris.spawn(mesh, colliders, velocity, spin);
+    // To the cars it's a plant, not a rock or a car part (see surfaceOf).
+    body.userData = { surface: 'tree' };
+    // It reports its strikes (see listen) from a force a little under its whole weight's worth of a hit.
+    const threshold = (body.mass() * SOUND.land) / PHYSICS_STEP;
+    for (let i = 0; i < body.numColliders(); i++) {
+      const c = body.collider(i);
+      c.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS);
+      c.setContactForceEventThreshold(threshold);
+      this.loose.set(c.handle, { size, heard: this.steps });
+    }
+    if (this.loose.size > 200) for (const h of this.loose.keys()) if (!this.world.getCollider(h)) this.loose.delete(h);
   }
 }

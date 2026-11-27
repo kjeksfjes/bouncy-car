@@ -254,7 +254,7 @@ export class Game {
     }, this.audio);
     this.cacti = new CactusBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
       this.juice.uproot(at, velocity, radius, 'sand');
-    });
+    }, this.audio);
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);

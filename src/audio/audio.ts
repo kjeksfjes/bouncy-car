@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
+import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { glassBreak } from './glass';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
@@ -54,6 +55,8 @@ const MIX = {
   thud: 0.8,
   /** Rocks: knocked loose, clacking on each other, landing. */
   rock: 0.7,
+  /** Cacti: knocked, breaking, their pieces landing (see cactus.ts). */
+  cactus: 0.8,
   /** Rooks: a group's wingbeats lifting off, and their caws. */
   wings: 0.3,
   caw: 0.38,
@@ -466,6 +469,21 @@ export class GameAudio implements CarEvents {
     this.engine?.rockHit(at, k, size, on);
   }
 
+  /** A cactus knocked (it leans), `k` 0..1 how hard, its trunk `size` m in radius. */
+  cactusKnock(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.cactusKnock(at, k, size);
+  }
+
+  /** A cactus breaking, `k` 0..1 how hard, its trunk `size` m in radius. */
+  cactusBreak(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.cactusBreak(at, k, size);
+  }
+
+  /** A piece of a broken cactus landing on `on`, `k` 0..1 how hard, `size` m in radius. */
+  cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void {
+    this.engine?.cactusLand(at, k, size, on);
+  }
+
   /** Rooks lifting off together, at `birds` (kept moving as they fly): their wingbeats and a few alarm caws. */
   birdsUp(birds: readonly THREE.Vector3[]): void {
     this.engine?.birdsUp(birds);
@@ -515,6 +533,7 @@ class AudioEngine {
   private readonly ear = new THREE.Vector3();
   /** When the latest rock clacks and thuds started (see ROCK_VOICES). */
   private rockTimes: number[] = [];
+  private cactusTimes: number[] = [];
   /** When the latest caws start (see ROOKS). */
   private cawTimes: number[] = [];
   /** When the thunders rolling now end (see THUNDER_VOICES). */
@@ -698,6 +717,29 @@ class AudioEngine {
     this.noiseBurst(out, 'bandpass', 1000 - 400 * s, 1.2, 0.7, 0.07);
     this.noiseBurst(out, 'highpass', 3000, 0.8, 0.35, 0.05);
     this.rockHit(at, 1, size * 0.6, 'stone');
+  }
+
+  cactusKnock(at: THREE.Vector3, k: number, size: number): void {
+    if (this.cactusVoice()) cactusKnock(this.ctx, this.oneShotOut(at, MIX.cactus, true), k, size, this.pitch);
+  }
+
+  cactusBreak(at: THREE.Vector3, k: number, size: number): void {
+    // A break always sounds: it matters more than the pieces' thuds.
+    this.cactusTimes.push(this.ctx.currentTime);
+    cactusBreak(this.ctx, this.oneShotOut(at, MIX.cactus, true), k, size, this.pitch);
+  }
+
+  cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void {
+    if (this.cactusVoice()) cactusLand(this.ctx, this.oneShotOut(at, MIX.cactus), k, size, on, this.pitch);
+  }
+
+  /** Whether another cactus sound may start: at most ROCK_VOICES within ROCK_WINDOW s, as for rocks (a broken cactus's pieces all land at once). */
+  private cactusVoice(): boolean {
+    const now = this.ctx.currentTime;
+    this.cactusTimes = this.cactusTimes.filter((t) => now - t < ROCK_WINDOW);
+    if (this.cactusTimes.length >= ROCK_VOICES) return false;
+    this.cactusTimes.push(now);
+    return true;
   }
 
   birdsUp(birds: readonly THREE.Vector3[]): void {
