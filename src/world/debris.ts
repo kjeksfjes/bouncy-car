@@ -97,6 +97,15 @@ export class Debris {
     this.track(object, body);
   }
 
+  /** Takes piece `body` out at once, its body and what's drawn of it (e.g. broken into new pieces). */
+  remove(body: RAPIER.RigidBody): void {
+    const item = this.items.find((i) => i.body?.handle === body.handle);
+    if (!item) return;
+    this.items.splice(this.items.indexOf(item), 1);
+    this.world.removeRigidBody(body);
+    this.removeObject(item);
+  }
+
   private track(object: THREE.Object3D, body: RAPIER.RigidBody): void {
     const t = body.translation();
     const r = body.rotation();

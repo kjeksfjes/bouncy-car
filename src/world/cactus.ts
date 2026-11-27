@@ -404,14 +404,25 @@ export type PieceShape =
   | { kind: 'hull'; points: Float32Array };
 
 /**
+ * What a piece of a broken cactus is, to break it again: a stretch of trunk between breaks `lower`
+ * and `upper` (null: up over the dome) with arms `arms` still on it (its shapes after the trunk's,
+ * in this order); an arm whole; or one of an arm's halves, snapped at its elbow (see armHalves).
+ */
+export type PiecePart =
+  | { kind: 'trunk'; lower: TrunkBreak; upper: TrunkBreak | null; arms: number[] }
+  | { kind: 'arm'; arm: number }
+  | { kind: 'half' };
+
+/**
  * A piece of a broken cactus (see cactusPieces): its geometry (the cactus's own frame, scale 1),
- * where its middle is, and what it collides as (a stretch of trunk with any arms still on it, or
- * an arm on its own).
+ * where its middle is, what it collides as (a stretch of trunk with any arms still on it, or an
+ * arm on its own) and what it is.
  */
 export interface CactusPiece {
   geometry: THREE.BufferGeometry;
   centre: THREE.Vector3;
   shapes: PieceShape[];
+  part: PiecePart;
 }
 
 /** At most this many of an arm's points go into its hull. */
@@ -458,58 +469,172 @@ export function lowestArm(i: number): number {
 }
 
 /**
- * Cactus shape `i` broken at `breaks` (lowest first): the stump below the first stays standing
- * (see cactusStump), the trunk between them and above the last comes off in pieces (the top one
- * with its dome); each arm comes off on its own if `armsOff` says so for it, else it stays on its
- * stretch of trunk. Every break is closed with flesh.
+ * Cactus shape `i`'s trunk from the first of `breaks` up to `upper` (null: over its dome), with
+ * arms `arms` on it, broken at the rest of `breaks` (lowest first): it comes off in pieces
+ * between them; each of those arms comes off on its own if `armsOff` (by arm) says so for it,
+ * else it stays on its stretch of trunk. Every break is closed with flesh. A whole cactus broken
+ * at `breaks` comes off in these pieces from the first up (the stump below stays standing: see
+ * cactusStump).
  */
-export function cactusPieces(i: number, breaks: readonly TrunkBreak[], armsOff: readonly boolean[]): CactusPiece[] {
+export function cactusPieces(
+  i: number,
+  breaks: readonly TrunkBreak[],
+  armsOff: readonly boolean[],
+  upper: TrunkBreak | null = null,
+  arms: readonly number[] = CACTUS_PLANS[i].arms.map((_, k) => k),
+): CactusPiece[] {
   const m = nearModel(i);
   const plan = CACTUS_PLANS[i];
   const top = plan.height + m.radius(plan.height) * 0.75;
   const trunk = breaks.map((below, k) => {
-    const above = breaks[k + 1] ?? null;
+    const above = breaks[k + 1] ?? upper;
     const y0 = below.y;
     const y1 = above?.y ?? top;
     const centre = m.axis((y0 + y1) / 2);
     const shape: PieceShape = { kind: 'cylinder', centre, radius: m.radius((y0 + y1) / 2) * 0.95, y0, y1 };
     const shapes: PieceShape[] = [shape];
-    return { geometries: [band(m, i, below, above)], centre, shapes, y0, y1 };
+    return { geometries: [band(m, i, below, above)], centre, shapes, y0, y1, lower: below, upper: above, arms: [] as number[] };
   });
   const loose: CactusPiece[] = [];
-  m.arms.forEach((arm, k) => {
-    // Its hull leaves out the stretch inside the trunk: the arm and the trunk would start inside each other.
-    const pos = arm.geometry.getAttribute('position');
-    const kept: number[] = [];
-    const every = Math.max(1, Math.floor(pos.count / HULL_POINTS));
-    for (let v = 0; v < pos.count; v += every) {
-      const x = pos.getX(v);
-      const y = pos.getY(v);
-      const z = pos.getZ(v);
-      const axis = m.axis(y);
-      if (Math.hypot(x - axis.x, z - axis.z) < m.radius(y) * 1.05) continue;
-      kept.push(x, y, z);
-    }
-    const shape: PieceShape = { kind: 'hull', points: new Float32Array(kept) };
+  for (const k of arms) {
+    const arm = m.arms[k];
+    const shape = armHull(m, arm.geometry);
     const at = plan.arms[k].at;
     const on = trunk.find((t) => at >= t.y0 && at < t.y1);
     if (!armsOff[k] && on) {
       on.geometries.push(arm.geometry);
       on.shapes.push(shape);
-      return;
+      on.arms.push(k);
+      continue;
     }
-    const centre = new THREE.Vector3();
-    for (let v = 0; v < kept.length; v += 3) centre.add(new THREE.Vector3(kept[v], kept[v + 1], kept[v + 2]));
-    centre.divideScalar(Math.max(1, kept.length / 3));
-    loose.push({ geometry: arm.geometry.clone(), centre, shapes: [shape] });
-  });
+    loose.push({ geometry: arm.geometry.clone(), centre: hullCentre(shape.points), shapes: [shape], part: { kind: 'arm', arm: k } });
+  }
   // The trunk's pieces first, lowest first (the one hit), then the loose arms.
-  const pieces = trunk.map((t) => {
+  const pieces = trunk.map((t): CactusPiece => {
     const geometry = t.geometries.length > 1 ? mergeGeometries(t.geometries) : t.geometries[0];
     if (!geometry) throw new Error('Cactus piece merge failed: part attributes differ');
-    return { geometry, centre: t.centre, shapes: t.shapes };
+    return { geometry, centre: t.centre, shapes: t.shapes, part: { kind: 'trunk', lower: t.lower, upper: t.upper, arms: t.arms } };
   });
   return [...pieces, ...loose];
+}
+
+/**
+ * The hull an arm (or part of one) of model `m` collides as: its points (`geometry`'s, at most
+ * HULL_POINTS of them, and `extra`), leaving out the stretch inside the trunk (the arm and the
+ * trunk would start inside each other).
+ */
+function armHull(m: CactusModel, geometry: THREE.BufferGeometry, extra: readonly THREE.Vector3[] = []): { kind: 'hull'; points: Float32Array } {
+  const pos = geometry.getAttribute('position');
+  const kept: number[] = [];
+  const keep = (x: number, y: number, z: number) => {
+    const axis = m.axis(y);
+    if (Math.hypot(x - axis.x, z - axis.z) >= m.radius(y) * 1.05) kept.push(x, y, z);
+  };
+  const every = Math.max(1, Math.floor(pos.count / HULL_POINTS));
+  for (let v = 0; v < pos.count; v += every) keep(pos.getX(v), pos.getY(v), pos.getZ(v));
+  for (const p of extra) keep(p.x, p.y, p.z);
+  return { kind: 'hull', points: new Float32Array(kept) };
+}
+
+/** The middle of a hull's `points` (x, y, z after each other). */
+function hullCentre(points: Float32Array): THREE.Vector3 {
+  const centre = new THREE.Vector3();
+  for (let v = 0; v < points.length; v += 3) centre.add(_v.set(points[v], points[v + 1], points[v + 2]));
+  return centre.divideScalar(Math.max(1, points.length / 3));
+}
+
+/** How far apart (m) two breaks across the trunk must keep all round it, so their torn edges never cross. */
+const BREAK_CLEAR = 0.1;
+
+/**
+ * Whether breaks `lower` and `upper` (null: the top of the trunk, under its dome) across cactus
+ * shape `i`'s trunk keep BREAK_CLEAR apart all round its skin, torn as they are (see breakLine).
+ */
+export function breaksClear(i: number, lower: TrunkBreak, upper: TrunkBreak | null): boolean {
+  const m = nearModel(i);
+  const below = breakLine(i, lower);
+  const above = upper ? breakLine(i, upper) : () => CACTUS_PLANS[i].height;
+  // Every tooth's tip and notch (see breakLine), and halfway between.
+  const n = CACTUS.ribs * 8;
+  const r = m.radius(lower.y);
+  const R = m.radius(upper?.y ?? CACTUS_PLANS[i].height);
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    if (above(R * Math.cos(a), R * Math.sin(a), a) - below(r * Math.cos(a), r * Math.sin(a), a) < BREAK_CLEAR) return false;
+  }
+  return true;
+}
+
+/**
+ * Arm `k` of cactus shape `i`, off on its own, snapped at its elbow: the stretch from the trunk
+ * to the elbow and the rest up to its tip, each closed with flesh where it tore.
+ */
+export function armHalves(i: number, k: number): CactusPiece[] {
+  const m = nearModel(i);
+  const arm = m.arms[k];
+  const [, inward, outward] = arm.segments;
+  // Across the arm at its elbow: square to its way there (from the elbow's corner up to where it rises).
+  const at = inward.to;
+  const along = outward.to.clone().sub(inward.from).normalize();
+  const u = arm.dir.clone().addScaledVector(along, -arm.dir.dot(along)).normalize();
+  const w = new THREE.Vector3().crossVectors(along, u);
+  const radius = inward.radius / 0.95;
+  // Torn like the trunk (see BREAK_EDGE), as deep for its thickness.
+  const random = mulberry32(CACTUS_PLANS[i].seed + 31 * (k + 1));
+  const tear = tearLine(random, (BREAK_EDGE.depth * radius) / CACTUS_PLANS[i].radius);
+  const off = (p: THREE.Vector3) => {
+    const o = _v.copy(p).sub(at);
+    return o.dot(along) - tear(Math.atan2(o.dot(w), o.dot(u)));
+  };
+  const halves = [-1, 1].map((sign) => {
+    const positions: number[] = [];
+    const colours: number[] = [];
+    const rim: THREE.Vector3[] = [];
+    const pos = arm.geometry.getAttribute('position');
+    const col = arm.geometry.getAttribute('color');
+    for (let v = 0; v < pos.count; v += 3) {
+      const poly = clip(
+        [0, 1, 2].map((j) => ({
+          p: new THREE.Vector3(pos.getX(v + j), pos.getY(v + j), pos.getZ(v + j)),
+          c: new THREE.Color(col.getX(v + j), col.getY(v + j), col.getZ(v + j)),
+        })),
+        (q) => sign * off(q.p),
+        (p) => rim.push(p),
+      );
+      for (let j = 1; j + 1 < poly.length; j++) {
+        for (const q of [poly[0], poly[j], poly[j + 1]]) {
+          positions.push(q.p.x, q.p.y, q.p.z);
+          colours.push(q.c.r, q.c.g, q.c.b);
+        }
+      }
+    }
+    // Closed with flesh, round it in order, leaving out the spines cut through near it; facing out of this half.
+    const ring = rim
+      .filter((p) => _v.copy(p).sub(at).addScaledVector(along, -_v.dot(along)).length() < radius * 1.1)
+      .map((p) => ({ p, a: Math.atan2(_v.copy(p).sub(at).dot(w), _v.dot(u)) }))
+      .sort((p, q) => p.a - q.a)
+      .filter((p, j, all) => j === 0 || p.a - all[j - 1].a > 1e-4)
+      .map((p) => p.p);
+    const facing = along.clone().multiplyScalar(-sign);
+    const c = CACTUS.flesh;
+    const _e1 = new THREE.Vector3();
+    const _e2 = new THREE.Vector3();
+    for (let j = 0; j < ring.length; j++) {
+      let a = ring[j];
+      let b = ring[(j + 1) % ring.length];
+      _e1.copy(a).sub(at);
+      _e2.copy(b).sub(at);
+      if (_e1.cross(_e2).dot(facing) < 0) [a, b] = [b, a];
+      positions.push(at.x, at.y, at.z, a.x, a.y, a.z, b.x, b.y, b.z);
+      for (let n = 0; n < 3; n++) colours.push(c.r, c.g, c.b);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    const shape = armHull(m, geometry, ring);
+    return { geometry, centre: hullCentre(shape.points), shapes: [shape], part: { kind: 'half' } } satisfies CactusPiece;
+  });
+  return halves;
 }
 
 /** The stump left standing of cactus shape `i` broken at `cut` (see cactusPieces). */
@@ -534,17 +659,27 @@ function breakLine(i: number, b: TrunkBreak): (offX: number, offZ: number, a: nu
   const E = BREAK_EDGE;
   const { y, slope } = b;
   const random = mulberry32(CACTUS_PLANS[i].seed + Math.round(y * 1000) + Math.round(slope[0] * 997) * 7 + Math.round(slope[1] * 991) * 13);
+  const tear = tearLine(random, E.depth);
+  return (offX, offZ, a) => y + slope[0] * offX + slope[1] * offZ + tear(a);
+}
+
+/**
+ * How far a tear round a cactus's skin runs off straight at angle `a` round it (rad): a tooth or
+ * a notch at every edge between the ribs' facets, by up to `depth` m in all, over a slower wander
+ * (see BREAK_EDGE). Drawn from `random`.
+ */
+function tearLine(random: () => number, depth: number): (a: number) => number {
   const p1 = random() * 6.28;
   const p2 = random() * 6.28;
   // Each tooth's tip or notch, on the skin's edges (they sit at even steps round it: see tube):
   // alternately up and down, by a random share of `depth`.
   const teeth = CACTUS.ribs * 2;
-  const tips = Array.from({ length: teeth }, (_, k) => (k % 2 ? 1 : -1) * (0.3 + 0.7 * random()) * E.depth * 0.5);
-  return (offX, offZ, a) => {
+  const tips = Array.from({ length: teeth }, (_, k) => (k % 2 ? 1 : -1) * (0.3 + 0.7 * random()) * depth * 0.5);
+  return (a) => {
     const t = ((a / (2 * Math.PI)) % 1 + 1) % 1 * teeth;
     const k = Math.floor(t);
     const tooth = THREE.MathUtils.lerp(tips[k], tips[(k + 1) % teeth], t - k);
-    return y + slope[0] * offX + slope[1] * offZ + tooth + E.wander * (0.6 * Math.sin(2 * a + p1) + 0.4 * Math.sin(3 * a + p2));
+    return tooth + BREAK_EDGE.wander * (0.6 * Math.sin(2 * a + p1) + 0.4 * Math.sin(3 * a + p2));
   };
 }
 

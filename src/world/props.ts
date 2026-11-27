@@ -537,8 +537,10 @@ export class PropScatter {
   };
   /** The whole cacti in the loaded chunks, by the handle of each of their colliders, trunk and arms (see CactusBreaks). */
   readonly cacti = new Map<number, StandingCactus>();
-  /** Broken cacti's stumps, by shape and height. */
-  private readonly stumps = new Map<string, THREE.BufferGeometry>();
+  /** Broken cacti's stumps standing in the loaded chunks, by their collider's handle (see CactusBreaks). */
+  readonly stumps = new Map<number, Tree>();
+  /** Broken cacti's stumps' geometry, by shape and height. */
+  private readonly stumpGeometry = new Map<string, THREE.BufferGeometry>();
   /** A tree that hides the car thins its leaves, so it doesn't hide it (see cutSightLine). */
   private readonly material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -563,6 +565,7 @@ export class PropScatter {
     const matrices = new Map<TreeKind, THREE.Matrix4[]>();
     const objects: THREE.Object3D[] = [];
     const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider; arms: RAPIER.Collider[][] }[] = [];
+    const stumps: number[] = [];
     // Cells don't align with chunk edges (64 / 9), so scan one extra and keep what falls inside.
     for (let gz = 0; gz <= size / TREE_CELL; gz++) {
       for (let gx = 0; gx <= size / TREE_CELL; gx++) {
@@ -588,6 +591,9 @@ export class PropScatter {
         );
         if (t.species === 'cactus' && t.cut === undefined) {
           cacti.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, collider, arms: this.cactusArms(t, q, body) });
+        } else if (t.species === 'cactus') {
+          this.stumps.set(collider.handle, t);
+          stumps.push(collider.handle);
         }
       }
     }
@@ -614,6 +620,7 @@ export class PropScatter {
       // draped feet are the chunk's own.
       dispose: () => {
         for (const c of cacti) for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.delete(collider.handle);
+        for (const handle of stumps) this.stumps.delete(handle);
         objects.forEach((o) => {
           sightBlockers.delete(o);
           if (o instanceof THREE.InstancedMesh) o.dispose();
@@ -652,8 +659,8 @@ export class PropScatter {
   private stump(t: Tree, matrix: THREE.Matrix4): THREE.Mesh {
     const cut = t.cut!;
     const key = `${t.shape}:${cut.y}:${cut.slope.join(':')}`;
-    let geometry = this.stumps.get(key);
-    if (!geometry) this.stumps.set(key, (geometry = mergeTree([cactusStump(t.shape, cut)])));
+    let geometry = this.stumpGeometry.get(key);
+    if (!geometry) this.stumpGeometry.set(key, (geometry = mergeTree([cactusStump(t.shape, cut)])));
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.copy(matrix);
