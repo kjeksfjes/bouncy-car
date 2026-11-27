@@ -55,6 +55,11 @@ export interface LightFixtureDef {
    * while the lens is whole, seen through the hole knocked in it once it's smashed (see breakLens).
    */
   inside?: THREE.Object3D;
+  /**
+   * Where its wire comes out of it (group-local: car-local orientation, from the mount point);
+   * without one, WIRE.behind m behind its lens.
+   */
+  tie?: THREE.Vector3;
   /** The bulbs' own material in `inside` (this lamp's alone): lit while they survive (see CarLights.lightBulbs). */
   bulbs?: THREE.MeshStandardMaterial;
   /** This lamp's own smashed lens (instead of its kind's shared one): its glass left lit by surviving bulbs. */
@@ -84,7 +89,7 @@ interface Fixture extends LightFixtureDef {
   pos: THREE.Vector3;
   prev: THREE.Vector3;
   socketPrev: THREE.Vector3;
-  wire: THREE.Line | null;
+  wire: HangingWire | null;
   /** Re-hang at rest on the next update (after a teleport). */
   snap: boolean;
   /** The socket's previous position isn't known yet (first update after dropping out). */
@@ -160,11 +165,96 @@ const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
 const _hit = new THREE.Vector3();
 
-const wireMaterial = new THREE.LineBasicMaterial({ color: '#141416' });
+/**
+ * A dangling lamp's wire: a small loom of insulated wires, `radius` m thick, `sides` round, drawn
+ * in `segments`; tied `behind` m behind a lamp's lens unless it says where (LightFixtureDef.tie).
+ */
+const WIRE = { radius: 0.004, sides: 6, segments: 10, behind: 0.03, colour: '#141416' };
+const wireMaterial = new THREE.MeshStandardMaterial({ color: WIRE.colour, roughness: 0.55 });
+const _q0 = new THREE.Vector3();
+const _q1 = new THREE.Vector3();
+const _q2 = new THREE.Vector3();
+const _qt = new THREE.Vector3();
+const _qn = new THREE.Vector3();
+const _qb = new THREE.Vector3();
+const _qp = new THREE.Vector3();
+const _tie = new THREE.Vector3();
+
+/**
+ * A wire hanging between two points: a thin tube along a curve that sags under its own weight
+ * when there's slack (its length longer than the gap) and draws straight when pulled taut.
+ */
+class HangingWire {
+  readonly mesh: THREE.Mesh;
+  private readonly position: THREE.BufferAttribute;
+
+  constructor() {
+    const W = WIRE;
+    const geometry = new THREE.BufferGeometry();
+    this.position = new THREE.BufferAttribute(new Float32Array((W.segments + 1) * W.sides * 3), 3);
+    geometry.setAttribute('position', this.position);
+    const index: number[] = [];
+    for (let i = 0; i < W.segments; i++) {
+      for (let j = 0; j < W.sides; j++) {
+        const a = i * W.sides + j;
+        const b = i * W.sides + ((j + 1) % W.sides);
+        // Wound to face out.
+        index.push(a, b, a + W.sides, b, b + W.sides, a + W.sides);
+      }
+    }
+    geometry.setIndex(index);
+    this.mesh = new THREE.Mesh(geometry, wireMaterial);
+    this.mesh.frustumCulled = false;
+  }
+
+  /**
+   * Hangs it from `from` to `to` (world), `length` m long: a parabola's sag for its slack (a
+   * quadratic curve whose middle hangs that far below the straight line).
+   */
+  set(from: THREE.Vector3, to: THREE.Vector3, length: number): void {
+    const W = WIRE;
+    const gap = from.distanceTo(to);
+    // A shallow parabola over `gap` is `gap + 8 sag² / (3 gap)` long.
+    const sag = gap < length ? Math.min(length / 2, Math.sqrt((3 * Math.max(gap, 1e-3) * (length - gap)) / 8)) : 0;
+    // The control point hangs twice as far below the middle as the curve's middle does.
+    _q1.addVectors(from, to).multiplyScalar(0.5).y -= 2 * sag;
+    for (let i = 0; i <= W.segments; i++) {
+      const t = i / W.segments;
+      const u = 1 - t;
+      // The point and its tangent along the quadratic curve.
+      _qp.copy(from).multiplyScalar(u * u).addScaledVector(_q1, 2 * u * t).addScaledVector(to, t * t);
+      _q0.subVectors(_q1, from).multiplyScalar(u);
+      _q2.subVectors(to, _q1).multiplyScalar(t);
+      _qt.addVectors(_q0, _q2);
+      if (_qt.lengthSq() < 1e-12) _qt.subVectors(to, from);
+      if (_qt.lengthSq() < 1e-12) _qt.set(0, -1, 0);
+      _qt.normalize();
+      // A ring round it, square to its way.
+      _qn.set(1, 0, 0);
+      if (Math.abs(_qt.x) > 0.9) _qn.set(0, 0, 1);
+      _qn.cross(_qt).normalize();
+      _qb.crossVectors(_qt, _qn);
+      for (let j = 0; j < W.sides; j++) {
+        const a = (j / W.sides) * Math.PI * 2;
+        const c = Math.cos(a) * W.radius;
+        const s = Math.sin(a) * W.radius;
+        this.position.setXYZ(i * W.sides + j, _qp.x + _qn.x * c + _qb.x * s, _qp.y + _qn.y * c + _qb.y * s, _qp.z + _qn.z * c + _qb.z * s);
+      }
+    }
+    this.position.needsUpdate = true;
+    this.mesh.geometry.computeVertexNormals();
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+  }
+}
 
 /** A stand-in wire, for compiling the wire's shader at load (see crashWarmUpObjects). */
-export function lightWireWarmUp(): THREE.Line {
-  return new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0.01, 0)]), wireMaterial);
+export function lightWireWarmUp(): THREE.Mesh {
+  const wire = new HangingWire();
+  wire.set(new THREE.Vector3(), new THREE.Vector3(0, -0.1, 0), 0.12);
+  return wire.mesh;
 }
 const raycaster = new THREE.Raycaster();
 const _w = new THREE.Vector3();
@@ -460,10 +550,7 @@ export class CarLights {
         f.wireDir.copy(_d);
       }
       f.group.position.copy(f.pos);
-      const wire = f.wire!.geometry.getAttribute('position') as THREE.BufferAttribute;
-      wire.setXYZ(0, socket.x, socket.y, socket.z);
-      wire.setXYZ(1, f.pos.x, f.pos.y, f.pos.z);
-      wire.needsUpdate = true;
+      f.wire!.set(socket, this.tieOf(f), T.wireLength);
     }
   }
 
@@ -537,11 +624,17 @@ export class CarLights {
     f.hangTime = 0;
     f.wireDamage = 0;
     f.tension = 0;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute([...f.socketPrev.toArray(), ...f.pos.toArray()], 3));
-    f.wire = new THREE.Line(geometry, wireMaterial);
-    f.wire.frustumCulled = false;
-    this.scene.add(f.wire);
+    f.group.position.copy(f.pos);
+    f.wire = new HangingWire();
+    f.wire.set(f.socketPrev, this.tieOf(f), T.wireLength);
+    this.scene.add(f.wire.mesh);
+  }
+
+  /** Where dangling `f`'s wire comes out of it now (world; see LightFixtureDef.tie). */
+  private tieOf(f: Fixture): THREE.Vector3 {
+    if (f.tie) _tie.copy(f.tie);
+    else _tie.copy(f.normal).multiplyScalar(-WIRE.behind);
+    return _tie.applyQuaternion(f.group.quaternion).add(f.group.position);
   }
 
   /**
@@ -640,8 +733,9 @@ export class CarLights {
 
   private removeWire(f: Fixture): void {
     if (!f.wire) return;
-    this.scene.remove(f.wire);
-    f.wire.geometry.dispose();
+    // Its material is shared.
+    this.scene.remove(f.wire.mesh);
+    f.wire.dispose();
     f.wire = null;
   }
 }

@@ -28,12 +28,29 @@ const HEAD_GLOW = { colour: '#ffe2a8', size: 3.2, opacity: 0.45 };
  * either way from the middle), each in a socket `socket` m in radius and `socketLength` m long
  * through it, ringed (`ring` m thick), a wire (`wire` m thick) running from one down off the panel;
  * a screw boss in each corner (`boss` m in radius, `bossAt` shares of its half sizes out, a dark
- * screw hole in it), and a rib across over the panel (`rib`: m thick). Feel values.
+ * screw hole in it), and a rib across over the panel (`rib`: m thick). Seen from outside (a lamp
+ * knocked loose, hanging on its wire), the housing is dull stamped steel (`back`, as rough as
+ * `backRough`, `backMetal` metallic: a mirror would only show the sky), its outside `backGap` m out
+ * from its inside, with a rib stamped across it (`backRib` m wide and proud); through its floor
+ * stick the bulbs' sockets (`socketBack` m long), each with its wire
+ * (`backWire` m long) out of the back; and a mounting stud (`stud` m thick, `studLength` m long)
+ * with its nut (`nut` m across, as thick as `nutHeight`) at each corner boss. Feel values.
  */
 const LAMP_INSIDE = {
   depth: 0.018,
   housing: '#d4d6d8',
   rough: 0.22,
+  back: '#9c9a96',
+  backRough: 0.6,
+  backMetal: 0.55,
+  backGap: 0.002,
+  backRib: 0.006,
+  socketBack: 0.016,
+  backWire: 0.045,
+  stud: 0.0035,
+  studLength: 0.014,
+  nut: 0.007,
+  nutHeight: 0.004,
   panel: [0.82, 0.62] as const,
   panelRise: 0.003,
   socket: 0.018,
@@ -875,6 +892,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // A taillight's inside (see lampInside): the housing seen from within, the bulb's socket and the bulb.
   const insideMats = {
     housing: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.housing, roughness: LAMP_INSIDE.rough, metalness: 1, side: THREE.BackSide }),
+    back: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.back, roughness: LAMP_INSIDE.backRough, metalness: LAMP_INSIDE.backMetal }),
     panel: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.housing, roughness: LAMP_INSIDE.rough, metalness: 1 }),
     socket: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.socketColour, roughness: 0.5, metalness: 0.6 }),
     bulb: new THREE.MeshStandardMaterial({ color: LAMP_INSIDE.bulbColour, roughness: 0.1, metalness: 0.2 }),
@@ -888,7 +906,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
    * LAMP_INSIDE.depth deep behind the lens's back (22 mm in), seen from inside (light grey, matte),
    * with its bulb in its socket on its floor, in the middle; tilted as the lens, in `group`, hidden.
    */
-  const lampInside = (w: number, h: number, tilt: number, group: THREE.Group): { inside: THREE.Object3D; bulbs: THREE.MeshStandardMaterial } => {
+  const lampInside = (w: number, h: number, tilt: number, group: THREE.Group): { inside: THREE.Object3D; bulbs: THREE.MeshStandardMaterial; tie: THREE.Vector3 } => {
     const I = LAMP_INSIDE;
     // This lamp's own bulbs (lit or not on their own, see CarLights.lightBulbs).
     const bulbs = insideMats.bulb.clone();
@@ -901,6 +919,44 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     // BoxGeometry's faces in order +x, −x, +y, −y, +z, −z, 6 indices each: drop +z (the front).
     tray.setIndex(Array.from(index.array).filter((_, i) => Math.floor(i / 6) !== 4));
     const housing = new THREE.Mesh(tray, insideMats.housing);
+    // The housing seen from outside, always there: hidden in the recess behind the lens, it shows
+    // once the lamp is knocked loose. `backGap` m outside the inside's walls and floor, so the
+    // panel, sockets and bosses standing on the floor don't fight it for the same plane.
+    const g = I.backGap;
+    const shell = new THREE.BoxGeometry(w + 2 * g, h + 2 * g, I.depth + g).translate(0, 0, back - (I.depth + g) / 2);
+    shell.setIndex(Array.from(shell.getIndex()!.array).filter((_, i) => Math.floor(i / 6) !== 4));
+    const rear = back - I.depth - g;
+    const outside: THREE.Mesh[] = [new THREE.Mesh(shell, insideMats.back)];
+    // A rib stamped across its back.
+    outside.push(new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, I.backRib, I.backRib).translate(0, h * 0.12, rear - I.backRib / 2), insideMats.back));
+    // The lamp's own wire to the car comes out of the first socket (see LightFixtureDef.tie).
+    const tie = new THREE.Vector3(I.bulbsAt[0] * w * 0.5, 0, rear - I.socketBack).applyAxisAngle(new THREE.Vector3(1, 0, 0), tilt);
+    I.bulbsAt.forEach((k, n) => {
+      const x = k * w * 0.5;
+      // The socket through the floor; the others' wires out of their backs, hanging down.
+      const end = rear - I.socketBack;
+      outside.push(new THREE.Mesh(new THREE.CylinderGeometry(I.socket * 0.85, I.socket, I.socketBack, 12).rotateX(Math.PI / 2).translate(x, 0, rear - I.socketBack / 2), insideMats.socket));
+      if (n === 0) return;
+      const wire = new THREE.CylinderGeometry(I.wire, I.wire, I.backWire, 5).rotateX(0.5).translate(x, -I.backWire * 0.44, end - I.backWire * 0.2);
+      outside.push(new THREE.Mesh(wire, insideMats.wire));
+    });
+    // A mounting stud and its nut at each corner boss.
+    for (const sx of [-1, 1]) {
+      for (const sy of [-1, 1]) {
+        const x = sx * I.bossAt[0] * w * 0.5;
+        const y = sy * I.bossAt[1] * h * 0.5;
+        outside.push(
+          new THREE.Mesh(new THREE.CylinderGeometry(I.stud, I.stud, I.studLength, 6).rotateX(Math.PI / 2).translate(x, y, rear - I.studLength / 2), insideMats.socket),
+          new THREE.Mesh(new THREE.CylinderGeometry(I.nut, I.nut, I.nutHeight, 6).rotateX(Math.PI / 2).translate(x, y, rear - I.nutHeight / 2), insideMats.socket),
+        );
+      }
+    }
+    for (const mesh of outside) {
+      mesh.geometry.rotateX(tilt);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
     const floor = back - I.depth;
     // The raised panel on the floor (its back face hidden against the floor), and the ringed socket through it.
     const panel = new THREE.Mesh(new THREE.BoxGeometry(w * I.panel[0], h * I.panel[1], I.panelRise).translate(0, 0, floor + I.panelRise / 2), insideMats.panel);
@@ -939,7 +995,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     }
     inside.visible = false;
     group.add(inside);
-    return { inside, bulbs };
+    return { inside, bulbs, tie };
   };
 
   const brakeLight = (mat.taillight as THREE.MeshStandardMaterial).clone();
@@ -974,6 +1030,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const built = lampInside(w, h, tilt, lights[lights.length - 1].group);
     lights[lights.length - 1].inside = built.inside;
     lights[lights.length - 1].bulbs = built.bulbs;
+    lights[lights.length - 1].tie = built.tie;
     // Its own smashed lens, so its glass can stay lit by its own surviving bulbs (see CarLights.lightBulbs).
     const ownSmashed = own(mat.brokenTail, false);
     withBreak(ownSmashed, false);
