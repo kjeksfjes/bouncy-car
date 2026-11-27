@@ -152,8 +152,8 @@ export function buildCactus(i: number, far = false): THREE.BufferGeometry[] {
 /** A cactus shape's parts, and where its trunk runs (see buildCactus). */
 interface CactusModel {
   trunk: THREE.BufferGeometry;
-  /** Each arm, and the way it leaves the trunk (level, out from the trunk's middle line). */
-  arms: { geometry: THREE.BufferGeometry; dir: THREE.Vector3 }[];
+  /** Each arm, the way it leaves the trunk (level, out from the trunk's middle line), and what it collides as standing (see cactusArms). */
+  arms: { geometry: THREE.BufferGeometry; dir: THREE.Vector3; segments: ArmSegment[] }[];
   /** The trunk's middle line `y` m up, and how thick it is there (m). */
   axis: (y: number) => THREE.Vector3;
   radius: (y: number) => number;
@@ -188,6 +188,7 @@ function cactusModel(i: number, far: boolean): CactusModel {
     for (let d = 0; d < level; d += step) path.push(base.clone().addScaledVector(dir, d));
     const corner = base.clone().addScaledVector(dir, level);
     const arcSteps = far ? 2 : 6;
+    const elbow = path.length + arcSteps / 2;
     for (let k = 0; k <= arcSteps; k++) {
       const a = (k / arcSteps) * (Math.PI / 2);
       path.push(corner.clone().addScaledVector(dir, Math.sin(a) * bend).add(new THREE.Vector3(0, (1 - Math.cos(a)) * bend, 0)));
@@ -212,8 +213,14 @@ function cactusModel(i: number, far: boolean): CactusModel {
     // through them), narrowing toward its tip as it rises (see armTaper).
     const thickness = (at: THREE.Vector3) =>
       arm.radius * (1 - CACTUS.armTaper * THREE.MathUtils.clamp((at.y - arm.at) / Math.max(arm.top - arm.at, 0.1), 0, 1));
+    // What it collides as: straight stretches from the trunk's skin out, across the elbow in two
+    // and up to the tip of its dome, each as thick as the arm is in its middle.
+    const tip = path[path.length - 1];
+    const dome = tip.clone().addScaledVector(tip.clone().sub(path[path.length - 2]).normalize(), thickness(tip) * 0.75);
+    const knots = [base.clone().addScaledVector(dir, p.radius * 0.8), corner, path[elbow], rise.clone().setY(from), dome];
+    const segments = knots.slice(1).map((to, k) => ({ from: knots[k], to, radius: thickness(knots[k].clone().lerp(to, 0.5)) * 0.95 }));
     // No spines on the stretch inside the trunk (they'd poke out through it).
-    arms.push({ geometry: tube(path, thickness, ribs, far ? 0 : CACTUS.groove, random, far, p.radius, !far), dir });
+    arms.push({ geometry: tube(path, thickness, ribs, far ? 0 : CACTUS.groove, random, far, p.radius, !far), dir, segments });
   }
   return {
     trunk: trunkGeometry,
@@ -424,6 +431,25 @@ const nearModel = (i: number) => {
 export interface TrunkBreak {
   y: number;
   slope: readonly [number, number];
+}
+
+/** A straight stretch of a standing cactus's arm, in the cactus's own frame at scale 1 (m): a cylinder `radius` thick from `from` to `to`. */
+export interface ArmSegment {
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  radius: number;
+}
+
+/** What each arm of cactus shape `i` collides as while it stands (see PropScatter.populate). */
+export function cactusArms(i: number): readonly ArmSegment[][] {
+  return nearModel(i).arms.map((a) => a.segments);
+}
+
+/** How far (m, at scale 1) cactus shape `i` reaches out from its middle line at most: its trunk, or its arms. */
+export function cactusReach(i: number): number {
+  let reach = CACTUS_PLANS[i].radius;
+  for (const arm of cactusArms(i)) for (const g of arm) reach = Math.max(reach, Math.hypot(g.to.x, g.to.z) + g.radius, Math.hypot(g.from.x, g.from.z) + g.radius);
+  return reach;
 }
 
 /** How high (m, at scale 1) the trunk of cactus shape `i` can break and still leave every arm above the break. */

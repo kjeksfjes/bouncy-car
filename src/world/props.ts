@@ -6,7 +6,7 @@ import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
 import { OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
-import { buildCactus, CACTUS_PLANS, cactusStump } from './cactus';
+import { buildCactus, CACTUS_PLANS, cactusArms, cactusStump } from './cactus';
 import type { EnvGrid } from './environment';
 
 export const COLORS = {
@@ -504,14 +504,23 @@ export interface ChunkProps {
   dispose(): void;
 }
 
-/** A whole cactus standing in a loaded chunk: drawn as instance `index` of `mesh`, posed by `matrix` (see CactusBreaks). */
+/**
+ * A whole cactus standing in a loaded chunk: drawn as instance `index` of `mesh`, posed by
+ * `matrix` (see CactusBreaks); colliding as its trunk's `collider` and each arm's stretches (see cactusArms).
+ */
 export interface StandingCactus {
   tree: Tree;
   mesh: THREE.InstancedMesh;
   index: number;
   matrix: THREE.Matrix4;
   collider: RAPIER.Collider;
+  arms: RAPIER.Collider[][];
 }
+
+const _from = new THREE.Vector3();
+const _to = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _turn = new THREE.Quaternion();
 
 /** Scatters trees over terrain chunks, with fixed trunk colliders. */
 export class PropScatter {
@@ -526,7 +535,7 @@ export class PropScatter {
     oak: this.oak.crown,
     ...cacti(false),
   };
-  /** The whole cacti in the loaded chunks, by collider handle (see CactusBreaks). */
+  /** The whole cacti in the loaded chunks, by the handle of each of their colliders, trunk and arms (see CactusBreaks). */
   readonly cacti = new Map<number, StandingCactus>();
   /** Broken cacti's stumps, by shape and height. */
   private readonly stumps = new Map<string, THREE.BufferGeometry>();
@@ -553,7 +562,7 @@ export class PropScatter {
 
     const matrices = new Map<TreeKind, THREE.Matrix4[]>();
     const objects: THREE.Object3D[] = [];
-    const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider }[] = [];
+    const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider; arms: RAPIER.Collider[][] }[] = [];
     // Cells don't align with chunk edges (64 / 9), so scan one extra and keep what falls inside.
     for (let gz = 0; gz <= size / TREE_CELL; gz++) {
       for (let gx = 0; gx <= size / TREE_CELL; gx++) {
@@ -577,7 +586,9 @@ export class PropScatter {
           RAPIER.ColliderDesc.cylinder(halfHeight, t.radius).setTranslation(t.x, t.y + halfHeight, t.z).setFriction(TRUNK_FRICTION),
           body,
         );
-        if (t.species === 'cactus' && t.cut === undefined) cacti.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, collider });
+        if (t.species === 'cactus' && t.cut === undefined) {
+          cacti.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, collider, arms: this.cactusArms(t, q, body) });
+        }
       }
     }
 
@@ -592,7 +603,8 @@ export class PropScatter {
       meshes.set(kind, mesh);
     }
     for (const c of cacti) {
-      this.cacti.set(c.collider.handle, { tree: c.tree, mesh: meshes.get(c.kind)!, index: c.index, matrix: matrices.get(c.kind)![c.index], collider: c.collider });
+      const standing: StandingCactus = { tree: c.tree, mesh: meshes.get(c.kind)!, index: c.index, matrix: matrices.get(c.kind)![c.index], collider: c.collider, arms: c.arms };
+      for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.set(collider.handle, standing);
     }
     objects.forEach((o) => sightBlockers.add(o));
 
@@ -601,7 +613,7 @@ export class PropScatter {
       // Tree geometry and the material are shared across chunks; the instance buffers and the oaks'
       // draped feet are the chunk's own.
       dispose: () => {
-        for (const c of cacti) this.cacti.delete(c.collider.handle);
+        for (const c of cacti) for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.delete(collider.handle);
         objects.forEach((o) => {
           sightBlockers.delete(o);
           if (o instanceof THREE.InstancedMesh) o.dispose();
@@ -610,6 +622,30 @@ export class PropScatter {
         });
       },
     };
+  }
+
+  /**
+   * Whole cactus `t`'s arms' colliders on chunk `body`, turned by `yaw` (its quaternion): a
+   * cylinder per straight stretch (see cactusArms), slippery like its trunk.
+   */
+  private cactusArms(t: Tree, yaw: THREE.Quaternion, body: RAPIER.RigidBody): RAPIER.Collider[][] {
+    return cactusArms(t.shape).map((arm) =>
+      arm.map((g) => {
+        _from.copy(g.from).applyQuaternion(yaw).multiplyScalar(t.scale);
+        _to.copy(g.to).applyQuaternion(yaw).multiplyScalar(t.scale);
+        const length = _from.distanceTo(_to);
+        // A cylinder stands along y: turned onto the stretch.
+        _turn.setFromUnitVectors(_up, _to.clone().sub(_from).normalize());
+        _from.add(_to).multiplyScalar(0.5);
+        return this.world.createCollider(
+          RAPIER.ColliderDesc.cylinder(length / 2, g.radius * t.scale)
+            .setTranslation(t.x + _from.x, t.y + _from.y, t.z + _from.z)
+            .setRotation(_turn)
+            .setFriction(TRUNK_FRICTION),
+          body,
+        );
+      }),
+    );
   }
 
   /** A broken cactus's stump, posed by `matrix` (see TreeLayout.fell). */

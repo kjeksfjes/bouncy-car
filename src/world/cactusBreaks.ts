@@ -17,8 +17,10 @@ import type { TreeLayout } from './trees';
  * there: the rest falls whole. From `more[0]` × the breaking speed the trunk breaks again above,
  * from `more[1]` × twice, at random heights at least `gap` m apart and `gap` m under its top, each
  * a little aslant (up to `tilt`); each arm comes off with a chance rising from none at `arms[0]` ×
- * the breaking speed to sure at `arms[1]` × (else it stays on its stretch of trunk). The pieces topple away from the hit, turning `topple` × as fast as the hit
- * piece's speed over half the height above the stump would. A lighter hit makes it give: it leans
+ * the breaking speed to sure at `arms[1]` × (else it stays on its stretch of trunk). A hit on an
+ * arm counts as one on the trunk just below its arms, and breaking, it takes that arm off. The
+ * pieces topple away from the hit, turning `topple` × as fast as the hit piece's speed over half
+ * the height above the stump would. A lighter hit makes it give: it leans
  * away (`sway.kick` × the speed the hit would give its trunk, over half its height, in rad/s; at
  * most `sway.max` rad) and springs back upright, `sway.hz` times a second, damped by `sway.damping`
  * (of critical). Feel values.
@@ -104,9 +106,13 @@ export class CactusBreaks {
     const cacti = this.terrain.props.cacti;
     const cactus = cacti.get(h1) ?? cacti.get(h2);
     if (!cactus) return force;
-    const other = this.world.getCollider(cactus.collider.handle === h1 ? h2 : h1);
+    // Its trunk or one of its arms, whichever was hit.
+    const own = cacti.get(h1) === cactus ? h1 : h2;
+    const struck = this.world.getCollider(own);
+    const other = this.world.getCollider(own === h1 ? h2 : h1);
     const hitter = other?.parent();
     if (!other || !hitter || !hitter.isDynamic()) return force;
+    const arm = cactus.arms.findIndex((stretches) => stretches.some((c) => c.handle === own));
     const t = cactus.tree;
     const plan = CACTUS_PLANS[t.shape];
 
@@ -120,11 +126,11 @@ export class CactusBreaks {
     if (_f.lengthSq() < 1e-9) return force;
     const dir = _f.normalize();
 
-    // Where it was hit: the contacts' height up the trunk (at scale 1).
+    // Where it was hit: the contacts' height up the trunk (at scale 1); an arm hit breaks the trunk below its arms.
     const s = t.scale;
     let sum = 0;
     let n = 0;
-    this.world.contactPair(cactus.collider, other, (manifold) => {
+    this.world.contactPair(struck, other, (manifold) => {
       for (let k = 0; k < manifold.numSolverContacts(); k++) {
         const point = manifold.solverContactPoint(k);
         if (!point) continue;
@@ -155,7 +161,8 @@ export class CactusBreaks {
     const hard = closing / tough;
     const breaks = this.breaks(t, cut, hard, dir);
     const off = THREE.MathUtils.clamp((hard - BREAK.arms[0]) / (BREAK.arms[1] - BREAK.arms[0]), 0, 1);
-    const armsOff = plan.arms.map(() => Math.random() < off);
+    // The arm hit comes off.
+    const armsOff = plan.arms.map((_, k) => k === arm || Math.random() < off);
     const mass = BREAK.density * area * (breaks[1] ? breaks[1].y - cut : plan.height - cut) * s;
     this.pending.set(cactus.collider.handle, { cactus, hitter, impulse, dir: dir.clone(), breaks, armsOff, mass });
     return (force * mass) / (m + mass);

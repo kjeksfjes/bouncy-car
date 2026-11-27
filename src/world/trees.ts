@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Stand } from './biome';
 import { FOOTPRINT } from '../vehicle/clearPose';
 import { emptySample, type EnvGrid } from './environment';
-import { CACTUS_PLANS, pickCactusShape, type TrunkBreak } from './cactus';
+import { CACTUS_PLANS, cactusReach, pickCactusShape, type TrunkBreak } from './cactus';
 import { hash2 } from './noise';
 import type { TerrainField } from './terrainField';
 
@@ -35,12 +35,10 @@ const SIZE = { young: 0.6, old: 1.45, vary: 0.15 };
  * ≈20 m across), varied by `scale` (min..max). Its collider is the trunk (and its roots' bulk) below the limbs.
  */
 export const OAK = { radius: 1.8, halfHeight: 2.7, scale: [0.9, 1.1] as const };
-/** The widest collider there can be (m), for search reach. */
-const MAX_REACH = Math.max(
-  MAX_RADIUS * SIZE.old * (1 + SIZE.vary),
-  OAK.radius * OAK.scale[1],
-  ...CACTUS_PLANS.map((p) => p.radius * CACTI.scale[1]),
-);
+/** How far a whole cactus of each shape reaches out with its arms, at scale 1 (m). */
+const CACTUS_REACH = CACTUS_PLANS.map((_, i) => cactusReach(i));
+/** The widest a tree can reach (m), for search reach. */
+const MAX_REACH = Math.max(MAX_RADIUS * SIZE.old * (1 + SIZE.vary), OAK.radius * OAK.scale[1], ...CACTUS_REACH.map((r) => r * CACTI.scale[1]));
 /** Cache cap; the cache is simply cleared when full (lookups are cheap to redo). */
 const CACHE_LIMIT = 20000;
 
@@ -57,8 +55,10 @@ export interface Tree {
   cut?: TrunkBreak;
   /** Snow on the branches, 0 (none) .. 1 (weighed down): a spruce standing where the ground is snowy (see Biome.treeSnow). */
   snow: number;
-  /** Collider radius (m). */
+  /** Collider radius (m): a cactus's trunk's. */
   radius: number;
+  /** How far it reaches out from its middle (m): its radius, or a whole cactus's arms (see cactusReach). Its footprint for steering and placing round it. */
+  reach: number;
   /** A landmark's great oak (species broadleaf, its own model and collider: see OAK). */
   oak: boolean;
 }
@@ -134,6 +134,7 @@ export class TreeLayout {
         species,
         snow: species === 'spruce' ? this.field.biome.treeSnow(x, z, _n, env, hash2(cellX, cellZ, seed + 18)) : 0,
         radius: SPECIES[species].radius * scale,
+        reach: SPECIES[species].radius * scale,
         oak: false,
         shape: 0,
       };
@@ -151,6 +152,7 @@ export class TreeLayout {
     if (this.field.biome.isRock(x, z, this.field.environment.atNode(x, z, grid, _env))) return null;
     const shape = pickCactusShape(hash2(cellX, cellZ, seed + 20));
     const scale = CACTI.scale[0] + (CACTI.scale[1] - CACTI.scale[0]) * hash2(cellX, cellZ, seed + 21);
+    const cut = this.cuts.get(treeKeyAt(x, z));
     return {
       x,
       y: this.field.height(x, z),
@@ -160,9 +162,11 @@ export class TreeLayout {
       species: 'cactus',
       snow: 0,
       radius: CACTUS_PLANS[shape].radius * scale,
+      // A stump has no arms left (it's broken below them).
+      reach: (cut ? CACTUS_PLANS[shape].radius : CACTUS_REACH[shape]) * scale,
       oak: false,
       shape,
-      cut: this.cuts.get(treeKeyAt(x, z)),
+      cut,
     };
   }
 
@@ -192,7 +196,7 @@ export class TreeLayout {
     return n;
   }
 
-  /** Nearest tree whose trunk comes within `clearance` of (x, z), or null. */
+  /** Nearest tree whose trunk (or a cactus's arms: see Tree.reach) comes within `clearance` of (x, z), or null. */
   blocking(x: number, z: number, clearance: number): Tree | null {
     const reach = clearance + MAX_REACH;
     let best: Tree | null = null;
@@ -201,7 +205,7 @@ export class TreeLayout {
       for (let cx = Math.floor((x - reach) / TREE_CELL); cx <= Math.floor((x + reach) / TREE_CELL); cx++) {
         const t = this.inCell(cx, cz);
         if (!t) continue;
-        const gap = Math.hypot(t.x - x, t.z - z) - t.radius;
+        const gap = Math.hypot(t.x - x, t.z - z) - t.reach;
         if (gap < clearance && gap < bestGap) {
           best = t;
           bestGap = gap;
