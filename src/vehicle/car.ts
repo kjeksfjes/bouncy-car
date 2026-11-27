@@ -680,6 +680,7 @@ export class Car {
       const at = this.scrapePoint;
       const field = this.debris.field;
       Object.assign(this.scrapeGround, field.groundMix(at.x, at.z));
+      this.scrapeSoftness = field.sandSoftness(at.x, at.z);
       // Near-vertical rock counts as stone whatever its cover.
       if (field.isHard(at.x, at.z)) this.scrapeGround.stone = 1;
     }
@@ -1401,6 +1402,8 @@ export class Car {
   scrapeSpeed = 0;
   /** What the ground is made of there, when scraping the ground (stone 1 on near-vertical rock). */
   readonly scrapeGround: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
+  /** How loose the sand is there, 0 firm .. 1 loose (see TerrainField.sandSoftness). */
+  scrapeSoftness = 0;
 
   private readonly grindPool: Grind[] = Array.from({ length: MAX_GRINDS }, () => ({
     at: new THREE.Vector3(),

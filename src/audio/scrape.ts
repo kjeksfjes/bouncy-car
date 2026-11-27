@@ -191,14 +191,28 @@ export const SCRAPE = {
       { rate: 18, band: [900, 3500], q: 1.2, length: [0.01, 0.025], level: 0.35 },
     ],
   },
-  // Sand: a soft, fine hiss with a little grit (its own sound: bc-077.13).
+  // Loose sand: the body ploughing it aside, a dark heavy rush (by ear).
   sand: {
-    hzPerMs: 30,
+    base: 200,
+    hzPerMs: 8,
     q: 0.6,
-    grit: 0.5,
-    top: 4000,
-    level: 0.65,
-    grains: [{ rate: 20, band: [2000, 6000], q: 1, length: [0.004, 0.012], level: 0.3 }],
+    grit: 0.15,
+    top: 900,
+    level: 0.9,
+    grains: [],
+  },
+  // Firm sand: it rubs the body, whose panels sound faintly, damped (a grind of smooth noise; by ear).
+  firmSand: {
+    rough: 0,
+    rate: 0.3,
+    sharp: 1500,
+    ring: 0.15,
+    damping: 0.3,
+    rasp: 0,
+    rumble: 1.5,
+    drive: 1,
+    level: 1.5,
+    grains: [],
   },
   dirt: {
     hzPerMs: 35,

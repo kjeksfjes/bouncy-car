@@ -130,6 +130,14 @@ const SAND_HIT = {
 };
 
 /**
+ * The car landing in sand, by ear: the sand gives way, so its wheels' thunk is softer (× `thunk`,
+ * without its pitched knock) under a long, muffled whumpf, noise low-passed at `whumpf` Hz,
+ * `level` loud, lasting `decay[0]` s, `decay[1]` s longer for a full landing. A belly-flop into
+ * sand whumpfs the same way. Weighed by the sand's share of the ground.
+ */
+const SAND_LANDING = { thunk: 0.45, whumpf: 240, level: 1.4, decay: [0.28, 0.15] as const };
+
+/**
  * The engine's exhaust sound after the pulses (see engineWorklet.ts), by ear: a muscle car is dark,
  * so the rasp only comes through under full throttle and the muffler stays low until the revs climb.
  */
@@ -345,17 +353,28 @@ class CarVoice {
       this.drag.set(SCRAPE.snow, 0, 0, pitch, now);
       return;
     }
+    // Sand by how loose it is: loose sand drags (ploughed aside), firm sand grinds (rubbing the panels).
+    const loose = ground.sand * car.scrapeSoftness;
+    const firm = ground.sand - loose;
+    const softWeight = ground.grass + ground.snow + ground.dirt + ground.sand;
+    const firmShare = softWeight > 0 ? ((1 - hardShare) * firm) / softWeight : 0;
+    const dragShare = 1 - hardShare - firmShare;
+    const grinding = blendGrind([
+      [hard, hardShare],
+      [SCRAPE.firmSand, firmShare],
+    ]);
     const soft = blendDrag([
       [SCRAPE.grass, ground.grass],
       [SCRAPE.snow, ground.snow],
       [SCRAPE.dirt, ground.dirt],
-      [SCRAPE.sand, ground.sand],
+      [SCRAPE.sand, loose],
     ]);
     const level = MIX.scrape * this.level;
-    this.grind.set(hard, slide, level * hardShare, pitch, now);
-    this.drag.set(soft, slide, level * (1 - hardShare), pitch, now);
-    if (hardShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, hard.grains, slide, level * hardShare, pitch, dt, now);
-    if (hardShare < 0.98) scrapeGrains(this.ctx, this.noise, this.panner, soft.grains, slide, level * (1 - hardShare), pitch, dt, now);
+    const grindShare = hardShare + firmShare;
+    this.grind.set(grinding, slide, level * grindShare, pitch, now);
+    this.drag.set(soft, slide, level * dragShare, pitch, now);
+    if (grindShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, grinding.grains, slide, level * grindShare, pitch, dt, now);
+    if (dragShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, soft.grains, slide, level * dragShare, pitch, dt, now);
   }
 
   dispose(): void {
@@ -669,9 +688,12 @@ class AudioEngine {
     const k = Math.min(1, severity / 10);
     const out = this.oneShotOut(at, MIX.crunch * (0.2 + 0.8 * k), true);
     if (surface === 'ground') {
-      // Belly-flopping into snow: a muffled whumpf. Metal only joins in on violent hits.
+      // Belly-flopping into snow: a muffled whumpf; into sand, a deeper, longer one (the ground
+      // under its wheels taken as where it lands). Metal only joins in on violent hits.
+      const sand = car.tyreGround.sand;
       this.bodyHit(out, 0.3 * k, 0.4 + 0.5 * k, 0.12 + 0.15 * k);
-      this.noiseBurst(out, 'lowpass', 500, 0.7, 0.9, 0.12 + 0.15 * k);
+      if (sand < 1) this.noiseBurst(out, 'lowpass', 500, 0.7, 0.9 * (1 - sand), 0.12 + 0.15 * k);
+      if (sand > 0) this.sandWhumpf(out, k, sand);
       if (k > 0.5) this.crumple(out, (k - 0.5) * 2);
       this.duck(car, k * 0.5);
       return;
@@ -701,10 +723,14 @@ class AudioEngine {
     const k = THREE.MathUtils.clamp((strength - LANDING.from) / (LANDING.full - LANDING.from), 0, 1);
     if (k <= 0) return;
     const out = this.oneShotOut(at, MIX.thud * (0.3 + 0.7 * k), true);
-    // A firm suspension thunk, never a sub boom: landings happen constantly.
-    this.bodyHit(out, 0, 0.3 + 0.4 * k, 0.1 + 0.08 * k);
-    this.noiseBurst(out, 'bandpass', 320, 1, 0.7, 0.09);
-    this.tone(out, 'triangle', 210 + Math.random() * 40, 0.35, 0.08);
+    // A firm suspension thunk, never a sub boom: landings happen constantly. Softer in sand, which
+    // whumpfs as it gives way (see SAND_LANDING).
+    const sand = car.tyreGround.sand;
+    const firm = 1 - (1 - SAND_LANDING.thunk) * sand;
+    this.bodyHit(out, 0, (0.3 + 0.4 * k) * firm, 0.1 + 0.08 * k);
+    this.noiseBurst(out, 'bandpass', 320, 1, 0.7 * firm, 0.09);
+    if (sand < 1) this.tone(out, 'triangle', 210 + Math.random() * 40, 0.35 * (1 - sand), 0.08);
+    if (sand > 0) this.sandWhumpf(out, k, sand);
     this.duck(car, k * k * 0.4);
   }
 
@@ -863,6 +889,12 @@ class AudioEngine {
     const to = THREE.MathUtils.lerp(85, 45, depth);
     this.sweep(out, 'sine', from, to, peak, decay);
     this.sweep(out, 'triangle', from * 1.8, to * 1.8, peak * 0.45, decay * 0.7);
+  }
+
+  /** Sand giving way under a landing `k` 0..1 hard, `share` of the ground sand (see SAND_LANDING). */
+  private sandWhumpf(out: AudioNode, k: number, share: number): void {
+    const S = SAND_LANDING;
+    this.noiseBurst(out, 'lowpass', S.whumpf, 0.7, S.level * share, S.decay[0] + S.decay[1] * k);
   }
 
   /** Sheet metal folding: a cluster of short, differently pitched noise grains. */
