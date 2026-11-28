@@ -18,8 +18,9 @@ lightning inside.
 - **Desert:** sand drifting between pale and red ochre, wind ripples
   that run up to the crests and stop dead, smooth loose sand, and red
   sandstone on faces too steep for sand. Transverse dunes 18–34 m tall
-  (now and then a giant), and long descents dropping away 150–250 m
-  from a sharp edge. A cloudless pale sky, a bright sun and dry haze, so
+  (now and then a giant), and descents dropping away from a sharp
+  edge: gentle ones with the dunes on them, and now and then a long
+  steep stretch of 250–400 m. (Dev: O for only steep or only gentle.) A cloudless pale sky, a bright sun and dry haze, so
   distant dunes fade toward pink-lavender.
 - **Driving in sand:** wind-packed sand is firm, crests and lee sides
   loose: less grip, ploughing front tyres and drag, slides that brake

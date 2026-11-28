@@ -4,7 +4,7 @@ import { SUN_DIR } from '../render/stage';
 import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type SandLooseness, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
-import { Descents, type DescentStyle } from './descents';
+import { DEFAULT_DESCENT_STYLE, Descents, type DescentStyle } from './descents';
 import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
@@ -190,7 +190,7 @@ export class TerrainField {
   constructor(
     readonly seed: number,
     readonly preset: TerrainPreset = 'classic',
-    readonly descentStyle: DescentStyle = 'steep',
+    readonly descentStyle: DescentStyle = DEFAULT_DESCENT_STYLE,
   ) {
     this.biome = new Biome(seed, SUN_DIR);
     this.large = makeNoise(seed);

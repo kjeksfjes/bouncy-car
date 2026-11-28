@@ -23,7 +23,7 @@ import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
-import { DESCENT_CHOICES, type DescentStyle } from './world/descents';
+import { DEFAULT_DESCENT_STYLE, DESCENT_CHOICES, type DescentStyle } from './world/descents';
 import { BIOMES } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
@@ -978,13 +978,13 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 /** Where the choice of the desert's descents is kept in the browser (see DESCENT_STYLES). */
 const DESCENT_STORE = 'bouncy.descents';
 
-/** The desert's descents chosen last time: steep unless another was picked (or nothing is kept). */
+/** The desert's descents chosen last time: the default unless another was picked (or nothing is kept). */
 function storedDescentStyle(): DescentStyle {
   try {
     const kept = localStorage.getItem(DESCENT_STORE);
-    return DESCENT_CHOICES.find((c) => c === kept) ?? 'steep';
+    return DESCENT_CHOICES.find((c) => c === kept) ?? DEFAULT_DESCENT_STYLE;
   } catch {
-    return 'steep';
+    return DEFAULT_DESCENT_STYLE;
   }
 }
 

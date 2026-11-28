@@ -72,6 +72,9 @@ export type DescentStyle = keyof typeof DESCENT_STYLES | 'mixed';
 /** The descents' options in the order dev key O steps through them. */
 export const DESCENT_CHOICES: readonly DescentStyle[] = ['steep', 'gentle', 'mixed'];
 
+/** The descents a game gets unless another was picked with O. */
+export const DEFAULT_DESCENT_STYLE: DescentStyle = 'mixed';
+
 interface Descent {
   /** Where the edge lies (m down the slope from the desert's start, before its wander), how much it drops and over how long. */
   at: number;
@@ -86,7 +89,7 @@ interface Descent {
 export class Descents {
   private readonly rows: DescentRow[];
 
-  constructor(seed: number, style: DescentStyle = 'steep') {
+  constructor(seed: number, style: DescentStyle = DEFAULT_DESCENT_STYLE) {
     const wave = makeNoise(seed + 70);
     if (style !== 'mixed') {
       this.rows = [new DescentRow(seed + 701, 0, DESCENTS.slot, DESCENTS.chance, DESCENT_STYLES[style], wave)];
