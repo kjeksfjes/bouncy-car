@@ -3,6 +3,65 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.13.0 – "Into the Desert" (2026-11-28)
+
+Below the grassland the mountain dries out into a steppe and then an
+endless desert: dunes to fly off, long steep descents, sand that drives
+and sounds like sand, cacti and dead trees that snap, dust devils, and
+once a descent a sandstorm rolling in as a wall of dust with dry
+lightning inside.
+
+- **Steppe:** from 10 km the grass yellows to straw, tufts and shrubs
+  dry out and the woods end, dead trees stand scattered about, young
+  column cacti appear, and sand spreads in patches until it's all sand
+  from 11 km.
+- **Desert:** sand drifting between pale and red ochre, wind ripples
+  that run up to the crests and stop dead, smooth loose sand, and red
+  sandstone on faces too steep for sand. Transverse dunes 18–34 m tall
+  (now and then a giant), and long descents dropping away 150–250 m
+  from a sharp edge. A cloudless pale sky, a bright sun and dry haze, so
+  distant dunes fade toward pink-lavender.
+- **Driving in sand:** wind-packed sand is firm, crests and lee sides
+  loose: less grip, ploughing front tyres and drag, slides that brake
+  themselves and softer landings. The car settles into the sand, and
+  hits on sand do less damage.
+- **Sand everywhere:** tyres throw heavy sand and fine grains, a slide
+  fans splats out from its track, firm sand raises a long dust plume
+  that spreads into haze (thinned so the car stays in sight), and the
+  tyres press tracks as deep as the load and the sand's softness. The
+  car gathers dust, inside too once it's opened up, and keeps it.
+- **Sandstorm:** once a descent, at about 13 km, a towering wall of
+  churning dust rolls in out of the distance under a darkening sky,
+  with dry lightning in it and now and then a bolt to the ground.
+  Inside, murky brown haze, a dimmed sun, streaking grit, sand blowing
+  off the crests and along the ground, and thunder that cracks close by
+  and rolls from afar.
+- **Dust devils** rise ahead now and then in clear weather and drift
+  with the wind.
+- **Cacti and dead trees:** a knock leans a cactus or shakes a dead
+  tree; a hard hit snaps it where it was hit, in pieces that topple,
+  break again and land with a thud, and costs the car the hit. A dead
+  tree hit on a limb loses just that limb.
+- **Sounds:** tyres roll in sand with a dull roar and slide with a soft
+  whoosh, the body ploughs loose sand and rubs firm, landings whumpf,
+  stones hiss into sand, cacti and dead trees crack and thud, and the
+  tyre squeal is rebuilt from a recorded slide.
+- **Smashed lights** look broken: a jagged hole showing the reflector
+  or the bulbs and wiring behind. A lamp sometimes pops out whole and
+  hangs on a real wire, its metal back showing.
+- **Faster:** terrain is worked out in a background worker, and the
+  sandstorm's cost is cut down, so driving into the desert and the
+  storm stays smooth.
+- **Fixes:** dunes no longer rise out of passes as walls that trap the
+  car, cairns stand only on real tops, tracks don't twist when
+  reversing or flicker where they cross, glass shards show the storm
+  behind them, torn turf takes the grass's colour, and the player's car
+  keeps its effects at any camera distance.
+- **Dev:** K switches the desert look, O the descents (steep, gentle or
+  mixed), Y fine or coarse sand grains, U and Shift+U dust and wipe the
+  car, X and Shift+X a sandstorm, Z a lightning strike, Q a dust devil,
+  Shift+L smashes the lights.
+
 ## v0.12.1 – "Smoother Running" (2026-11-17)
 
 A performance pass, from an audit of what each frame costs.

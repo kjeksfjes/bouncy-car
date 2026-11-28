@@ -17,17 +17,23 @@ crunches. There's no goal and no way to fail. You drive, you crash, you press N 
   gullies, rocky knolls, moguls and kicker ridges, with now and then a steep drop or a ski-jump
   hump. The snow gives way to a thaw and then to green grassland, through forests and open
   meadows.
+- **An endless desert at the bottom.** The grass dries out into a steppe of dead trees, and then
+  it's sand: tall dunes to fly off, long steep descents, cacti and dust devils. The sand grips
+  less where it's loose, takes your tracks and covers the car in dust. Once a descent, a sandstorm
+  rolls in as a towering wall of dust, with dry lightning inside.
 - **A car that falls apart.** Crumple zones front and rear and a roof that caves in. Doors, hood
   and bumpers swing on hinges before they tear off, glass cracks and shatters, lights dangle on
   their wires, hubcaps roll away, wheels come off, and coolant and oil drip from the wreck.
 - **A world that reacts.** Boulders break loose and tumble when hit hard enough, cairns topple,
-  tyres tear the turf, and rooks burst out of the trees you hit.
+  cacti and dead trees snap, tyres tear the turf, and rooks burst out of the trees you hit.
 - **Sound made in code.** Every sound is synthesised live with the Web Audio API, no recordings:
-  a burbling V8, tyres on snow, grass and rock, scraping metal, breaking glass, tumbling stones
+  a burbling V8, tyres on snow, grass, rock and sand, scraping metal, breaking glass, tumbling stones
   and cawing rooks.
 - **Traffic and an autopilot.** Other cars come and go around you, and P lets the same AI drive
   yours. It plans its way down the mountain, threads through forests and goes for the cairns.
 - **Slow motion and a photo mode** for watching it all come apart.
+
+![A sandstorm's wall of churning brown dust towering over orange dunes, a car sliding through the sand below it in a cloud of dust, its tracks curving behind](docs/haboob.png)
 
 ## Controls
 
