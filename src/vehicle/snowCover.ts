@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SUN_DIR } from '../render/stage';
 import type { CarPiece } from './carModel';
+import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VEIL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
 import { NOISE_GLSL } from './shaderNoise';
 
 /**
@@ -102,28 +103,40 @@ export function addSnowAttributes(geometry: THREE.BufferGeometry, rest: Float32A
   const count = geometry.getAttribute('position').count;
   geometry.setAttribute('aSnow', new THREE.BufferAttribute(new Float32Array(count), 1));
   geometry.setAttribute('aFall', new THREE.BufferAttribute(new Float32Array(count), 1));
+  // Dust from driving in sand (see DustCover), drawn under the snow.
+  geometry.setAttribute('aDust', new THREE.BufferAttribute(new Float32Array(count), 1));
+  if (!geometry.hasAttribute('aRest')) geometry.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
+}
+
+/** Just the dust (see DustCover's inside), for pieces inside the car that snow never reaches. */
+export function addDustAttribute(geometry: THREE.BufferGeometry, rest: Float32Array): void {
+  geometry.setAttribute('aDust', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1));
   if (!geometry.hasAttribute('aRest')) geometry.setAttribute('aRest', new THREE.BufferAttribute(rest, 3));
 }
 
 /**
  * Makes a material other than the paint (which has it built in, see paintWithWear) draw the snow
- * lying on it. Geometry without the attributes reads them as zero and shows none.
+ * and the dust lying on it, or with `snow` false the dust alone (snow doesn't settle down in a
+ * recess). Geometry without the attributes reads them as zero and shows none.
  */
-export function withSnow(material: THREE.MeshStandardMaterial): void {
-  material.customProgramCacheKey = () => 'snow';
+export function withSnow(material: THREE.MeshStandardMaterial, snow = true): void {
+  const s = (chunk: string) => (snow ? chunk : '');
+  material.customProgramCacheKey = () => (snow ? 'snow' : 'dust');
   material.onBeforeCompile = (shader, renderer) => {
     THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
     shader.uniforms.snowColor = { value: LOOK.color };
     shader.uniforms.snowSun = { value: SUN_DIR };
+    shader.uniforms.dustFilmColor = { value: DUST_LOOK_COLOR };
+    shader.uniforms.dustVeil = { value: (material.userData.dustVeil as number | undefined) ?? DUST_VEIL };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec3 aRest;\nvarying vec3 vWearRest;\n${SNOW_VERTEX_DECL}`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWearRest = aRest;\n${SNOW_VERTEX}`);
+      .replace('#include <common>', `#include <common>\nattribute vec3 aRest;\nvarying vec3 vWearRest;\n${SNOW_VERTEX_DECL}\n${DUST_VERTEX_DECL}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvWearRest = aRest;\n${SNOW_VERTEX}\n${DUST_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vWearRest;\n${NOISE_GLSL}\n${SNOW_FRAGMENT_DECL}`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${SNOW_COLOR}`)
-      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${SNOW_METAL}`)
-      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SNOW_NORMAL}`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${SNOW_GLITTER}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWearRest;\n${NOISE_GLSL}\n${SNOW_FRAGMENT_DECL}\n${DUST_FRAGMENT_DECL}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${DUST_COLOR}\n${s(SNOW_COLOR)}`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\n${DUST_METAL}\n${s(SNOW_METAL)}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${s(SNOW_NORMAL)}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${s(SNOW_GLITTER)}`);
   };
 }
 
@@ -427,6 +440,8 @@ const middles = new WeakMap<CarPiece[], { middle: number; bottom: number }>();
 /** Per geometry: how much each vertex is outside (0..1, see EXPOSED); and the same per car shape by piece name. */
 const exposure = new WeakMap<THREE.BufferGeometry, Float32Array>();
 const exposureByShape = new Map<string, Map<string, Float32Array>>();
+/** The same with the tops reached too (see exposureOf's `tops`). */
+const exposureTops = new WeakMap<THREE.BufferGeometry, Float32Array>();
 
 function middleOf(pieces: CarPiece[]): { middle: number; bottom: number } {
   let m = middles.get(pieces);
@@ -439,21 +454,36 @@ function middleOf(pieces: CarPiece[]): { middle: number; bottom: number } {
   return m;
 }
 
-function exposureOf(piece: CarPiece, pieces: CarPiece[]): Float32Array {
+/**
+ * How much each vertex of the piece is outside (see EXPOSED). With `tops` (the dust's), faces
+ * turned up count too (dust settles on them; thrown-up snow doesn't, fallen snow being its own
+ * layer), and so does the underside (the tyres throw the dust up under the car; snow doesn't stick
+ * there).
+ */
+function exposureOf(piece: CarPiece, pieces: CarPiece[], tops = false): Float32Array {
   const geometry = piece.mesh.geometry;
-  let out = exposure.get(geometry);
+  const cache = tops ? exposureTops : exposure;
+  let out = cache.get(geometry);
   if (out) return out;
-  const shape = shapeOf(pieces);
+  const shape = shapeOf(pieces) + (tops ? ':tops' : '');
   let byName = exposureByShape.get(shape);
   if (!byName) exposureByShape.set(shape, (byName = new Map()));
   out = byName.get(piece.name);
-  if (!out) byName.set(piece.name, (out = exposureFrom(piece, middleOf(pieces))));
-  exposure.set(geometry, out);
+  if (!out) {
+    // The dust's tops only where they see the sky (not the boot floor under its lid).
+    const sky = tops ? skyOf(pieces, pieces.find((p) => !p.rides)!.mesh.parent!).get(geometry) : undefined;
+    byName.set(piece.name, (out = exposureFrom(piece, middleOf(pieces), tops, sky)));
+  }
+  cache.set(geometry, out);
   return out;
 }
 
-/** Works out exposureOf's answer from the piece's rest shape. */
-function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bottom: number }): Float32Array {
+/**
+ * Works out exposureOf's answer from the piece's rest shape.
+ * @param sky with `tops`, which vertices see the sky (see skyOf): faces turned up under the car's
+ *   own lids and roof (the wheel housings in the boot, ledges in the bay) don't count as tops
+ */
+function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bottom: number }, tops: boolean, sky?: Uint8Array): Float32Array {
   const geometry = piece.mesh.geometry;
   const E = EXPOSED;
   const rest = geometry.getAttribute('aRest') as THREE.BufferAttribute;
@@ -465,8 +495,9 @@ function exposureFrom(piece: CarPiece, { middle, bottom }: { middle: number; bot
     _d.set(_p.x, _p.y - middle, _p.z * E.along);
     _n.fromBufferAttribute(normals, i);
     const away = _d.lengthSq() < 1e-6 ? 1 : _n.dot(_d.normalize());
-    const up = 1 - THREE.MathUtils.smoothstep(_n.y, E.top[0], E.top[1]);
-    const under = THREE.MathUtils.smoothstep(-_n.y, E.down[0], E.down[1]) * (1 - THREE.MathUtils.smoothstep(_p.y - bottom, E.under[0], E.under[1]));
+    const turnedUp = THREE.MathUtils.smoothstep(_n.y, E.top[0], E.top[1]);
+    const up = tops ? (sky && !sky[i] ? 1 - turnedUp : 1) : 1 - turnedUp;
+    const under = tops ? 0 : THREE.MathUtils.smoothstep(-_n.y, E.down[0], E.down[1]) * (1 - THREE.MathUtils.smoothstep(_p.y - bottom, E.under[0], E.under[1]));
     out[i] = THREE.MathUtils.smoothstep(away, E.inside, E.outside) * up * (1 - under);
   }
   return out;
@@ -587,24 +618,37 @@ function creep(pieces: CarPiece[]): void {
 /**
  * Calls `visit` for every vertex of the car's closed pieces with the snow attribute (all but the
  * wheels) that snow reaches (see EXPOSED), with its current position and rest normal (car-local),
- * how much snow reaches it (0..1), and its index. Marks the attributes changed.
+ * how much snow reaches it (0..1), and its index. Marks a piece's attribute changed unless every
+ * visit to it returned false (a pass that only reads, or wrote nothing new). `name` picks
+ * another per-vertex attribute laid the same way, and `tops` lets it reach the faces turned up too
+ * (the dust: see DustCover).
  */
-function each(pieces: CarPiece[], visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number) => void): void {
+export function each(
+  pieces: CarPiece[],
+  visit: (snow: THREE.BufferAttribute, i: number, p: THREE.Vector3, n: THREE.Vector3, open: number, piece: CarPiece) => boolean | void,
+  name = 'aSnow',
+  tops = false,
+  riders = false,
+): void {
   for (const piece of pieces) {
-    if (piece.rides || piece.state !== 'closed') continue;
+    if (piece.state !== 'closed') continue;
+    if (piece.rides && (!riders || pieces.find((p) => p.name === piece.rides)?.state !== 'closed')) continue;
     const geometry = piece.mesh.geometry;
-    const snow = geometry.getAttribute('aSnow') as THREE.BufferAttribute | undefined;
-    if (!snow) continue;
+    const snow = geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
+    // Pieces inside the car (no snow at all) take only the dust that gets in (see DustCover's inside).
+    if (!snow || !geometry.hasAttribute('aSnow')) continue;
     const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
     // Rest normals: the mesh's normals aren't recomputed as it deforms.
     const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
-    const open = exposureOf(piece, pieces);
-    const offset = piece.mesh.position;
+    const open = exposureOf(piece, pieces, tops);
+    // A rider's mesh hangs on its host's (a mirror on its door): where it was built, car-local.
+    const offset = piece.rides ? piece.origin : piece.mesh.position;
+    let wrote = false;
     for (let i = 0; i < pos.count; i++) {
       if (open[i] <= 0) continue;
-      visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i]);
+      if (visit(snow, i, _p.fromBufferAttribute(pos, i).add(offset), _n.fromBufferAttribute(normals, i), open[i], piece) !== false) wrote = true;
     }
-    snow.needsUpdate = true;
+    if (wrote) snow.needsUpdate = true;
   }
 }
 

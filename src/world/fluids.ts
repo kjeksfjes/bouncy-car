@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
-import type { TerrainField } from './terrainField';
 
 /** Feel values for fluid stains on the snow. */
 const FLUIDS = {
@@ -94,9 +93,14 @@ export class Fluids {
   private readonly dropMesh: THREE.InstancedMesh;
   private readonly drops: Drop[] = [];
 
+  /**
+   * @param ground the drawn ground's height at (x, z) (see Terrain.surfaceHeight): the stains lie on
+   *   its triangles, not on the smooth ground they're cut from (between their corners a dune's
+   *   drawn face stands off that, and a stain laid on the smooth one sinks under it)
+   */
   constructor(
     scene: THREE.Scene,
-    private readonly field: TerrainField,
+    private readonly ground: (x: number, z: number) => number,
   ) {
     // An irregular 7-sided blob in the XZ plane, so stains don't read as perfect discs.
     const radii = [1, 0.8, 0.95, 0.7, 1, 0.85, 0.75];
@@ -150,8 +154,8 @@ export class Fluids {
    */
   drip(x: number, z: number, kind: FluidKind, size: number, direction?: THREE.Vector3, stretch = 1, rate = FLUIDS.spread): FluidStain {
     if (this.stains.length >= FLUIDS.capacity) this.stains.shift();
-    const normal = this.field.normal(x, z, _n);
-    const position = new THREE.Vector3(x, this.field.height(x, z), z).addScaledVector(normal, FLUIDS.lift);
+    const normal = this.normalAt(x, z, size / 2, _n);
+    const position = new THREE.Vector3(x, this.ground(x, z), z).addScaledVector(normal, FLUIDS.lift);
     // Lie flat on the slope, the long axis along the direction of travel, plus a random turn.
     const yaw = direction && direction.lengthSq() > 1e-6 ? Math.atan2(direction.x, direction.z) : Math.random() * Math.PI * 2;
     const quaternion = new THREE.Quaternion().setFromUnitVectors(_up, normal).multiply(_q.setFromAxisAngle(_up, yaw));
@@ -159,6 +163,14 @@ export class Fluids {
     const stain: Stain = { size, drawn: size * 0.3, stretch, position, quaternion, age: 0, color: COLOR[kind].clone().multiplyScalar(shade), rate };
     this.stains.push(stain);
     return stain;
+  }
+
+  /** The drawn ground's normal round (x, z), from its height `reach` m to each side (across the stain). */
+  private normalAt(x: number, z: number, reach: number, out: THREE.Vector3): THREE.Vector3 {
+    const e = Math.max(reach, 0.05);
+    const dx = this.ground(x + e, z) - this.ground(x - e, z);
+    const dz = this.ground(x, z + e) - this.ground(x, z - e);
+    return out.set(-dx, 2 * e, -dz).normalize();
   }
 
   update(dt: number): void {
@@ -204,7 +216,7 @@ export class Fluids {
       } else {
         d.velocity.y -= GRAVITY * dt;
         d.position.addScaledVector(d.velocity, dt);
-        const ground = this.field.height(d.position.x, d.position.z);
+        const ground = this.ground(d.position.x, d.position.z);
         if (d.position.y - r * D.stretch <= ground) {
           if (d.stain) {
             const flat = _flat.set(d.velocity.x, 0, d.velocity.z);

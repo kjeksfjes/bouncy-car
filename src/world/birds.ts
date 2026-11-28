@@ -198,7 +198,7 @@ const _foldScale = new THREE.Matrix4().makeScale(STANCE.fold, 1, 1);
 const _want = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _env = emptySample();
-const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 };
+const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const ONE = new THREE.Vector3(1, 1, 1);
 /** Where the wings join the body (right side; the left mirrors it), model-local m: open, and folded over the back. */
 const HINGE = new THREE.Vector3(0.045, 0.025, -0.03);
@@ -558,6 +558,7 @@ export class Birds {
     const ix = Math.round(tree.x * 10);
     const iz = Math.round(tree.z * 10);
     if (tree.oak) return Math.round(between(R.oakBirds, hash2(ix, iz, 71)));
+    if (tree.species === 'cactus' || tree.species === 'dead') return 0;
     const kind = R[tree.species];
     if (tree.snow > 0 || tree.scale < kind.minScale || hash2(ix, iz, 70) >= kind.chance) return 0;
     return Math.round(between(kind.birds, hash2(ix, iz, 72)));

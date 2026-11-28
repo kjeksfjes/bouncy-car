@@ -80,6 +80,8 @@ const GRASS = {
   patchFrom: -0.1,
   minScale: 0.7,
   maxScale: 1.4,
+  /** Through the steppe the tussocks stand as thick as the grass up to this share of the way to the desert, then thin out. */
+  thinFrom: 0.4,
 };
 
 /** Rock shape variants (and their snowy twins). */
@@ -103,6 +105,8 @@ export interface Rock {
   yaw: number;
   shape: number;
   snowy: boolean;
+  /** Sandstone-coloured, in the desert. */
+  sandstone: boolean;
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -225,6 +229,7 @@ export class RockLayout {
       yaw: hash2(cellX, cellZ, seed + 47) * Math.PI * 2,
       shape: Math.floor(hash2(cellX, cellZ, seed + 48) * ROCK_SHAPES),
       snowy: f.biome.snowCover(x, z, UP, env) > 0.5,
+      sandstone: f.biome.dryness(z) > 0.5,
     };
   }
 }
@@ -278,27 +283,34 @@ function buildRockShapes(): RockShape[] {
     const hull = new Float32Array(pos.array as Float32Array);
     const flat = merged.toNonIndexed();
     flat.computeVertexNormals();
-    const paint = (snowy: boolean) => {
+    const paint = (coat: 'bare' | 'snowy' | 'sandstone') => {
       const g = flat.clone();
       const n = g.getAttribute('normal');
       const colours = new Float32Array(n.count * 3);
       const c = new THREE.Color();
       for (let f = 0; f < n.count; f += 3) {
         const ny = n.getY(f);
-        if (snowy && ny > 0.55) c.copy(GROUND.snow);
-        else c.copy(GROUND.stone).lerp(GROUND.stoneDark, ny < -0.2 ? 0.9 : random() * 0.6);
+        const shade = ny < -0.2 ? 0.9 : random() * 0.6;
+        if (coat === 'snowy' && ny > 0.55) c.copy(GROUND.snow);
+        else if (coat === 'sandstone') c.copy(GROUND.sandstone).lerp(GROUND.sandstoneDark, shade);
+        else c.copy(GROUND.stone).lerp(GROUND.stoneDark, shade);
         for (let k = 0; k < 3; k++) c.toArray(colours, (f + k) * 3);
       }
       g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
       return g;
     };
-    shapes.push({ geometry: paint(false), snowy: paint(true), hull });
+    shapes.push({ geometry: paint('bare'), snowy: paint('snowy'), sandstone: paint('sandstone'), hull });
   }
   return shapes;
 }
 
-/** A shrub: a few leafy clumps, ≈1 m tall. */
-function buildShrub(): THREE.BufferGeometry {
+/** A rock's look: snow-topped in the snow, sandstone in the desert, bare grey stone otherwise. */
+export function rockGeometry(shape: RockShape, rock: Rock): THREE.BufferGeometry {
+  return rock.snowy ? shape.snowy : rock.sandstone ? shape.sandstone : shape.geometry;
+}
+
+/** A shrub: a few leafy clumps, ≈1 m tall, `light` and `dark` (faces turned down, and one clump). */
+function buildShrub(light: THREE.Color, dark: THREE.Color): THREE.BufferGeometry {
   const parts = [
     { r: 0.55, x: 0, y: 0.45, z: 0 },
     { r: 0.42, x: 0.45, y: 0.35, z: 0.15 },
@@ -312,7 +324,7 @@ function buildShrub(): THREE.BufferGeometry {
     const colours = new Float32Array(n.count * 3);
     const c = new THREE.Color();
     for (let f = 0; f < n.count; f += 3) {
-      c.copy(n.getY(f) < -0.1 || i === 2 ? SHRUB_DARK : SHRUB);
+      c.copy(n.getY(f) < -0.1 || i === 2 ? dark : light);
       for (let k = 0; k < 3; k++) c.toArray(colours, (f + k) * 3);
     }
     g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
@@ -325,14 +337,18 @@ function buildShrub(): THREE.BufferGeometry {
 
 const SHRUB = new THREE.Color('#4f7a34');
 const SHRUB_DARK = new THREE.Color('#3c6029');
+/** The steppe's shrubs, dried out: olive-brown. */
+const SHRUB_STEPPE = new THREE.Color('#857640');
+const SHRUB_STEPPE_DARK = new THREE.Color('#665a30');
+/** A dry tussock's roots: dark straw. */
+const TUSSOCK_ROOT = new THREE.Color('#7a6a3a');
 
-/** A grass clump: a ring of thin blades leaning outward, dark at the root, `tip` at the top. ≈0.6 m tall. */
-function buildGrass(tip: THREE.Color): THREE.BufferGeometry {
+/** A grass clump: a ring of thin blades leaning outward, dark at the root (`root`: a dark green), `tip` at the top. ≈0.6 m tall. */
+function buildGrass(tip: THREE.Color, root: THREE.Color = new THREE.Color(GROUND.grassLush).multiplyScalar(0.75)): THREE.BufferGeometry {
   const blades = 7;
   const random = mulberry32(331);
   const positions: number[] = [];
   const colours: number[] = [];
-  const root = new THREE.Color(GROUND.grassLush).multiplyScalar(0.75);
   for (let b = 0; b < blades; b++) {
     const a = (b / blades) * Math.PI * 2 + random() * 0.5;
     const lean = 0.15 + random() * 0.25;
@@ -353,12 +369,13 @@ function buildGrass(tip: THREE.Color): THREE.BufferGeometry {
   return g;
 }
 
-type DetailKind = 'shrub' | 'grass' | 'grassDry';
+type DetailKind = 'shrub' | 'shrubDry' | 'grass' | 'grassDry' | 'grassSteppe';
 
 /** A rock shape: its geometry (and snowy twin), and its hull points (unit size). */
 export interface RockShape {
   geometry: THREE.BufferGeometry;
   snowy: THREE.BufferGeometry;
+  sandstone: THREE.BufferGeometry;
   hull: Float32Array;
 }
 
@@ -387,9 +404,11 @@ export class DetailScatter {
   /** Bedded boulders in the loaded chunks, by collider handle. */
   private readonly bedded = new Map<number, BeddedRock>();
   private readonly geometries: Record<DetailKind, THREE.BufferGeometry> = {
-    shrub: buildShrub(),
+    shrub: buildShrub(SHRUB, SHRUB_DARK),
+    shrubDry: buildShrub(SHRUB_STEPPE, SHRUB_STEPPE_DARK),
     grass: buildGrass(GROUND.grass),
     grassDry: buildGrass(GROUND.grassDry),
+    grassSteppe: buildGrass(GROUND.grassSteppe, TUSSOCK_ROOT),
   };
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
   /** Grass blades are single triangles: seen from both sides. */
@@ -445,7 +464,7 @@ export class DetailScatter {
       const shape = this.rockShapes[r.shape];
       q.setFromAxisAngle(UP, r.yaw);
       const m = new THREE.Matrix4().compose(p.set(r.x, r.y, r.z), q, s.set(r.sx, r.sy, r.sz));
-      const list = group(r.snowy ? shape.snowy : shape.geometry, this.material, true);
+      const list = group(rockGeometry(shape, r), this.material, true);
       list.push(m);
       const points = new Float32Array(shape.hull.length);
       const v = new THREE.Vector3();
@@ -497,22 +516,27 @@ export class DetailScatter {
       if (!e || !this.bare(x, z, e)) return;
       const S = SHRUBS;
       const edge = this.field.biome.woodEdge(x, z, e, S.edgeBand);
-      if (r() >= Math.max(S.open, S.edge * edge)) return;
+      // Shrubs thin out through the steppe (the desert's own plants: bc-077.9), dried as the grass yellows.
+      if (r() >= Math.max(S.open * (1 - this.field.biome.dryness(z)), S.edge * edge)) return;
+      const dry = r() < this.field.biome.parched(z);
       // Not growing through a trunk or a boulder.
       if (this.trees.blocking(x, z, 0.8) || this.rocks.blocking(x, z, 0.5) || this.rocks.scarred(x, z, 0.5)) return;
       const k = S.minScale + r() * (S.maxScale - S.minScale);
-      this.put(group(this.geometries.shrub, this.material, true), x, z, k, k * (0.8 + 0.4 * r()), r());
+      this.put(group(this.geometries[dry ? 'shrubDry' : 'shrub'], this.material, true), x, z, k, k * (0.8 + 0.4 * r()), r());
     });
     this.scatter(x0, z0, size, GRASS.cell, 61, (x, z, r) => {
       const e = sample(x, z);
       if (!e || !this.bare(x, z, e)) return;
       if (this.rocks.scarred(x, z, 0)) return;
       const G = GRASS;
-      const green = this.field.biome.warmth(z);
+      // Green from the thaw on, yellowing into dry tussocks toward the steppe (see Biome.parched),
+      // which thin out over its second half as the sand takes over.
+      const biome = this.field.biome;
+      const green = biome.warmth(z) * (1 - smoothstep(G.thinFrom, 1, biome.dryness(z)));
       const patch = smoothstep(G.patchFrom, G.patchFrom + 0.3, this.patch(x / G.patchScale, z / G.patchScale));
       if (r() >= G.chance * green * patch * smoothstep(G.moistFrom, G.moistTo, e.moisture)) return;
       const k = G.minScale + r() * (G.maxScale - G.minScale);
-      const kind = e.moisture > 0.7 ? 'grass' : 'grassDry';
+      const kind = r() < biome.parched(z) ? 'grassSteppe' : e.moisture > 0.7 ? 'grass' : 'grassDry';
       this.put(group(this.geometries[kind], this.bladeMaterial, false), x, z, k, k, r());
     });
 

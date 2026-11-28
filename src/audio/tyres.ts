@@ -47,6 +47,19 @@ export const TYRE_ROLL = {
     level: 0.3,
     grains: [{ rate: 50, band: [1500, 5000], q: 4, length: [0.003, 0.01], level: 0.35 }],
   },
+  // Sand: soft sand pressed under the tread, a dull low roar with no grit (by ear: grain
+  // textures, a shush or a crunch, sounded wrong).
+  sand: {
+    ...ROLLING,
+    rough: 0.6,
+    rate: 0.35,
+    sharp: 500,
+    rasp: 0,
+    rumble: 2.2,
+    drive: 1,
+    level: 0.35,
+    grains: [],
+  },
   stone: {
     ...ROLLING,
     rate: 0.9,
@@ -89,6 +102,17 @@ export const TYRE_SLIDE = {
     level: 0.5,
     full: 8,
     grains: [{ rate: 80, band: [1500, 5000], q: 4, length: [0.003, 0.01], level: 0.45 }],
+  },
+  // Sand: a soft whoosh, darker than a hiss, with a little grit (by ear).
+  sand: {
+    base: 590,
+    hzPerMs: 21.5,
+    q: 0.5,
+    grit: 0.43,
+    top: 3030,
+    level: 0.57,
+    full: 8,
+    grains: [{ rate: 18, band: [2000, 6000], q: 1, length: [0.005, 0.015], level: 0.35 }],
   },
   // Rubber on stone: a little coarse rubbing under the squeal (see Squeal).
   stone: {

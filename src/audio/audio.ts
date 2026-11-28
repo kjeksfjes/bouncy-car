@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
+import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
+import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
 import { glassBreak } from './glass';
+import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
 import { Squeal, TYRE_ROLL, TYRE_SLIDE, loadLoudness, slideWildness, wilder } from './tyres';
@@ -53,10 +56,23 @@ const MIX = {
   thud: 0.8,
   /** Rocks: knocked loose, clacking on each other, landing. */
   rock: 0.7,
+  /** Cacti: knocked, breaking, their pieces landing (see cactus.ts). */
+  cactus: 0.8,
+  /** Dead trees: knocked and snapping (see deadWood.ts). Loud enough to come through the car's own crash (by ear: at the cacti's level they were lost under it). */
+  deadWood: 1.6,
   /** Rooks: a group's wingbeats lifting off, and their caws. */
   wings: 0.3,
   caw: 0.38,
+  /** Thunder (it falls off with distance on its own: see THUNDER). */
+  thunder: 1.8,
 };
+
+/**
+ * At most `voices` far thunders rolling at once (a storm's flashes come every few seconds; each
+ * rolls on for several, a far one from long after its flash). A strike within `close` m always
+ * sounds: its crack matters more than any far roll.
+ */
+const THUNDER_VOICES = { voices: 4, close: 300 };
 
 /**
  * Rooks lifting off: one caw, plus one for every `cawPerBirds` birds, up to `cawsMax`, spread over the
@@ -90,7 +106,39 @@ const ROCK = {
     { ratio: 3.9, level: 0.35 },
     { ratio: 5.2, level: 0.25 },
   ],
-};const ROCK_WINDOW = 0.1;
+};
+const ROCK_WINDOW = 0.1;
+
+/** What a loose rock struck (see Boulders): another rock, the ground (earth) or sand. */
+export type RockStrikes = 'stone' | 'ground' | 'sand';
+
+/**
+ * A rock landing in sand, by ear (the sand gives way: no ring, little low end, a dry hiss): its
+ * loudness (a share of MIX.rock) from a light to a full hit; a short, soft thud low-passed at
+ * `thud` Hz; the sand thrown, a hiss around `hiss` Hz; and `grains` (light .. full) tiny grain ticks
+ * around `grain` Hz scattered over `spread` s.
+ */
+const SAND_HIT = {
+  level: [0.15, 0.5] as const,
+  thud: 260,
+  thudLevel: 0.6,
+  thudDecay: 0.04,
+  hiss: 3200,
+  hissLevel: 0.45,
+  hissDecay: 0.09,
+  grains: [2, 7] as const,
+  grain: 5000,
+  grainLevel: 0.25,
+  spread: 0.06,
+};
+
+/**
+ * The car landing in sand, by ear: the sand gives way, so its wheels' thunk is softer (× `thunk`,
+ * without its pitched knock) under a long, muffled whumpf, noise low-passed at `whumpf` Hz,
+ * `level` loud, lasting `decay[0]` s, `decay[1]` s longer for a full landing. A belly-flop into
+ * sand whumpfs the same way. Weighed by the sand's share of the ground.
+ */
+const SAND_LANDING = { thunk: 0.45, whumpf: 240, level: 1.4, decay: [0.28, 0.15] as const };
 
 /**
  * The engine's exhaust sound after the pulses (see engineWorklet.ts), by ear: a muscle car is dark,
@@ -268,12 +316,14 @@ class CarVoice {
       [TYRE_ROLL.snow, g.snow],
       [TYRE_ROLL.grass, g.grass],
       [TYRE_ROLL.dirt, g.dirt],
+      [TYRE_ROLL.sand, g.sand],
       [TYRE_ROLL.stone, g.stone],
     ]);
     const blended = blendDrag([
       [TYRE_SLIDE.snow, g.snow],
       [TYRE_SLIDE.grass, g.grass],
       [TYRE_SLIDE.dirt, g.dirt],
+      [TYRE_SLIDE.sand, g.sand],
       [TYRE_SLIDE.stone, g.stone],
     ]);
     const slide = wilder(blended, slideWildness(car.slip, speed));
@@ -306,16 +356,28 @@ class CarVoice {
       this.drag.set(SCRAPE.snow, 0, 0, pitch, now);
       return;
     }
+    // Sand by how loose it is: loose sand drags (ploughed aside), firm sand grinds (rubbing the panels).
+    const loose = ground.sand * car.scrapeSoftness;
+    const firm = ground.sand - loose;
+    const softWeight = ground.grass + ground.snow + ground.dirt + ground.sand;
+    const firmShare = softWeight > 0 ? ((1 - hardShare) * firm) / softWeight : 0;
+    const dragShare = 1 - hardShare - firmShare;
+    const grinding = blendGrind([
+      [hard, hardShare],
+      [SCRAPE.firmSand, firmShare],
+    ]);
     const soft = blendDrag([
       [SCRAPE.grass, ground.grass],
       [SCRAPE.snow, ground.snow],
       [SCRAPE.dirt, ground.dirt],
+      [SCRAPE.sand, loose],
     ]);
     const level = MIX.scrape * this.level;
-    this.grind.set(hard, slide, level * hardShare, pitch, now);
-    this.drag.set(soft, slide, level * (1 - hardShare), pitch, now);
-    if (hardShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, hard.grains, slide, level * hardShare, pitch, dt, now);
-    if (hardShare < 0.98) scrapeGrains(this.ctx, this.noise, this.panner, soft.grains, slide, level * (1 - hardShare), pitch, dt, now);
+    const grindShare = hardShare + firmShare;
+    this.grind.set(grinding, slide, level * grindShare, pitch, now);
+    this.drag.set(soft, slide, level * dragShare, pitch, now);
+    if (grindShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, grinding.grains, slide, level * grindShare, pitch, dt, now);
+    if (dragShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, soft.grains, slide, level * dragShare, pitch, dt, now);
   }
 
   dispose(): void {
@@ -424,9 +486,39 @@ export class GameAudio implements CarEvents {
     this.engine?.rockKnock(at, size);
   }
 
-  /** Loose rocks striking each other (`stone`) or the ground, `k` 0..1 how hard, the smaller rock `size` m in radius. */
-  rockHit(at: THREE.Vector3, k: number, size: number, stone: boolean): void {
-    this.engine?.rockHit(at, k, size, stone);
+  /** Loose rocks striking each other (`stone`), the ground or sand, `k` 0..1 how hard, the smaller rock `size` m in radius. */
+  rockHit(at: THREE.Vector3, k: number, size: number, on: RockStrikes): void {
+    this.engine?.rockHit(at, k, size, on);
+  }
+
+  /** A cactus knocked (it leans), `k` 0..1 how hard, its trunk `size` m in radius. */
+  cactusKnock(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.cactusKnock(at, k, size);
+  }
+
+  /** A cactus breaking, `k` 0..1 how hard, its trunk `size` m in radius. */
+  cactusBreak(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.cactusBreak(at, k, size);
+  }
+
+  /** A piece of a broken cactus landing on `on`, `k` 0..1 how hard, `size` m in radius. */
+  cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void {
+    this.engine?.cactusLand(at, k, size, on);
+  }
+
+  /** A dead tree knocked, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodKnock(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.deadWoodKnock(at, k, size);
+  }
+
+  /** A dead tree snapping, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodSnap(at: THREE.Vector3, k: number, size: number): void {
+    this.engine?.deadWoodSnap(at, k, size);
+  }
+
+  /** A fallen piece of dead tree landing on `on`, `k` 0..1 how hard, its trunk `size` m in radius. */
+  deadWoodLand(at: THREE.Vector3, k: number, size: number, on: DeadWoodLanding): void {
+    this.engine?.deadWoodLand(at, k, size, on);
   }
 
   /** Rooks lifting off together, at `birds` (kept moving as they fly): their wingbeats and a few alarm caws. */
@@ -437,6 +529,11 @@ export class GameAudio implements CarEvents {
   /** One rook calling at `at` (kept moving as it flies). */
   birdCall(at: THREE.Vector3): void {
     this.engine?.birdCall(at);
+  }
+
+  /** A lightning strike's thunder (see Strike), coming from the way `from` points (horizontal, from the listener). */
+  thunder(strike: Strike, from: THREE.Vector3): void {
+    this.engine?.thunder(strike, from);
   }
 }
 
@@ -473,8 +570,13 @@ class AudioEngine {
   private readonly ear = new THREE.Vector3();
   /** When the latest rock clacks and thuds started (see ROCK_VOICES). */
   private rockTimes: number[] = [];
+  private cactusTimes: number[] = [];
   /** When the latest caws start (see ROOKS). */
   private cawTimes: number[] = [];
+  /** When the thunders rolling now end (see THUNDER_VOICES). */
+  private thunderEnds: number[] = [];
+  /** The thunder's echo off the haze and the land (see THUNDER_ECHO), made when first needed. */
+  private thunderEcho: ConvolverNode | null = null;
   /** One-shots following a moving source (see followOut). */
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
@@ -604,9 +706,12 @@ class AudioEngine {
     const k = Math.min(1, severity / 10);
     const out = this.oneShotOut(at, MIX.crunch * (0.2 + 0.8 * k), true);
     if (surface === 'ground') {
-      // Belly-flopping into snow: a muffled whumpf. Metal only joins in on violent hits.
+      // Belly-flopping into snow: a muffled whumpf; into sand, a deeper, longer one (the ground
+      // under its wheels taken as where it lands). Metal only joins in on violent hits.
+      const sand = car.tyreGround.sand;
       this.bodyHit(out, 0.3 * k, 0.4 + 0.5 * k, 0.12 + 0.15 * k);
-      this.noiseBurst(out, 'lowpass', 500, 0.7, 0.9, 0.12 + 0.15 * k);
+      if (sand < 1) this.noiseBurst(out, 'lowpass', 500, 0.7, 0.9 * (1 - sand), 0.12 + 0.15 * k);
+      if (sand > 0) this.sandWhumpf(out, k, sand);
       if (k > 0.5) this.crumple(out, (k - 0.5) * 2);
       this.duck(car, k * 0.5);
       return;
@@ -636,10 +741,14 @@ class AudioEngine {
     const k = THREE.MathUtils.clamp((strength - LANDING.from) / (LANDING.full - LANDING.from), 0, 1);
     if (k <= 0) return;
     const out = this.oneShotOut(at, MIX.thud * (0.3 + 0.7 * k), true);
-    // A firm suspension thunk, never a sub boom: landings happen constantly.
-    this.bodyHit(out, 0, 0.3 + 0.4 * k, 0.1 + 0.08 * k);
-    this.noiseBurst(out, 'bandpass', 320, 1, 0.7, 0.09);
-    this.tone(out, 'triangle', 210 + Math.random() * 40, 0.35, 0.08);
+    // A firm suspension thunk, never a sub boom: landings happen constantly. Softer in sand, which
+    // whumpfs as it gives way (see SAND_LANDING).
+    const sand = car.tyreGround.sand;
+    const firm = 1 - (1 - SAND_LANDING.thunk) * sand;
+    this.bodyHit(out, 0, (0.3 + 0.4 * k) * firm, 0.1 + 0.08 * k);
+    this.noiseBurst(out, 'bandpass', 320, 1, 0.7 * firm, 0.09);
+    if (sand < 1) this.tone(out, 'triangle', 210 + Math.random() * 40, 0.35 * (1 - sand), 0.08);
+    if (sand > 0) this.sandWhumpf(out, k, sand);
     this.duck(car, k * k * 0.4);
   }
 
@@ -651,7 +760,44 @@ class AudioEngine {
     this.noiseBurst(out, 'lowpass', 450 - 200 * s, 0.7, 0.9, 0.08 + 0.06 * s);
     this.noiseBurst(out, 'bandpass', 1000 - 400 * s, 1.2, 0.7, 0.07);
     this.noiseBurst(out, 'highpass', 3000, 0.8, 0.35, 0.05);
-    this.rockHit(at, 1, size * 0.6, true);
+    this.rockHit(at, 1, size * 0.6, 'stone');
+  }
+
+  cactusKnock(at: THREE.Vector3, k: number, size: number): void {
+    if (this.cactusVoice()) cactusKnock(this.ctx, this.oneShotOut(at, MIX.cactus, true), k, size, this.pitch);
+  }
+
+  cactusBreak(at: THREE.Vector3, k: number, size: number): void {
+    // A break always sounds: it matters more than the pieces' thuds.
+    this.cactusTimes.push(this.ctx.currentTime);
+    cactusBreak(this.ctx, this.oneShotOut(at, MIX.cactus, true), k, size, this.pitch);
+  }
+
+  cactusLand(at: THREE.Vector3, k: number, size: number, on: CactusLanding): void {
+    if (this.cactusVoice()) cactusLand(this.ctx, this.oneShotOut(at, MIX.cactus), k, size, on, this.pitch);
+  }
+
+  deadWoodKnock(at: THREE.Vector3, k: number, size: number): void {
+    if (this.cactusVoice()) deadWoodKnock(this.ctx, this.oneShotOut(at, MIX.deadWood, true), k, size, this.pitch);
+  }
+
+  // Always heard (a tree snapping is the event), counted against the knocks.
+  deadWoodSnap(at: THREE.Vector3, k: number, size: number): void {
+    this.cactusTimes.push(this.ctx.currentTime);
+    deadWoodSnap(this.ctx, this.oneShotOut(at, MIX.deadWood, true), k, size, this.pitch);
+  }
+
+  deadWoodLand(at: THREE.Vector3, k: number, size: number, on: DeadWoodLanding): void {
+    if (this.cactusVoice()) deadWoodLand(this.ctx, this.oneShotOut(at, MIX.deadWood), k, size, on, this.pitch);
+  }
+
+  /** Whether another cactus sound may start: at most ROCK_VOICES within ROCK_WINDOW s, as for rocks (a broken cactus's pieces all land at once). */
+  private cactusVoice(): boolean {
+    const now = this.ctx.currentTime;
+    this.cactusTimes = this.cactusTimes.filter((t) => now - t < ROCK_WINDOW);
+    if (this.cactusTimes.length >= ROCK_VOICES) return false;
+    this.cactusTimes.push(now);
+    return true;
   }
 
   birdsUp(birds: readonly THREE.Vector3[]): void {
@@ -675,17 +821,59 @@ class AudioEngine {
     caw(this.ctx, this.followOut(at, MIX.caw, delay + R.call), this.pitch, delay / this.pitch);
   }
 
-  rockHit(at: THREE.Vector3, k: number, size: number, stone: boolean): void {
+  thunder(strike: Strike, from: THREE.Vector3): void {
+    const now = this.ctx.currentTime;
+    this.thunderEnds = this.thunderEnds.filter((t) => t > now);
+    if (strike.near > THUNDER_VOICES.close && this.thunderEnds.length >= THUNDER_VOICES.voices) return;
+    const buffer = thunderBuffer(this.ctx, strike);
+    // It arrives as late as sound takes from the channel's nearest point.
+    const start = now + strike.near / THUNDER.speed / this.pitch;
+    this.thunderEnds.push(start + buffer.duration / this.pitch);
+    const source = new AudioBufferSourceNode(this.ctx, { buffer, playbackRate: this.pitch });
+    // From its way, not its distance: the panner only places it (its distance is in the buffer).
+    const at = this.ear.clone().addScaledVector(from, PANNER.refDistance!);
+    const panner = new PannerNode(this.ctx, { ...PANNER, rolloffFactor: 0, positionX: at.x, positionY: at.y, positionZ: at.z });
+    const level = new GainNode(this.ctx, { gain: MIX.thunder });
+    source.connect(level).connect(panner).connect(this.master);
+    // And its echo all round, more of it the further off.
+    if (!this.thunderEcho) {
+      this.thunderEcho = new ConvolverNode(this.ctx, { buffer: thunderEcho(this.ctx), disableNormalization: false });
+      this.thunderEcho.connect(this.master);
+    }
+    const wet = new GainNode(this.ctx, { gain: echoShare(strike.near) });
+    level.connect(wet).connect(this.thunderEcho);
+    source.onended = () => {
+      panner.disconnect();
+      wet.disconnect();
+    };
+    source.start(start);
+  }
+
+  rockHit(at: THREE.Vector3, k: number, size: number, on: RockStrikes): void {
     const now = this.ctx.currentTime;
     this.rockTimes = this.rockTimes.filter((t) => now - t < ROCK_WINDOW);
     if (this.rockTimes.length >= ROCK_VOICES) return;
     this.rockTimes.push(now);
     // Smaller stones ring higher; each strike lands a little differently.
     const pitch = THREE.MathUtils.clamp(0.4 / Math.max(0.15, size), 0.5, 2) * (0.85 + Math.random() * 0.3);
-    if (stone) {
+    if (on === 'stone') {
       // Stone on stone: a near-instant, bright strike rings the stones' modes briefly (see ROCK).
       const out = this.oneShotOut(at, MIX.rock * (0.25 + 0.75 * k));
       this.modalStrike(out, ROCK.stoneFrom * pitch, ROCK.q, ROCK.strike, 1);
+      return;
+    }
+    if (on === 'sand') {
+      // Into sand: it gives way and swallows the hit, so a soft, short, quiet thud with hardly any
+      // low end, and the dry hiss of the sand it throws, as a few grains scattered over the first
+      // tens of ms (see SAND_HIT).
+      const S = SAND_HIT;
+      const out = this.oneShotOut(at, MIX.rock * (S.level[0] + (S.level[1] - S.level[0]) * k));
+      this.noiseBurst(out, 'lowpass', S.thud * pitch, 0.7, S.thudLevel, S.thudDecay);
+      this.noiseBurst(out, 'bandpass', S.hiss * (0.85 + Math.random() * 0.3), 0.9, S.hissLevel * (0.5 + 0.5 * k), S.hissDecay * (0.7 + 0.6 * k));
+      const grains = Math.round(S.grains[0] + (S.grains[1] - S.grains[0]) * k);
+      for (let i = 0; i < grains; i++) {
+        this.noiseBurst(out, 'bandpass', S.grain * (0.7 + Math.random() * 0.6), 2, S.grainLevel * (0.5 + Math.random() * 0.5), 0.012, Math.random() * S.spread);
+      }
       return;
     }
     // On the ground: the earth takes the hit, so the strike is soft and long, a dull thump with no ring.
@@ -733,6 +921,12 @@ class AudioEngine {
     const to = THREE.MathUtils.lerp(85, 45, depth);
     this.sweep(out, 'sine', from, to, peak, decay);
     this.sweep(out, 'triangle', from * 1.8, to * 1.8, peak * 0.45, decay * 0.7);
+  }
+
+  /** Sand giving way under a landing `k` 0..1 hard, `share` of the ground sand (see SAND_LANDING). */
+  private sandWhumpf(out: AudioNode, k: number, share: number): void {
+    const S = SAND_LANDING;
+    this.noiseBurst(out, 'lowpass', S.whumpf, 0.7, S.level * share, S.decay[0] + S.decay[1] * k);
   }
 
   /** Sheet metal folding: a cluster of short, differently pitched noise grains. */

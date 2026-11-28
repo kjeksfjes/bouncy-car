@@ -134,10 +134,12 @@ export class DescentFeatures {
 
   private readonly slot: number;
 
+  /** @param until no set pieces in slots reaching past this distance downhill (m) */
   constructor(
     private readonly seed: number,
     private readonly wave: NoiseFunction2D,
     private readonly preset: TerrainPreset,
+    private readonly until = Infinity,
   ) {
     this.slot = preset === 'classic' ? CLASSIC.slot : FEATURES.slot;
   }
@@ -202,7 +204,9 @@ export class DescentFeatures {
     const r = (i: number) => hash2(k, i, this.seed + 101);
     const range = ([a, b]: readonly number[], i: number) => a + r(i) * (b - a);
     f = null;
-    if (this.preset === 'classic') {
+    if ((k + 1) * this.slot > this.until) {
+      // Past the last slot allowed: none.
+    } else if (this.preset === 'classic') {
       f = this.classicFeature(k, r);
     } else if (k >= F.firstSlot && r(0) < F.chance) {
       const kind = pick(F.weights, r(1));

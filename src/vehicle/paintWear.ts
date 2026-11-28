@@ -5,6 +5,7 @@ import { SUN_DIR } from '../render/stage';
 import type { CarPiece } from './carModel';
 import { NOISE_GLSL } from './shaderNoise';
 import { SNOW_COLOR, SNOW_FRAGMENT_DECL, SNOW_GLITTER, SNOW_LOOK_COLOR, SNOW_METAL, SNOW_NORMAL, SNOW_VERTEX, SNOW_VERTEX_DECL } from './snowCover';
+import { DUST_COLOR, DUST_FRAGMENT_DECL, DUST_LOOK_COLOR, DUST_METAL, DUST_VEIL, DUST_VERTEX, DUST_VERTEX_DECL } from './dustCover';
 
 /** Paint wear feel values (part of the car's damage config). */
 export interface WearTuning {
@@ -397,6 +398,8 @@ export function paintWithWear(material: THREE.MeshStandardMaterial): void {
     shader.uniforms.wearDust = { value: DUST };
     shader.uniforms.snowColor = { value: SNOW_LOOK_COLOR };
     shader.uniforms.snowSun = { value: SUN_DIR };
+    shader.uniforms.dustFilmColor = { value: DUST_LOOK_COLOR };
+    shader.uniforms.dustVeil = { value: DUST_VEIL };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -408,7 +411,8 @@ varying vec3 vWearRest;
 varying vec3 vWearNow;
 varying vec4 vWear;
 varying vec3 vWearScrape;
-${SNOW_VERTEX_DECL}`,
+${SNOW_VERTEX_DECL}
+${DUST_VERTEX_DECL}`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -417,7 +421,8 @@ vWearRest = aRest;
 vWearNow = transformed;
 vWear = aWear;
 vWearScrape = aScrape;
-${SNOW_VERTEX}`,
+${SNOW_VERTEX}
+${DUST_VERTEX}`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -432,7 +437,8 @@ varying vec3 vWearNow;
 varying vec4 vWear;
 varying vec3 vWearScrape;
 ${WEAR_GLSL}
-${SNOW_FRAGMENT_DECL}`,
+${SNOW_FRAGMENT_DECL}
+${DUST_FRAGMENT_DECL}`,
       )
       .replace(
         '#include <color_fragment>',
@@ -534,6 +540,7 @@ float wearLineAmt = 0.0;
         `#include <roughnessmap_fragment>
 roughnessFactor = mix( roughnessFactor, ${f(L.lineRoughness)}, wearLineAmt + wearPrimerAmt );
 roughnessFactor = mix( roughnessFactor, 0.5, wearMetalAmt );
+${DUST_COLOR}
 ${SNOW_COLOR}`,
       )
       .replace(
@@ -541,6 +548,7 @@ ${SNOW_COLOR}`,
         `#include <metalnessmap_fragment>
 metalnessFactor = mix( metalnessFactor, 0.0, wearPrimerAmt );
 metalnessFactor = mix( metalnessFactor, 0.5, wearMetalAmt );
+${DUST_METAL}
 ${SNOW_METAL}`,
       )
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${SNOW_NORMAL}`)

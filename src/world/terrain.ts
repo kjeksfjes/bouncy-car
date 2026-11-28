@@ -1,17 +1,19 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { emptySample, faceEnvironment, GRID_STEP } from './environment';
+import { emptySample, faceEnvironment } from './environment';
+import { CHUNK_RES, CHUNK_SIZE, cellSplit, chunkData, gridCorners, type ChunkData, type FromWorker, type ToWorker } from './chunkData';
+import { activeDesertLookName } from '../render/desertLook';
 import { FarTerrain } from './farTerrain';
-import { inspectColour, type InspectMode } from './inspect';
 import { hash2 } from './noise';
+import { inspectColour, type InspectMode } from './inspect';
 import { DetailScatter, type Rock, type RockLayout, type RockShape } from './details';
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { PropScatter, type ChunkProps } from './props';
+import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
 import type { TreeLayout } from './trees';
 
-export const CHUNK_SIZE = 64;
-const CHUNK_RES = CHUNK_SIZE / GRID_STEP; // cells per side
+export { CHUNK_SIZE } from './chunkData';
 /** Chunks loaded in each direction around the car; past them the far view (FarTerrain) carries on to the fog's end. */
 export const LOAD_RADIUS = 4;
 
@@ -38,7 +40,8 @@ export class Terrain {
     flatShading: true,
     roughness: 0.95,
   });
-  private readonly props: PropScatter;
+  /** The trees on the loaded chunks (the standing cacti among them: see CactusBreaks). */
+  readonly props: PropScatter;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
   private inspectMode: InspectMode | null = null;
@@ -46,6 +49,17 @@ export class Terrain {
   private readonly imprints = new Imprints();
   /** The coarse ground beyond the chunks, out to the fog's end. */
   private readonly far: FarTerrain;
+  /**
+   * Works out chunks' data off the main thread (see TerrainWorker), or null where there are no
+   * workers (or it failed): then they're worked out here, as they're built.
+   */
+  private worker: Worker | null = null;
+  /** Chunks asked of the worker and not yet back (by key). */
+  private readonly asked = new Set<string>();
+  /** Chunks' data back from the worker, waiting to be built. */
+  private readonly arrived: Extract<FromWorker, { type: 'chunk' }>[] = [];
+  /** How many changes the field has had (see fieldChanged): data worked out before the last is thrown away. */
+  private version = 0;
 
   constructor(
     private readonly field: TerrainField,
@@ -54,17 +68,58 @@ export class Terrain {
     trees: TreeLayout,
     rocks: RockLayout,
   ) {
+    addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
     this.details = new DetailScatter(field, trees, rocks, world);
-    this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE);
+    this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE, {
+      ask: (tx, tz) => {
+        if (!this.worker) return false;
+        this.post({ type: 'tile', tx, tz, version: this.version });
+        return true;
+      },
+      version: () => this.version,
+    });
+    if (typeof Worker !== 'undefined') {
+      const worker = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<FromWorker>) => {
+        if (e.data.type === 'chunk') this.arrived.push(e.data);
+        else this.far.arrive(e.data);
+      };
+      // Loudly, and the chunks are built here from then on (as without workers), never left unbuilt.
+      worker.onerror = (e) => {
+        console.error(`Terrain worker failed (${e.message}): building chunks on the main thread`);
+        worker.terminate();
+        this.worker = null;
+        this.asked.clear();
+        this.arrived.length = 0;
+        this.far.forgetAsked();
+      };
+      this.worker = worker;
+      this.post({ type: 'init', seed: field.seed, preset: field.preset, descentStyle: field.descentStyle, look: activeDesertLookName() });
+    }
+  }
+
+  private post(message: ToWorker): void {
+    this.worker?.postMessage(message);
   }
 
   /**
-   * Keeps chunks loaded within `radius` chunks of each center: builds up to
-   * `budget` missing ones (nearest to any center first) and unloads chunks
-   * more than radius + 1 from every center.
+   * The field has changed (see ToWorker): passes it on to the worker, whose copy must stay the
+   * same, and throws away data worked out before. Call it right after every change to the field
+   * that the ground's shape or colours read (the biomes shifting, the sand's colours).
    */
-  update(centers: StreamCenter[], budget: number): void {
+  fieldChanged(change: Exclude<ToWorker, { type: 'init' } | { type: 'chunk' } | { type: 'tile' }>): void {
+    this.post(change);
+    this.version++;
+  }
+
+  /**
+   * Keeps chunks loaded within `radius` chunks of each center: builds up to `budget` missing ones
+   * a frame (nearest to any center first) and unloads chunks more than radius + 1 from every
+   * center. Their data is worked out by the worker (asked a few at a time, built as it comes
+   * back), or here and now with `now` (where the ground must be there this frame: a new start).
+   */
+  update(centers: StreamCenter[], budget: number, now = false): void {
     const cells = centers.map((c) => ({
       cx: Math.floor(c.position.x / CHUNK_SIZE),
       cz: Math.floor(c.position.z / CHUNK_SIZE),
@@ -84,26 +139,11 @@ export class Terrain {
       }
     }
     const queue = [...missing.values()].sort((a, b) => a[2] - b[2]);
-    let built = 0;
-    for (const [cx, cz] of queue.slice(0, budget)) {
-      this.chunks.set(key(cx, cz), this.build(cx, cz));
-      built++;
-    }
     // Stale chunks, nearest the first center first: the new one is built before the old goes, so
     // there's never a hole in the ground.
     const near = cells[0];
     const order = [...this.stale].sort((a, b) => chunkDistance(a, near) - chunkDistance(b, near));
-    let rebuilds = budget;
-    for (const k of order) {
-      if (rebuilds-- <= 0) break;
-      this.stale.delete(k);
-      const old = this.chunks.get(k);
-      if (!old) continue;
-      const [cx, cz] = k.split(',').map(Number);
-      this.chunks.set(k, this.build(cx, cz));
-      this.dispose(old);
-      built++;
-    }
+    const built = now || !this.worker ? this.buildHere(queue, order, budget) : this.buildArrived(queue, order, budget, cells);
 
     for (const [k, chunk] of this.chunks) {
       const [cx, cz] = k.split(',').map(Number);
@@ -116,6 +156,93 @@ export class Terrain {
     }
     // The far view builds only in frames the chunks left alone, so the two never add up.
     this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), built === 0);
+  }
+
+  /** Builds the nearest missing and stale chunks, up to `budget` of each, working their data out here. */
+  private buildHere(queue: [number, number, number][], stale: string[], budget: number): number {
+    let built = 0;
+    for (const [cx, cz] of queue.slice(0, budget)) {
+      this.chunks.set(key(cx, cz), this.build(cx, cz));
+      built++;
+    }
+    for (const k of stale.slice(0, budget)) {
+      this.stale.delete(k);
+      const old = this.chunks.get(k);
+      if (!old) continue;
+      const [cx, cz] = k.split(',').map(Number);
+      this.chunks.set(k, this.build(cx, cz));
+      this.dispose(old);
+      built++;
+    }
+    return built;
+  }
+
+  /**
+   * Builds up to `budget` chunks whose data came back from the worker (if still wanted, and worked
+   * out on the field as it is now), then asks it for the nearest missing and stale ones, keeping
+   * WORKER_IN_FLIGHT asked.
+   */
+  private buildArrived(queue: [number, number, number][], stale: string[], budget: number, cells: { cx: number; cz: number; radius: number }[]): number {
+    let built = 0;
+    while (built < budget && this.arrived.length > 0) {
+      const { version, data } = this.arrived.shift()!;
+      const k = key(data.cx, data.cz);
+      this.asked.delete(k);
+      // Worked out before the field last changed: it's asked for again below, if still wanted.
+      if (version !== this.version) continue;
+      if (import.meta.env.DEV) this.checkAgainstField(data);
+      const old = this.chunks.get(k);
+      if (old) {
+        if (!this.stale.delete(k)) continue;
+        this.chunks.set(k, this.build(data.cx, data.cz, data));
+        this.dispose(old);
+      } else {
+        if (!cells.some((c) => Math.max(Math.abs(data.cx - c.cx), Math.abs(data.cz - c.cz)) <= c.radius)) continue;
+        this.chunks.set(k, this.build(data.cx, data.cz, data));
+      }
+      built++;
+    }
+    const ask = (cx: number, cz: number) => {
+      this.asked.add(key(cx, cz));
+      this.post({ type: 'chunk', cx, cz, version: this.version });
+    };
+    for (const [cx, cz] of queue) {
+      if (this.asked.size >= WORKER_IN_FLIGHT) break;
+      if (!this.asked.has(key(cx, cz))) ask(cx, cz);
+    }
+    for (const k of stale) {
+      if (this.asked.size >= WORKER_IN_FLIGHT) break;
+      if (this.asked.has(k)) continue;
+      const [cx, cz] = k.split(',').map(Number);
+      ask(cx, cz);
+    }
+    return built;
+  }
+
+  /**
+   * Dev: whether the worker's field is still the main thread's (see fieldChanged): a chunk's
+   * height at its middle and its first triangle's colour, worked out again here.
+   */
+  private checkAgainstField(data: ChunkData): void {
+    const n = CHUNK_RES + 1;
+    const step = CHUNK_SIZE / CHUNK_RES;
+    const x0 = data.cx * CHUNK_SIZE;
+    const z0 = data.cz * CHUNK_SIZE;
+    const mid = (n * n) >> 1;
+    const height = this.field.height(x0 + (mid % n) * step, z0 + Math.floor(mid / n) * step);
+    const [ia, ib, ic] = gridCorners(data.splits, 0);
+    const at = (k: number) => new THREE.Vector3(x0 + (k % n) * step, data.env.heights[k], z0 + Math.floor(k / n) * step);
+    const a = at(ia);
+    const b = at(ib);
+    const c = at(ic);
+    const normal = new THREE.Vector3().subVectors(b, a).cross(c.clone().sub(a)).normalize();
+    const colour = this.field.biome.colour((a.x + b.x + c.x) / 3, (a.z + b.z + c.z) / 3, normal, faceEnvironment(data.env, ia, ib, ic, _env), new THREE.Color());
+    const jitter = 1 + (hash2(0, data.cx * 7919 + data.cz, this.field.seed + 7) - 0.5) * 0.06;
+    colour.multiplyScalar(jitter);
+    const off = Math.abs(colour.r - data.ground[0]) + Math.abs(colour.g - data.ground[1]) + Math.abs(colour.b - data.ground[2]);
+    if (Math.abs(height - data.env.heights[mid]) > 0.01 || off > 1e-3) {
+      console.error(`Terrain worker's field differs from the main thread's at chunk ${data.cx},${data.cz} (a change not passed on? see Terrain.fieldChanged)`);
+    }
   }
 
   /** Marks every loaded chunk reaching downhill of `z` for rebuilding (its colours and trees changed). */
@@ -158,6 +285,18 @@ export class Terrain {
     }
   }
 
+  /** Builds the loaded chunk under (x, z) afresh (a tree there changed: see TreeLayout.fell). */
+  rebuildAt(x: number, z: number): void {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const k = key(cx, cz);
+    const old = this.chunks.get(k);
+    if (!old) return;
+    this.chunks.set(k, this.build(cx, cz));
+    this.dispose(old);
+    this.stale.delete(k);
+  }
+
   /** The drawn ground's height at (x, z), imprints included (see meshHeight), for things laid on it. */
   surfaceHeight(x: number, z: number): number {
     let h = meshHeight(this.field, x, z);
@@ -190,14 +329,16 @@ export class Terrain {
     return this.chunks.has(key(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)));
   }
 
-  private build(cx: number, cz: number): Chunk {
+  /**
+   * Builds chunk (cx, cz) into the scene and the physics world: from its data (see ChunkData),
+   * worked out off the main thread, or here and now without.
+   */
+  private build(cx: number, cz: number, data: ChunkData = chunkData(this.field, cx, cz)): Chunk {
     const n = CHUNK_RES + 1;
     const step = CHUNK_SIZE / CHUNK_RES;
     const x0 = cx * CHUNK_SIZE;
     const z0 = cz * CHUNK_SIZE;
-
-    // Heights and the ground's environment in one pass (see Environment.grid).
-    const env = this.field.environment.grid(x0, z0, n, step);
+    const env = data.env;
     const verts = new Float32Array(n * n * 3);
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
@@ -219,9 +360,11 @@ export class Terrain {
     const faces: number[] = [];
     const coarse: number[] = [];
     /** Finer faces in a cell with a hollow in rock. */
-    const inRock = new Set<number>();
+    /** Faces in a hollow that keep the ground's own colour, darker deeper (rock and sand; soil elsewhere). */
+    const ownColour = new Set<number>();
     /** The imprints over each finer face (by face index), for colouring it by its centre. */
     const faceImprints = new Map<number, readonly Imprint[]>();
+    const splits = data.splits;
     for (let j = 0; j < CHUNK_RES; j++) {
       for (let i = 0; i < CHUNK_RES; i++) {
         const a = j * n + i; // (x0, z0)
@@ -229,15 +372,14 @@ export class Terrain {
         const c = j * n + i + 1; // (x1, z0)
         const d = (j + 1) * n + i + 1; // (x1, z1)
         const t = (j * CHUNK_RES + i) * 2;
-        // Random diagonal per cell breaks up the grid for a more organic low-poly look.
         // Both windings are counter-clockwise seen from above, so normals point up.
-        const bc = diagonalBC(cx * CHUNK_RES + i, cz * CHUNK_RES + j, this.field.seed);
+        const bc = splits[j * CHUNK_RES + i] === 1;
         const imprints = cells.get(j * CHUNK_RES + i);
         if (imprints) {
           const first = faces.length / 3;
           addImprintCell(imprints, bc, [a, b, c, d], t, x0 + i * step, z0 + j * step, step, env.heights, points, offsets, rims, faces, coarse);
-          // Hollows in rock stay rock-coloured (see IMPRINT.rockShade).
-          if (imprints.some((m) => m.ground === 'rock')) for (let k = first; k < faces.length / 3; k++) inRock.add(k);
+          // Hollows in rock or sand keep their own colour (see IMPRINT.rockShade).
+          if (imprints.some((m) => m.ground === 'rock' || m.ground === 'sand')) for (let k = first; k < faces.length / 3; k++) ownColour.add(k);
           for (let k = first; k < faces.length / 3; k++) faceImprints.set(k, imprints);
         } else if (bc) {
           faces.push(a, b, c, c, b, d);
@@ -248,22 +390,13 @@ export class Terrain {
         }
       }
     }
-    const coarseCorners = (t: number): [number, number, number] => {
-      const cell = t >> 1;
-      const i = cell % CHUNK_RES;
-      const j = (cell - i) / CHUNK_RES;
-      const a = j * n + i;
-      const b = (j + 1) * n + i;
-      const c = a + 1;
-      const d = b + 1;
-      const first = (t & 1) === 0;
-      return diagonalBC(cx * CHUNK_RES + i, cz * CHUNK_RES + j, this.field.seed) ? (first ? [a, b, c] : [c, b, d]) : first ? [a, b, d] : [a, d, c];
-    };
 
     const indices = new Uint32Array(faces);
     const vertices = new Float32Array(points);
     const positions = new Float32Array(indices.length * 3);
     const colors = new Float32Array(indices.length * 3);
+    const ripples = new Float32Array(indices.length);
+    const sands = new Float32Array(indices.length);
     const va = new THREE.Vector3();
     const vb = new THREE.Vector3();
     const vc = new THREE.Vector3();
@@ -271,26 +404,34 @@ export class Terrain {
     const col = new THREE.Color();
     const ground = new THREE.Color();
     let groundOf = -1;
+    let ripple = 0;
+    // How much of the ripples each vertex keeps for the sand's softness there (NaN: not yet known),
+    // per vertex so the ripples fade smoothly across faces.
+    // The grid points' come with the data; the finer points round a hollow are worked out here.
+    const firmness = new Float32Array(vertices.length / 3).fill(NaN);
+    firmness.set(data.firmness);
+    const firmAt = (i: number) => {
+      if (Number.isNaN(firmness[i])) firmness[i] = rippleFirmness(this.field.sandSoftness(vertices[i * 3], vertices[i * 3 + 2]));
+      return firmness[i];
+    };
     for (let f = 0; f < indices.length; f += 3) {
       const t = coarse[f / 3];
       // The grid triangle's own look (its middle, its slope), shared by the finer faces inside it.
       if (t !== groundOf) {
         groundOf = t;
-        // A face below the first finer vertex is a grid triangle itself.
-        const own = indices[f] < n * n && indices[f + 1] < n * n && indices[f + 2] < n * n;
-        const [ia, ib, ic] = own ? [indices[f], indices[f + 1], indices[f + 2]] : coarseCorners(t);
-        va.fromArray(verts, ia * 3);
-        vb.fromArray(verts, ib * 3);
-        vc.fromArray(verts, ic * 3);
-        normal.subVectors(vb, va).cross(vc.clone().sub(va)).normalize();
-        faceEnvironment(env, ia, ib, ic, _env);
         if (this.inspectMode) {
+          const [ia, ib, ic] = gridCorners(splits, t);
+          va.fromArray(verts, ia * 3);
+          vb.fromArray(verts, ib * 3);
+          vc.fromArray(verts, ic * 3);
+          normal.subVectors(vb, va).cross(vc.clone().sub(va)).normalize();
+          faceEnvironment(env, ia, ib, ic, _env);
           inspectColour(this.field, this.inspectMode, va, vb, vc, normal, _env, ground);
+          ripple = 0;
         } else {
-          // Coloured by the ground at the face's middle (snow, thaw patches, grass, rock).
-          this.field.biome.colour((va.x + vb.x + vc.x) / 3, (va.z + vb.z + vc.z) / 3, normal, _env, ground);
-          const jitter = 1 + (hash2(t * 3, cx * 7919 + cz, this.field.seed + 7) - 0.5) * 0.06;
-          ground.multiplyScalar(jitter);
+          // Its colour and ripples, from the data (see chunkData).
+          ground.fromArray(data.ground, t * 3);
+          ripple = data.ripple[t];
         }
       }
       col.copy(ground);
@@ -304,7 +445,7 @@ export class Terrain {
         moved = (offsets[indices[f]] + offsets[indices[f + 1]] + offsets[indices[f + 2]]) / 3;
         hollow = rims[indices[f]] + rims[indices[f + 1]] + rims[indices[f + 2]] > 0;
       }
-      if (hollow && inRock.has(f / 3)) {
+      if (hollow && ownColour.has(f / 3)) {
         col.multiplyScalar(IMPRINT.rockShade + (IMPRINT.rockDeep - IMPRINT.rockShade) * Math.min(1, -moved / 0.25));
       } else if (hollow) {
         col.copy(IMPRINT.soil).lerp(IMPRINT.soilDark, Math.min(1, -moved / 0.25));
@@ -317,11 +458,18 @@ export class Terrain {
       vb.toArray(positions, f * 3 + 3);
       vc.toArray(positions, f * 3 + 6);
       for (let k = 0; k < 3; k++) col.toArray(colors, (f + k) * 3);
+      // How much of it is sand, firm or loose (for the sandstorm's streamers, see sandStreamers).
+      sands[f] = sands[f + 1] = sands[f + 2] = Math.max(0, ripple);
+      // A hollow's sides have no ripples.
+      if (hollow || ripple <= 0) ripples[f] = ripples[f + 1] = ripples[f + 2] = 0;
+      else for (let k = 0; k < 3; k++) ripples[f + k] = ripple * firmAt(indices[f + k]);
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('ripple', new THREE.BufferAttribute(ripples, 1));
+    geometry.setAttribute('sand', new THREE.BufferAttribute(sands, 1));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, this.material);
@@ -359,6 +507,8 @@ export class Terrain {
 }
 
 const _env = emptySample();
+/** Chunks asked of the terrain worker at a time: a little ahead of what's built, nearest first. */
+const WORKER_IN_FLIGHT = 2;
 
 
 /** Chessboard distance (in chunks) from a chunk key to a cell, or 0 without one. */
@@ -370,11 +520,6 @@ function chunkDistance(k: string, cell: { cx: number; cz: number } | undefined):
 
 function key(cx: number, cz: number): string {
   return `${cx},${cz}`;
-}
-
-/** Whether the mesh cell at grid (gi, gj) is split from (x0, z1) to (x1, z0), else from (x0, z0) to (x1, z1). */
-function diagonalBC(gi: number, gj: number, seed: number): boolean {
-  return hash2(gi, gj, seed) < 0.5;
 }
 
 /**
@@ -392,7 +537,7 @@ export function meshHeight(field: TerrainField, x: number, z: number): number {
   const b = field.height(gi * step, (gj + 1) * step);
   const c = field.height((gi + 1) * step, gj * step);
   const d = field.height((gi + 1) * step, (gj + 1) * step);
-  return planeHeight(diagonalBC(gi, gj, field.seed), a, b, c, d, tx, tz);
+  return planeHeight(cellSplit(field, gi, gj, a, b, c, d), a, b, c, d, tx, tz);
 }
 
 /**

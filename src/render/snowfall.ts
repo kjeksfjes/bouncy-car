@@ -17,12 +17,22 @@ import { SUN_DIR } from './stage';
  * than added to it (added light vanishes against white snow); and they fade out near the camera,
  * at the box's edges (no popping) and into the fog.
  */
-const LAYERS = [
+const LAYERS: readonly Layer[] = [
   // box: the volume round the camera (m); count of flakes in it; size across (m, min..max; drawn
   // bigger than real flakes, a few mm to 2 cm, so they read from the chase camera); how opaque.
   { box: new THREE.Vector3(36, 22, 36), count: 30000, size: [0.03, 0.06], alpha: 0.9 },
   { box: new THREE.Vector3(130, 50, 130), count: 40000, size: [0.08, 0.14], alpha: 0.5 },
-] as const;
+];
+
+interface Layer {
+  box: THREE.Vector3;
+  count: number;
+  size: readonly [number, number];
+  alpha: number;
+}
+
+/** How the particles move and look (see FLAKES). */
+type Flakes = typeof FLAKES;
 
 /**
  * Feel values. The flakes change with how hard it snows: in `light` snow small single crystals
@@ -35,11 +45,26 @@ const LAYERS = [
  * `near` (min..max, m) it fades out (no flake fills the screen); it fades in over the outer
  * `edge` of its box.
  */
-const FLAKES = {
-  light: { size: 0.8, fall: [0.35, 0.8] as const, sway: 0.45, flutter: 0.1, flicker: 0.5 },
-  heavy: { size: 2.2, fall: [2.4, 3.6] as const, sway: 0.06, flutter: 0.015, flicker: 0.1 },
-  swayRate: [0.6, 1.4] as const,
-  flutterRate: [3, 6] as const,
+const FLAKES: {
+  light: { size: number; fall: readonly [number, number]; sway: number; flutter: number; flicker: number };
+  heavy: { size: number; fall: readonly [number, number]; sway: number; flutter: number; flicker: number };
+  swayRate: readonly [number, number];
+  flutterRate: readonly [number, number];
+  shutter: number;
+  near: readonly [number, number];
+  edge: number;
+  smokeDepth: number;
+  shade: THREE.Color;
+  lit: THREE.Color;
+  /** Faded out from this far above the camera (m) to the second: none (the snow fills the sky). */
+  ceiling?: readonly [number, number];
+  /** How much lighter or darker each one is (±, share of its colour): none (snow is all one white). */
+  vary?: number;
+} = {
+  light: { size: 0.8, fall: [0.35, 0.8], sway: 0.45, flutter: 0.1, flicker: 0.5 },
+  heavy: { size: 2.2, fall: [2.4, 3.6], sway: 0.06, flutter: 0.015, flicker: 0.1 },
+  swayRate: [0.6, 1.4],
+  flutterRate: [3, 6],
   shutter: 1 / 45,
   near: [0.35, 1.2] as const,
   edge: 0.2,
@@ -77,10 +102,12 @@ const VERTEX = /* glsl */ `
   uniform float edge;
   uniform float amount;
   uniform vec3 split;
+  uniform vec2 ceiling;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
+  varying float vTone;
   #include <fog_pars_vertex>
   // A sway round a circle: its offset (amplitude a, angular rate w, phase f) and its velocity.
   vec3 circle( float a, float w, float f ) { return a * vec3( cos( time * w + f ), 0.0, sin( time * w * 0.8 + f ) ); }
@@ -120,12 +147,14 @@ const VERTEX = /* glsl */ `
     float len = size + streak;
     vec3 corner = world + side * position.x * size * 0.5 + axis * position.y * len * 0.5;
     vUv = position.xy;
+    vTone = fract( traits.x * 13.7 + traits.z * 5.3 );
     // Fainter the longer the streak (the same flake spread thinner, though a streak still reads, as
     // in a photo: by the root of the stretch), near the camera and at the box's edge.
     float dist = length( rel );
     vec3 inside = abs( rel ) / ( 0.5 * box );
     float rim = max( inside.x, max( inside.y, inside.z ) );
     vAlpha = sqrt( size / len ) * smoothstep( near.x, near.y, dist ) * ( 1.0 - smoothstep( 1.0 - edge, 1.0, rim ) );
+    if ( ceiling.y > ceiling.x ) vAlpha *= 1.0 - smoothstep( ceiling.x, ceiling.y, world.y - eye.y );
     // Tumbling, it catches the light and loses it.
     vAlpha *= 1.0 - mix( flicker.x, flicker.y, heavy ) * ( 0.5 + 0.5 * sin( time * flutterW * 1.7 + phase * 3.1 ) );
     vToSun = dot( -toEye, normalize( vec3( ${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)} ) ) );
@@ -140,10 +169,12 @@ const FRAGMENT = /* glsl */ `
   uniform vec3 lit;
   uniform float alpha;
   uniform vec3 split;
+  uniform float vary;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
+  varying float vTone;
   #include <fog_pars_fragment>
   void main() {
     // A soft round flake (an ellipse along a streak).
@@ -157,14 +188,45 @@ const FRAGMENT = /* glsl */ `
     if ( a < 0.004 ) discard;
     // Looking toward the sun, flakes glow.
     float glow = smoothstep( 0.2, 0.95, vToSun );
-    gl_FragColor = vec4( mix( shade, lit, 0.35 + 0.65 * glow ), a );
+    gl_FragColor = vec4( mix( shade, lit, 0.35 + 0.65 * glow ) * ( 1.0 + vary * ( 2.0 * vTone - 1.0 ) ), a );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
   }
 `;
 
-/** Falling snow round the camera (see LAYERS, FLAKES), its strength set each frame. */
+/**
+ * A sandstorm's grit, drawn as the snow is (a second Snowfall with these): fine grains, many,
+ * carried flat on the storm's wind and seen only as the thin streaks they draw (a long `shutter`:
+ * a real grain is a fraction of a millimetre, so the dots are drawn a few mm across, not snow's
+ * cm), in the dust's browns, each its own (`vary`: pale grains catching the light, dark ones
+ * against it), so they stand out of the haze of the same colour. Heavy for their size, they don't drift round in circles as snow
+ * does: only a slight jitter in the gusts, falling a little. Denser near the camera, in a smaller
+ * box (the storm's haze hides the rest), and low: faded out above the camera (blowing sand keeps
+ * near the ground). Its strength (`amount`) is the storm's wind (see Sandstorm.level). Feel values.
+ */
+export const SAND_GRIT: { layers: readonly Layer[]; flakes: Flakes } = {
+  layers: [
+    { box: new THREE.Vector3(26, 12, 26), count: 45000, size: [0.005, 0.01], alpha: 1 },
+    { box: new THREE.Vector3(60, 22, 60), count: 30000, size: [0.012, 0.025], alpha: 0.4 },
+  ],
+  flakes: {
+    light: { size: 1, fall: [0.3, 0.9], sway: 0.12, flutter: 0.04, flicker: 0.3 },
+    heavy: { size: 1.2, fall: [0.5, 1.4], sway: 0.18, flutter: 0.06, flicker: 0.3 },
+    swayRate: [1.5, 3],
+    flutterRate: [6, 12],
+    shutter: 1 / 50,
+    near: [0.3, 1],
+    edge: 0.2,
+    smokeDepth: 3,
+    shade: new THREE.Color('#7a5a3e'),
+    lit: new THREE.Color('#b58e68'),
+    ceiling: [-0.5, 2.5],
+    vary: 0.45,
+  },
+};
+
+/** Falling snow round the camera (see LAYERS, FLAKES), its strength set each frame; or, given SAND_GRIT, a sandstorm's grit. */
 export class Snowfall {
   private readonly materials: THREE.ShaderMaterial[] = [];
   /** The passes for the flakes in front of the cars' smoke (see smokeAt): one per layer. */
@@ -177,9 +239,12 @@ export class Snowfall {
   private readonly blown = new THREE.Vector3();
   private readonly fallen = new THREE.Vector2();
 
-  constructor(scene: THREE.Scene) {
-    const F = FLAKES;
-    for (const layer of LAYERS) {
+  private readonly flakes: Flakes;
+
+  constructor(scene: THREE.Scene, look: { layers: readonly Layer[]; flakes: Flakes } = { layers: LAYERS, flakes: FLAKES }) {
+    const F = look.flakes;
+    this.flakes = F;
+    for (const layer of look.layers) {
       const geometry = new THREE.InstancedBufferGeometry();
       // A quad, −1..1 (x across the flake, y along its motion).
       geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
@@ -223,6 +288,8 @@ export class Snowfall {
             lit: { value: F.lit },
             alpha: { value: layer.alpha },
             split: { value: new THREE.Vector3(0, 0, 0) },
+            ceiling: { value: new THREE.Vector2(...(F.ceiling ?? [0, 0])) },
+            vary: { value: F.vary ?? 0 },
           },
         ]),
         fog: true,
@@ -257,7 +324,7 @@ export class Snowfall {
   smokeAt(distance: number | null): void {
     for (const m of this.materials) {
       m.uniforms.split.value.x = distance ?? 0;
-      m.uniforms.split.value.z = distance === null ? 0 : FLAKES.smokeDepth;
+      m.uniforms.split.value.z = distance === null ? 0 : this.flakes.smokeDepth;
     }
     for (const mesh of this.front) mesh.visible = distance !== null && this.amount > 0.001;
   }

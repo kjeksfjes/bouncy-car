@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import type { NoiseFunction2D } from 'simplex-noise';
 import { SUN_DIR } from '../render/stage';
-import { Biome, treeSuitability, type GroundMix, type Stand } from './biome';
+import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type SandLooseness, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
+import { Descents, type DescentStyle } from './descents';
+import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
 import { Landform } from './landform';
@@ -14,9 +16,12 @@ import { makeNoise, smoothstep } from './noise';
  * Shape of the mountain. These are hand-tuned feel values, not physical
  * constants: tweak them to change how the slope rides.
  */
+/** The mountain's plain downhill slope (rise over run, downhill along −Z): see SHAPE.slope. */
+export const MOUNTAIN_SLOPE = 0.32;
+
 const SHAPE = {
   /** Downhill gradient along −Z (rise over run). 0.32 ≈ 18°. */
-  slope: 0.32,
+  slope: MOUNTAIN_SLOPE,
   /** Gentle rolling hills under the ridges and valleys (see Landform), so not every rise runs with the fall line. */
   largeScale: 260,
   largeAmp: 5,
@@ -37,6 +42,9 @@ const SHAPE = {
   roughScale: 650,
   roughMin: 0.45,
   roughMax: 1.5,
+  /** In the desert the moguls give way to sand hummocks: noise at `hummockScale` m, ± `hummockAmp` m. */
+  hummockScale: 18,
+  hummockAmp: 0.7,
   /** Fine surface roughness – kept subtle so facets read smooth. */
   smallScale: 9,
   smallAmp: 0.06,
@@ -72,6 +80,23 @@ const SHAPE = {
  * grow denser and taller further down, up to a cap.
  * Distance is measured downhill (−Z) from the spawn.
  */
+/**
+ * The desert's cacti (see TreeLayout): at most `chance` per 6 m cell, in patches (noise at
+ * `patchScale` m past `patch[0]`, full by `patch[1]`), on the low ground between the dunes (gone
+ * from `low[0]` to `low[1]` m up a dune), in the desert proper (by its dryness, `dry`). Out on the
+ * steppe before them, a few young lone columns (`steppe`): at most `chance` per cell, from
+ * dryness `from[0]` (full by `from[1]`), fading out over `fade` as the desert's own take over.
+ * Feel values.
+ */
+const CACTI = {
+  chance: 0.004,
+  patchScale: 300,
+  patch: [-0.1, 0.5] as const,
+  low: [1.5, 5] as const,
+  dry: [0.8, 1] as const,
+  steppe: { chance: 0.0008, from: [0.5, 0.8] as const, fade: [0.9, 1] as const },
+};
+
 const TREES = {
   rampStart: 400,
   rampEnd: 2500,
@@ -116,7 +141,11 @@ const MESH_SLOPE = GRID_STEP / 2;
 const _surface: SurfaceLayers = { moguls: 0, kickers: 0 };
 const _hardNormal = new THREE.Vector3();
 const _hardEnv = emptySample();
-const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, stone: 0 };
+const _colourNormal = new THREE.Vector3();
+const _colourEnv = emptySample();
+/** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
+const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
+const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
 
 /** Kicker ridges at full height (m), for scaling them in the dev inspection view. */
@@ -138,8 +167,14 @@ export class TerrainField {
   private readonly swell: NoiseFunction2D;
   private readonly rough: NoiseFunction2D;
   private readonly bigKicker: NoiseFunction2D;
+  /** Where the desert's cacti grow in patches (see CACTI). */
+  private readonly cactusPatch: NoiseFunction2D;
   readonly features: DescentFeatures;
   readonly landforms: Landform;
+  /** The desert's dunes, which the landforms give way to (see Dunes). */
+  readonly dunes: Dunes;
+  /** The desert's long descents (see Descents). */
+  readonly descents: Descents;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -148,10 +183,14 @@ export class TerrainField {
   /** Giant trees and tors to steer by (trees and boulders keep clear of them). */
   readonly landmarks: LandmarkLayout;
 
-  /** @param preset which terrain generator to use (see TerrainPreset) */
+  /**
+   * @param preset which terrain generator to use (see TerrainPreset)
+   * @param descentStyle the desert's descents (see DESCENT_STYLES)
+   */
   constructor(
     readonly seed: number,
-    private readonly preset: TerrainPreset = 'classic',
+    readonly preset: TerrainPreset = 'classic',
+    readonly descentStyle: DescentStyle = 'steep',
   ) {
     this.biome = new Biome(seed, SUN_DIR);
     this.large = makeNoise(seed);
@@ -164,11 +203,23 @@ export class TerrainField {
     this.swell = makeNoise(seed + 8);
     this.rough = makeNoise(seed + 9);
     this.bigKicker = makeNoise(seed + 10);
-    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset);
-    this.landforms = new Landform(seed, (x, z) => this.baseGround(x, z), {
-      rockiness: (x, z) => this.biome.rockiness(x, z),
-      clear: (x, z, reach) => Math.hypot(x, z) > SHAPE.knollSpawnClear + reach && this.features.clearOf(z, SHAPE.knollFeatureClear + reach),
-    });
+    this.cactusPatch = makeNoise(seed + 71);
+    // No set pieces past the steppe's start: the dunes are the desert's.
+    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
+    this.descents = new Descents(seed, descentStyle);
+    // The dunes die down on the descents' faces, so each reads as one long slope.
+    this.dunes = new Dunes(seed, (x, z) => this.descents.face(x, z));
+    this.landforms = new Landform(
+      seed,
+      (x, z) => this.baseGround(x, z),
+      {
+        rockiness: (x, z) => this.biome.rockyCountry(x, z),
+        // No knolls where the dunes grow (they'd stay rock-coloured as they flatten).
+        clear: (x, z, reach) =>
+          Math.hypot(x, z) > SHAPE.knollSpawnClear + reach && this.features.clearOf(z, SHAPE.knollFeatureClear + reach) && -z < DESERT_ZONE.steppe - reach,
+      },
+      this.dunes,
+    );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
     this.spawnHeight = this.rawHeight(0, 0);
@@ -226,20 +277,23 @@ export class TerrainField {
       this.preset === 'varied'
         ? s.roughMin + (s.roughMax - s.roughMin) * smoothstep(-0.4, 0.6, this.rough(x / s.roughScale, z / s.roughScale))
         : 1;
-    const mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness;
+    // Toward the desert the moguls turn into hummocks and the kicker ridges flatten (the dunes take over).
+    const desert = this.dunes.share(z);
+    let mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness;
+    if (desert > 0) mid += (this.mid(x / s.hummockScale + 57.1, z / s.hummockScale - 13.9) * s.hummockAmp - mid) * desert;
     const small = this.small(x / s.smallScale, z / s.smallScale) * s.smallAmp;
     const big = smoothstep(s.bigKickerFrom, s.bigKickerTo, this.bigKicker(x / s.ridgeScaleX, z / s.ridgeScaleZ));
     const size = 1 + (s.bigKickerMax - 1) * big;
     const ridgeShape = 1 - Math.abs(this.ridge(x / s.ridgeScaleX, z / s.ridgeScaleZ));
     const ridgeMask = smoothstep(-0.1, 0.5, this.ridgeMask(x / s.ridgeMaskScale, z / s.ridgeMaskScale));
     out.moguls = mid + small;
-    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask;
+    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask * (1 - desert);
     return out;
   }
 
   private rawHeight(x: number, z: number, landform = this.landform(x, z)): number {
     const layers = this.surface(x, z, _surface);
-    return landform + layers.moguls + layers.kickers + this.features.height(x, z);
+    return landform + layers.moguls + layers.kickers + this.features.height(x, z) + this.descents.height(x, z);
   }
 
   /** True on hard ground (see HARD_GROUND): mostly stone, or where the terrain shows mostly bare rock face. */
@@ -247,7 +301,7 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     const mix = this.biome.mix(x, z, n, env, _hardMix);
-    return Math.max(mix.stone, this.biome.rockFace(n, env, mix.snow)) > HARD_GROUND.stone;
+    return Math.max(mix.stone, this.biome.rockFace(n, env, mix.snow, mix.sand)) > HARD_GROUND.stone;
   }
 
   /**
@@ -258,16 +312,40 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     const mix = this.biome.mix(x, z, n, env, _hardMix);
-    const total = mix.snow + mix.grass + mix.dirt + mix.stone;
+    const total = mix.snow + mix.grass + mix.dirt + mix.sand + mix.stone;
     if (total <= 0) return 0;
-    return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow));
+    return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow, mix.sand));
   }
 
   /** True where the terrain shows mostly bare rock face (see Biome.rockFace): steep ground, whatever its cover. */
   isRockFace(x: number, z: number): boolean {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
-    return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env)) > HARD_GROUND.stone;
+    return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env), this.biome.sandCover(x, z, n, env)) > HARD_GROUND.stone;
+  }
+
+  /** The ground's colour at (x, z), into `out`: as the terrain is drawn there (see Biome.colour). */
+  groundColour(x: number, z: number, out: THREE.Color): THREE.Color {
+    return this.biome.colour(x, z, this.normal(x, z, _colourNormal), this.environment.at(x, z, _colourEnv), out);
+  }
+
+  /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand. */
+  sandSoftness(x: number, z: number): number {
+    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
+    const env = this.environment.at(x, z, _hardEnv);
+    if (this.biome.sandCover(x, z, n, env) <= 0) return 0;
+    return this.biome.sandSoftness(x, z, n, env, PLAIN_LEAN);
+  }
+
+  /**
+   * Why the sand is soft at (x, z) (see Biome.sandLooseness), sampled as sandSoftness does, or null
+   * where there's no sand. Shared result, overwritten on the next call.
+   */
+  sandLooseness(x: number, z: number): Readonly<SandLooseness> | null {
+    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
+    const env = this.environment.at(x, z, _hardEnv);
+    if (this.biome.sandCover(x, z, n, env) <= 0) return null;
+    return this.biome.sandLooseness(x, z, n, env, PLAIN_LEAN);
   }
 
   /**
@@ -301,14 +379,44 @@ export class TerrainField {
     const open = smoothstep(T.meadowFrom, T.meadowTo, this.meadow(x / T.meadowScale, z / T.meadowScale));
     // Lanes keep a way open through every wood (see Biome.lane).
     const keep = 1 - this.biome.lane(x, z);
-    const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep;
+    // Toward the desert the trees die out (see Biome.treesLeft).
+    const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep * this.biome.treesLeft(z);
     // In the grassland the trees gather into woods and groups instead.
     const g = this.biome.grassland(z);
     if (g <= 0) return Object.assign(out, { chance: forest, maturity: patches });
     const copse = this.biome.copseStand(x, z, env, _stand);
-    out.chance = forest + (copse.chance * keep - forest) * g;
+    out.chance = forest + (copse.chance * keep * this.biome.treesLeft(z) - forest) * g;
     out.maturity = patches + (copse.maturity - patches) * g;
     return out;
+  }
+
+  /**
+   * The chance a 6 m cell holds a cactus at (x, z) (see CACTI): none outside the desert proper, on
+   * the dunes' slopes or on a descent's calmed face.
+   */
+  cactusChance(x: number, z: number): number {
+    const C = CACTI;
+    const dry = smoothstep(C.dry[0], C.dry[1], this.biome.dryness(z));
+    if (dry <= 0) return 0;
+    const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
+    if (low <= 0) return 0;
+    const patch = smoothstep(C.patch[0], C.patch[1], this.cactusPatch(x / C.patchScale, z / C.patchScale));
+    return C.chance * dry * low * patch * (1 - this.descents.face(x, z));
+  }
+
+  /**
+   * The chance a 6 m cell holds a young lone column cactus out on the steppe at (x, z) (see
+   * CACTI.steppe), on top of the desert's own (see cactusChance): not on a dune's slope or a
+   * descent's calmed face.
+   */
+  steppeCactusChance(x: number, z: number): number {
+    const C = CACTI;
+    const S = C.steppe;
+    const dry = this.biome.dryness(z);
+    const share = smoothstep(S.from[0], S.from[1], dry) * (1 - smoothstep(S.fade[0], S.fade[1], dry));
+    if (share <= 0) return 0;
+    const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
+    return S.chance * share * low * (1 - this.descents.face(x, z));
   }
 
   /** Tree size multiplier: small near the treeline, full size further down. */

@@ -59,9 +59,11 @@ export class Debris {
     private readonly scene: THREE.Scene,
     private readonly world: RAPIER.World,
     readonly field: TerrainField,
+    /** The drawn ground's height at (x, z) (see Terrain.surfaceHeight), for laying stains on it. */
+    surfaceHeight: (x: number, z: number) => number,
   ) {
     this.shards = new Shards(scene, field);
-    this.fluids = new Fluids(scene, field);
+    this.fluids = new Fluids(scene, surfaceHeight);
   }
 
   /** Compiles the glass shards' shaders in the next render (see Shards.warmUp). */
@@ -93,6 +95,15 @@ export class Debris {
   /** Takes over an existing body (e.g. a panel torn off its hinge); `object` must be in world space. */
   adopt(object: THREE.Object3D, body: RAPIER.RigidBody): void {
     this.track(object, body);
+  }
+
+  /** Takes piece `body` out at once, its body and what's drawn of it (e.g. broken into new pieces). */
+  remove(body: RAPIER.RigidBody): void {
+    const item = this.items.find((i) => i.body?.handle === body.handle);
+    if (!item) return;
+    this.items.splice(this.items.indexOf(item), 1);
+    this.world.removeRigidBody(body);
+    this.removeObject(item);
   }
 
   private track(object: THREE.Object3D, body: RAPIER.RigidBody): void {

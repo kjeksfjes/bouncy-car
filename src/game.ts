@@ -22,15 +22,26 @@ import { Car, crashWarmUpObjects, type CarEvents, type CarInput } from './vehicl
 import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
+import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
+import { DESCENT_CHOICES, type DescentStyle } from './world/descents';
 import { BIOMES } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
 import { TerrainField } from './world/terrainField';
 import { Boulders } from './world/boulders';
+import { CactusBreaks } from './world/cactusBreaks';
+import { DeadTreeBreaks } from './world/deadTreeBreaks';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
-import { Snowfall } from './render/snowfall';
+import { SAND_GRIT, Snowfall } from './render/snowfall';
+import { DustDevils } from './render/dustDevils';
+import { Sandstorm } from './world/sandstorm';
+import { StormWall } from './render/stormWall';
+import { updateSandStreamers } from './render/sandStreamers';
+import { StormLightning } from './render/stormLightning';
+import { NearStrike } from './render/nearStrike';
+import { smokeWind } from './render/smoke';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -81,6 +92,16 @@ const WEATHER = {
   wind: 1.5,
   storm: { speed: 14, gust: 0.45, periods: [7.3, 3.1, 1.7] as const, veer: 0.3, hold: 300, calm: 1500 },
 };
+/**
+ * Where a flash's thunder comes from (see Game.thunder): a flash in the dust all round is
+ * `inside` m off (min..max), the nearer the brighter it was (from `bright[0]`, the faintest
+ * flash's, to `bright[1]`, the brightest's: see StormLightning); the channel goes on through the cloud
+ * for `inCloud` m more (min..max), rumbling on after its nearer part; a flash in the wall is
+ * `wall` as strong (most stay in the cloud).
+ */
+const THUNDER_FROM = { inside: [500, 3000] as const, bright: [0.35, 1] as const, inCloud: [600, 1600] as const, wall: 0.8 };
+const _thunderWay = new THREE.Vector3();
+const _thunderRight = new THREE.Vector3();
 const _breeze = new THREE.Vector3();
 const _gale = new THREE.Vector3();
 /** ?snow=0..1 holds the snowfall at that strength (for looking at it). */
@@ -118,8 +139,11 @@ export class Game {
   private mapView = false;
   private mapOverlay: MapOverlay | null = null;
   private timeScale = 1;
-  /** The atmosphere's warmth (see Stage.setWarmth), eased toward the biome's. */
+  /** The desert's look (see DESERT_LOOKS; dev: K switches). */
+  private desertLook: DesertLookName;
+  /** The atmosphere's warmth and dryness (see Stage.setWarmth, setDryness), eased toward the biome's. */
   private warmth = 0;
+  private dryness = 0;
   private readonly input = new Input();
   private readonly hud = new Hud();
   private readonly pointer = new PointerOrbit();
@@ -139,6 +163,9 @@ export class Game {
   private readonly trees: TreeLayout;
   private readonly rocks: RockLayout;
   private readonly boulders: Boulders;
+  /** Cacti giving to a knock and breaking under a hard hit. */
+  private readonly cacti: CactusBreaks;
+  private readonly deadTrees: DeadTreeBreaks;
   private readonly clods: Clods;
   /** Rooks, that burst out of rookery trees when a car hits one. */
   private readonly birds: Birds;
@@ -146,6 +173,18 @@ export class Game {
   private readonly litter: Litter;
   /** Falling snow round the camera. */
   private readonly snowfall: Snowfall;
+  /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
+  private readonly sandstorm = new Sandstorm();
+  /** Its dry lightning, flashing in the dust and in its wall. */
+  private readonly lightning = new StormLightning();
+  /** Its strikes close by, inside it (see NearStrike). */
+  private readonly nearStrike: NearStrike;
+  /** The latest flash whose thunder is on its way (see StormLightning.flash). */
+  private heardFlash = 0;
+  private readonly grit: Snowfall;
+  /** Dust devils over the desert in clear weather (see DustDevils). */
+  private readonly devils: DustDevils;
+  private readonly stormWall: StormWall;
   private readonly wind = new THREE.Vector3();
   /** Game time for the wind's turning (s). */
   private snowClock = 0;
@@ -169,9 +208,14 @@ export class Game {
    */
   constructor(container: HTMLElement, seed: number, start = 0, terrain: TerrainPreset = 'classic', startX = 0) {
     this.stage = new Stage(container);
+    // The desert's look chosen last time (dev: K switches), before any ground is built.
+    this.desertLook = storedDesertLook();
+    applySandColours(DESERT_LOOKS[this.desertLook]);
+    this.stage.setDesertLook(DESERT_LOOKS[this.desertLook]);
     this.world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.world.timestep = PHYSICS_STEP;
-    this.field = new TerrainField(seed, terrain);
+    // The desert's descents chosen last time (dev: O switches, on reload).
+    this.field = new TerrainField(seed, terrain, storedDescentStyle());
     this.trees = new TreeLayout(this.field);
     this.rocks = new RockLayout(this.field, this.trees);
     const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
@@ -180,7 +224,7 @@ export class Game {
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
     this.ai = new AiDriver(this.field, obstacles);
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
-    this.debris = new Debris(this.stage.scene, this.world, this.field);
+    this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint));
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
@@ -189,13 +233,17 @@ export class Game {
     const ground = (x: number, z: number) => this.terrain.surfaceHeight(x, z);
     this.map = new MapCamera(this.stage.camera, this.pointer);
     this.photo = new PhotoCamera(this.stage.camera, this.pointer, (ndc, out) => this.stage.surfaceAt(ndc, out), FEATURES.groundSection ? null : ground);
-    this.clods = new Clods(this.stage.scene, ground);
+    this.clods = new Clods(this.stage.scene, ground, (x, z, out) => this.field.groundColour(x, z, out));
     this.birds = new Birds(this.stage.scene, this.field, this.trees, ground, {
       up: (birds) => this.audio.birdsUp(birds),
       call: (at) => this.audio.birdCall(at),
     });
     this.litter = new Litter(this.stage.scene, this.trees, ground);
     this.snowfall = new Snowfall(this.stage.scene);
+    this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
+    this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
+    this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
+    this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -203,12 +251,18 @@ export class Game {
       this.clods,
     );
     this.boulders = new Boulders(this.world, this.stage.scene, this.field, this.terrain, this.debris, (at, velocity, radius, ground) => {
-      this.juice.uproot(at, velocity, radius, ground === 'rock');
+      this.juice.uproot(at, velocity, radius, ground);
       this.clods.burst(at, velocity, radius, ground);
+    }, this.audio);
+    this.cacti = new CactusBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
+      this.juice.uproot(at, velocity, radius, 'sand');
+    }, this.audio);
+    this.deadTrees = new DeadTreeBreaks(this.world, this.stage.scene, this.terrain, this.trees, this.debris, (at, velocity, radius) => {
+      this.juice.uproot(at, velocity, radius, this.field.groundMix(at.x, at.z).sand > 0.5 ? 'sand' : 'soil');
     }, this.audio);
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
-    this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS);
+    this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
   }
 
@@ -284,7 +338,9 @@ export class Game {
     const nextBiome = this.input.consume('KeyB');
     const jumpBiome = this.input.consume('shift:KeyB');
     const autopilot = this.input.consume('KeyP');
-    const headlights = this.input.consume('KeyL');
+    // Dev: Shift+L smashes the car's lights (it also presses L, so it goes first).
+    const smashLights = this.devMode && this.input.consume('shift:KeyL');
+    const headlights = this.input.consume('KeyL') && !smashLights;
     // Typing the dev word turns dev mode on or off; its letters' own keys do nothing this time.
     if (this.input.typed(DEV_WORD)) {
       this.setDevMode(!this.devMode);
@@ -303,6 +359,10 @@ export class Game {
       if (drop) this.car.dropOnNose(this.field, NOSE_DROP.height, NOSE_DROP.pitch);
       else if (tip) this.car.blast();
       if (headlights) this.car.headlightsOn = !this.car.headlightsOn;
+      if (smashLights) {
+        const did = this.car.smashLights();
+        this.hud.toast(did ? `Lights: ${did.smashed} smashed, ${did.popped} popped out` : 'No lights left in their sockets');
+      }
     }
     if (this.input.consume('KeyM')) this.audio.toggleMute();
     // Dev: E silences the engines, to hear the rest better (not the E in typing the dev word).
@@ -334,6 +394,66 @@ export class Game {
       if (flat) this.toggleMapOverlay();
       else if (above && !this.photoMode) this.setMapView(!this.mapView);
       this.mapOverlay?.update({ position: this.car.position, quaternion: this.car.model.root.quaternion }, this.paused, this.terrain.loadedChunks());
+    }
+    // Dev: switch the desert's look (K), to compare them over a while; kept for the next visit.
+    if (this.devMode && this.input.consume('KeyK')) {
+      this.desertLook = this.desertLook === 'reference' ? 'previous' : 'reference';
+      storeDesertLook(this.desertLook);
+      const look = DESERT_LOOKS[this.desertLook];
+      applySandColours(look);
+      this.terrain.fieldChanged({ type: 'look', look: this.desertLook });
+      this.stage.setDesertLook(look);
+      // Every loaded chunk again, in the sand's new colours.
+      this.terrain.refreshBeyond(Infinity);
+      this.hud.toast(this.desertLook === 'reference' ? 'Desert look: new (reference)' : 'Desert look: previous');
+    }
+    // Dev: switch the sand spray's grains (Y), to compare them over a while; kept for the next visit.
+    if (this.devMode && this.input.consume('KeyY')) {
+      this.hud.toast(this.juice.toggleGrainLook() === 'fine' ? 'Sand grains: fine and many' : 'Sand grains: coarse dots');
+    }
+    // Dev: start a sandstorm (X), or send one on its way; or be in one at its worst right away
+    // (Shift+X, which also presses X, so it goes first).
+    if (this.devMode) {
+      if (this.input.consume('shift:KeyX')) {
+        this.input.consume('KeyX');
+        this.sandstorm.surround();
+        this.hud.toast('Sandstorm all round');
+      } else if (this.input.consume('KeyX')) {
+        this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
+      }
+    }
+    // Dev: a dust devil ahead (Q).
+    if (this.devMode && this.input.consume('KeyQ')) {
+      if (!this.devils.spawnAhead(this.stage.camera)) this.hud.toast('No desert sand for a dust devil');
+    }
+    // Dev: lightning now (Z): a strike close by inside a sandstorm, else in its wall.
+    if (this.devMode && this.input.consume('KeyZ')) {
+      const storm = this.sandstorm;
+      const struck = this.lightning.strikeNow(storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+      if (!struck) this.hud.toast('No sandstorm to strike from');
+    }
+    // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
+    if (this.devMode) {
+      const wipe = this.input.consume('shift:KeyU');
+      const coat = this.input.consume('KeyU');
+      if (wipe || coat) {
+        this.juice.dustCar(this.car, !wipe);
+        this.hud.toast(wipe ? 'Dust wiped off' : 'Car covered in dust');
+      }
+    }
+    // Dev: switch the desert's descents (O: steep, gentle, mixed, round again). The ground's shape can't change under built chunks and
+    // their colliders, so it reloads with the other style (kept for the next visit), the address as
+    // it is: it starts over where it started.
+    if (this.devMode && this.input.consume('KeyO')) {
+      const next = DESCENT_CHOICES[(DESCENT_CHOICES.indexOf(storedDescentStyle()) + 1) % DESCENT_CHOICES.length];
+      let kept = true;
+      try {
+        localStorage.setItem(DESCENT_STORE, next);
+      } catch {
+        kept = false;
+      }
+      if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
+      else location.reload();
     }
     // Dev: go to a distance downhill and across (J), asked for in a small form.
     if (this.devMode && this.input.consume('KeyJ')) {
@@ -400,14 +520,20 @@ export class Game {
     this.accumulator = Math.min(this.accumulator + gt, PHYSICS_STEP * MAX_STEPS_PER_FRAME);
     while (this.accumulator >= PHYSICS_STEP) {
       for (const car of cars) car.step(PHYSICS_STEP, controls.get(car)!);
+      const bodies = cars.map((car) => car.body);
+      this.cacti.beforeStep(bodies);
+      this.deadTrees.beforeStep(bodies);
       this.world.step(this.events);
       this.events.drainContactForceEvents((e) => {
-        // A boulder knocked loose takes its share of the hit (see Boulders).
-        const force = this.boulders.contact(e);
+        // A boulder knocked loose, a cactus broken or a dead tree snapped takes its share of the hit
+        // (see Boulders, CactusBreaks, DeadTreeBreaks).
+        const force = this.deadTrees.contact(e, this.cacti.contact(e, this.boulders.contact(e)));
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
       this.boulders.afterStep();
+      this.cacti.afterStep();
+      this.deadTrees.afterStep();
       this.debris.afterStep();
       this.accumulator -= PHYSICS_STEP;
     }
@@ -432,12 +558,32 @@ export class Game {
     }
     this.view.update(this.stage.camera, this.stage.viewDistance);
     this.debris.update(gt, pos, this.view, alpha);
+    this.cacti.update(gt);
+    this.deadTrees.update(gt);
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);
     this.snowClock += gt;
-    this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), this.windNow());
+    this.sandstorm.update(gt, -this.car.position.z);
+    const wind = this.windNow();
+    this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());
+    this.grit.update(gt, this.stage.camera.position, this.sandstorm.level, wind);
+    this.grit.smokeAt(this.nearestSmoke());
+    const storm = this.sandstorm;
+    this.stormWall.update(gt, this.stage.camera.position, storm.wallFrom, storm.wallDistance, storm.wallFade);
+    updateSandStreamers(gt, storm.level, storm.way, wind);
+    this.lightning.update(gt, storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+    // Dust devils in the desert, none once a sandstorm's gloom is about.
+    this.devils.update(gt, this.stage.camera, THREE.MathUtils.smoothstep(this.dryness, 0.9, 1) * (1 - THREE.MathUtils.smoothstep(storm.tint, 0.02, 0.15)), this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
+    this.stormWall.setGlow(this.lightning.wall);
+    const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
+    if (hit) this.juice.strike(hit);
+    if (this.lightning.flash.count !== this.heardFlash) {
+      this.heardFlash = this.lightning.flash.count;
+      this.thunder(hit);
+    }
+    this.stage.setFlash(this.lightning.inside);
     this.traffic.update(gt, pos, this.view);
     this.stage.follow(pos);
     this.updateWarmth(dt);
@@ -446,12 +592,18 @@ export class Game {
     // Traffic may have despawned cars just now; again use a fresh list.
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
+    this.juice.sandstorm = this.sandstorm.level;
+    this.juice.stormWind.copy(this.sandstorm.wind());
+    smokeWind.copy(this.sandstorm.wind()).multiplyScalar(this.sandstorm.level);
+    this.juice.stormDust = this.sandstorm.tint;
+    this.juice.stormShade = this.stage.sunShade;
+    this.juice.stormHaze = this.sandstorm.haze;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     if (this.devMode) this.hud.setWhere(this.describeWhere());
-    // The first frame compiles what a crash first shows (glass shards and their transmission pass,
-    // cracked panes, light wires), so the first crash doesn't stall on it.
+    // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
+    // so the first crash doesn't stall on it.
     if (!this.warmedUp) {
       this.debris.warmUp();
       this.stage.warmUp(crashWarmUpObjects());
@@ -466,14 +618,18 @@ export class Game {
 
   /**
    * Dev: where the car is, as the URL params that spawn there (?start= metres downhill, ?x= across),
-   * with the biome and whether it's an open or wooded stretch or a great forest.
+   * with the biome and, where trees grow, whether it's an open or wooded stretch or a great forest
+   * (in the desert, which descents and look are on instead).
    */
   private describeWhere(): string {
     const { x, z } = this.car.position;
     const biome = this.field.biome;
     const name = [...BIOMES].reverse().find((b) => b.from <= biome.distance(z))?.name ?? BIOMES[0].name;
+    const where = `start=${Math.round(-z)} x=${Math.round(x)} · ${name}`;
+    // In the desert: which descents (O) and which look (K) are on, to compare them.
+    if (biome.treesLeft(z) <= 0) return `${where} · ${storedDescentStyle()} descents · ${this.desertLook === 'reference' ? 'golden' : 'previous'} look`;
     const woods = biome.greatForest(x, z) > 0.5 ? 'great forest' : biome.woodedStretch(x, z) > 0.5 ? 'wooded' : 'open';
-    return `start=${Math.round(-z)} x=${Math.round(x)} · ${name} · ${woods}`;
+    return `${where} · ${woods}`;
   }
 
   /** How far the camera is from the nearest car smoke (m), or null with none (see Snowfall.smokeAt). */
@@ -493,6 +649,54 @@ export class Game {
   }
 
   /** The wind now: slowly turning (see WEATHER). */
+  /**
+   * The thunder of the storm's latest flash (see THUNDER_FROM): from its channel's nearest and
+   * furthest points from the camera, its way, and its strokes. `hit`: where a strike close by met
+   * the ground, if it was one.
+   */
+  private thunder(hit: THREE.Vector3 | null): void {
+    const T = THUNDER_FROM;
+    const f = this.lightning.flash;
+    const eye = this.stage.camera.position;
+    const between = ([lo, hi]: readonly [number, number]) => lo + Math.random() * (hi - lo);
+    const strength = THREE.MathUtils.clamp(f.bright, 0, 1);
+    if (f.kind === 'near' && hit) {
+      // Its foot first (a crack), then up its channel to the cloud, and on through the cloud.
+      const near = Math.hypot(hit.x - eye.x, hit.z - eye.z);
+      const far = Math.hypot(near, this.nearStrike.top) + between(T.inCloud);
+      _thunderWay.set(hit.x - eye.x, 0, hit.z - eye.z).normalize();
+      this.audio.thunder({ near, far, strength: 1, strokes: f.strokes, strokeReach: this.nearStrike.top }, _thunderWay);
+      return;
+    }
+    const storm = this.sandstorm;
+    if (f.kind === 'wall' && storm.wallDistance !== null) {
+      // Its patches in the wall: the nearest and furthest, up in the dust.
+      const right = _thunderRight.set(storm.wallFrom.z, 0, -storm.wallFrom.x);
+      let near = Infinity;
+      let far = 0;
+      let across = 0;
+      for (const p of this.lightning.wall.patches) {
+        const aside = p.along - this.stormWall.along;
+        const r = Math.hypot(storm.wallDistance, aside, p.height);
+        if (r < near) {
+          near = r;
+          across = aside;
+        }
+        far = Math.max(far, r);
+      }
+      _thunderWay.copy(storm.wallFrom).multiplyScalar(storm.wallDistance).addScaledVector(right, across).setY(0).normalize();
+      this.audio.thunder({ near, far: far + between(T.inCloud) * 0.5, strength: strength * T.wall }, _thunderWay);
+      return;
+    }
+    // In the dust all round: unseen, any way; the brighter, the nearer (so its thunder comes the
+    // sooner and the louder, as with a real storm's).
+    const nearness = THREE.MathUtils.clamp((f.bright - T.bright[0]) / (T.bright[1] - T.bright[0]), 0, 1);
+    const near = THREE.MathUtils.lerp(T.inside[1], T.inside[0], nearness) * (0.85 + 0.3 * Math.random());
+    const angle = Math.random() * Math.PI * 2;
+    _thunderWay.set(Math.cos(angle), 0, Math.sin(angle));
+    this.audio.thunder({ near, far: near + between(T.inCloud), strength }, _thunderWay);
+  }
+
   private windNow(): THREE.Vector3 {
     const W = WEATHER.storm;
     const t = this.snowClock;
@@ -506,12 +710,14 @@ export class Game {
     const heading = 0.25 + W.veer * Math.sin(t / 23);
     const gale = _gale.set(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(W.speed * gust);
     this.wind.copy(breeze).lerp(gale, storm);
+    // A sandstorm's wind over it (see Sandstorm).
+    if (this.sandstorm.level > 0) this.wind.lerp(this.sandstorm.wind(), this.sandstorm.level);
     this.audio.setWind(this.wind.length());
     return this.wind;
   }
 
   /**
-   * Eases the sky and fog toward the warmth of the biome the car is in (so Shift+B doesn't jump it),
+   * Eases the sky and fog toward the warmth and dryness of the biome the car is in (so Shift+B doesn't jump it),
    * overcast (and the sound hushed) as hard as it snows.
    */
   private updateWarmth(dt: number): void {
@@ -522,6 +728,11 @@ export class Game {
     const target = this.field.biome.warmth(this.car.position.z);
     this.warmth += (target - this.warmth) * (1 - Math.exp(-WARMTH_EASE * dt));
     if (Math.abs(target - this.warmth) < 0.002) this.warmth = target;
+    const dry = this.field.biome.dryness(this.car.position.z);
+    this.dryness += (dry - this.dryness) * (1 - Math.exp(-WARMTH_EASE * dt));
+    if (Math.abs(dry - this.dryness) < 0.002) this.dryness = dry;
+    this.stage.setDryness(this.dryness);
+    this.stage.setDust(this.sandstorm.haze, this.sandstorm.tint);
     this.stage.setWarmth(this.warmth);
   }
 
@@ -690,6 +901,7 @@ export class Game {
     const reached = biome.distance(-(from + BIOME_JUMP.ramp));
     const next = BIOMES.find((b) => b.from > reached + 50) ?? BIOMES[0];
     biome.shift(from, next.from - reached, BIOME_JUMP.ramp);
+    this.terrain.fieldChanged({ type: 'shift', from, amount: next.from - reached, ramp: BIOME_JUMP.ramp });
     this.trees.invalidate();
     this.field.landmarks.invalidate();
     this.rocks.invalidate();
@@ -727,7 +939,7 @@ export class Game {
    */
   private placeCar(x: number, start: number): void {
     const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
-    this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS);
+    this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
     this.lastSafe.copy(to);
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
@@ -761,6 +973,19 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
     clank: (...args) => targets.forEach((t) => t.clank?.(...args)),
     land: (...args) => targets.forEach((t) => t.land?.(...args)),
   };
+}
+
+/** Where the choice of the desert's descents is kept in the browser (see DESCENT_STYLES). */
+const DESCENT_STORE = 'bouncy.descents';
+
+/** The desert's descents chosen last time: steep unless another was picked (or nothing is kept). */
+function storedDescentStyle(): DescentStyle {
+  try {
+    const kept = localStorage.getItem(DESCENT_STORE);
+    return DESCENT_CHOICES.find((c) => c === kept) ?? 'steep';
+  } catch {
+    return 'steep';
+  }
 }
 
 /** Changes the address's query with `change`, in place (no new history entry, no reload). */

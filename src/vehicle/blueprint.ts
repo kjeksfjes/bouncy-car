@@ -192,12 +192,12 @@ export function sideHalfWidth(bp: CarBlueprint, z: number, h: number): number {
  * painted like the outside but in their shade; `trim` round the cabin (doors, roof, the shell
  * between firewall and bulkhead), where real cars cover the metal.
  */
-export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess';
+export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround';
 /** Body triangles (flat position arrays, car-local) grouped by part, then material. */
 export type Panels = Map<string, Map<PanelMaterial, number[]>>;
 
 /** Wall thickness per surface type (m): sheet metal reads as a visible edge, glass is thin. */
-const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005 };
+const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005 };
 /** Firewall and rear bulkhead are scaled down by this much to sit inside the skin. */
 const INNER_WALL_SCALE = 0.93;
 
@@ -488,6 +488,8 @@ interface Opening {
   outline: THREE.Vector2[];
   /** A hole in the recess's back wall (x, y; the surround's opens into the engine bay). */
   hole?: THREE.Vector2[];
+  /** What the recess is lined with: `surround` for the nose's (dust settles in it), else `recess` (a hole once its lamp or plate is gone). */
+  lining?: 'recess' | 'surround';
 }
 
 const rect = (cx: number, cy: number, width: number, height: number) => [
@@ -524,7 +526,7 @@ function panelOpenings(bp: CarBlueprint, end: 'front' | 'rear'): Opening[] {
   if (end === 'front') {
     const { h, width, height, radius } = L.surround;
     const g = L.grille;
-    openings.push({ outline: roundedRect(0, h + gy, width, height, radius), hole: rect(0, g.h + gy, g.width, g.height) });
+    openings.push({ outline: roundedRect(0, h + gy, width, height, radius), hole: rect(0, g.h + gy, g.width, g.height), lining: 'surround' });
   } else {
     const { x, h, width, height, radius } = L.tail;
     for (const side of [-1, 1]) openings.push({ outline: roundedRect(side * x, h + gy, width, height, radius) });
@@ -737,7 +739,7 @@ function capWithOpenings(
   const points = panel.points.map((p) => new THREE.Vector3(p.x, p.y, z));
   for (const [a, b, c] of panel.tris) tri('shell', 'paint', points[a], points[b], points[c], ref);
 
-  for (const [n, { outline: sparse, hole: sparseHole }] of openings.entries()) {
+  for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess' }] of openings.entries()) {
     // The centre from the outline as drawn: the added points would pull it toward long edges.
     const centre = sparse.reduce((sum, p) => sum.add(p), new THREE.Vector2()).divideScalar(sparse.length);
     const opening = outlines[n];
@@ -752,13 +754,13 @@ function capWithOpenings(
       // A reference outside the wall makes its face point at the axis (seen from the hole).
       const mid = front[i].clone().add(front[j]).multiplyScalar(0.5);
       const out = new THREE.Vector3(mid.x - centre.x, mid.y - centre.y, 0).setLength(0.2).add(mid).setZ(axis.z);
-      tri('shell', 'recess', front[i], front[j], back[j], out);
-      tri('shell', 'recess', front[i], back[j], back[i], out);
+      tri('shell', lining, front[i], front[j], back[j], out);
+      tri('shell', lining, front[i], back[j], back[i], out);
     }
     const behind = new THREE.Vector3(centre.x, centre.y, z + inward * (depth + 0.2));
     const wall = triangulateFine(rim, hole ? [hole] : [], END_PANEL_INNER);
     const backPoints = wall.points.map((p) => new THREE.Vector3(p.x, p.y, z + inward * depth));
-    for (const [a, b, c] of wall.tris) tri('shell', 'recess', backPoints[a], backPoints[b], backPoints[c], behind);
+    for (const [a, b, c] of wall.tris) tri('shell', lining, backPoints[a], backPoints[b], backPoints[c], behind);
   }
 }
 

@@ -186,6 +186,17 @@ export interface LandformSpot {
 }
 
 /**
+ * The desert's dunes, which take over from the valleys, gullies and knolls: how far those have
+ * flattened out at descent z (0..1), how far the dunes have grown in (0..1), and the dunes' height
+ * at full growth (see Dunes).
+ */
+export interface DesertLand {
+  flatten(z: number): number;
+  share(z: number): number;
+  height(x: number, z: number): number;
+}
+
+/**
  * The terrain's large landforms, without the moguls, kicker ridges and set pieces laid over them.
  * A pure function of position, independent of the biomes.
  */
@@ -208,11 +219,13 @@ export class Landform {
    * @param base the smooth ground the landforms are laid on (the downhill slope and gentle hills),
    *   which the gullies follow down along with the valleys
    * @param sites where rocky knolls may stand
+   * @param desert the dunes the landforms give way to down in the desert
    */
   constructor(
     private readonly seed: number,
     private readonly base: (x: number, z: number) => number,
     private readonly sites: KnollSites,
+    private readonly desert: DesertLand,
   ) {
     this.meander = makeNoise(seed + 20);
     this.bend = makeNoise(seed + 21);
@@ -254,11 +267,26 @@ export class Landform {
   }
 
   private evaluate(x: number, z: number, spot: LandformSpot): number {
+    const share = this.desert.share(z);
+    const flat = this.desert.flatten(z);
+    // In the desert: dunes on the base, nothing of the valleys (open ground to the environment).
+    if (flat >= 1) {
+      Object.assign(spot, emptySpot());
+      return this.base(x, z) + this.desert.height(x, z) * share;
+    }
     const valleys = this.valleys(x, z, spot);
     spot.below = VALLEYS.depth - valleys;
     const knoll = this.knoll(x, z, spot);
     spot.gully = this.gullies(x, z, spot);
-    return this.base(x, z) + valleys + spot.gully + knoll;
+    const relief = valleys + spot.gully + knoll;
+    if (flat <= 0) return this.base(x, z) + relief;
+    // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
+    const keep = 1 - flat;
+    spot.depth *= keep;
+    spot.gully *= keep;
+    spot.knoll *= keep;
+    spot.ledge *= keep;
+    return this.base(x, z) + relief * keep + this.desert.height(x, z) * share;
   }
 
   /** The rocky knoll's height (m) at (x, z), if one stands here, setting `spot.knoll`. */

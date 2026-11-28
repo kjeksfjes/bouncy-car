@@ -5,6 +5,7 @@ import type { Debris } from '../world/debris';
 import type { TerrainField } from '../world/terrainField';
 import type { Crush } from './crush';
 import type { BodyOutline } from './outline';
+import { breakLens } from './smashedLens';
 
 /** Light fixture feel values (part of the car's damage config). */
 export interface LightTuning {
@@ -42,17 +43,34 @@ export interface LightFixtureDef {
   /** The glowing part; goes dark when smashed. */
   lens: THREE.Mesh;
   /**
-   * Dark patch left behind where the body has no real opening (side markers); child of the car
-   * root, hidden by the fixture while it's there. Head- and taillights sit in real openings instead.
+   * Dark patch left behind where the body has no real opening (side markers; headlights, whose
+   * surround has a back wall); child of the car root, hidden by the fixture while it's there, and
+   * laid on the body's surface once it's out (see snapSocket). Taillights sit in real openings instead.
    */
   socket?: THREE.Mesh;
   /** Car-local direction the light faces. */
   normal: THREE.Vector3;
+  /**
+   * The lamp's inside behind its lens (a housing with its bulb), in the fixture's group: hidden
+   * while the lens is whole, seen through the hole knocked in it once it's smashed (see breakLens).
+   */
+  inside?: THREE.Object3D;
+  /**
+   * Where its wire comes out of it (group-local: car-local orientation, from the mount point);
+   * without one, WIRE.behind m behind its lens.
+   */
+  tie?: THREE.Vector3;
+  /** The bulbs' own material in `inside` (this lamp's alone): lit while they survive (see CarLights.lightBulbs). */
+  bulbs?: THREE.MeshStandardMaterial;
+  /** This lamp's own smashed lens (instead of its kind's shared one): its glass left lit by surviving bulbs. */
+  smashed?: THREE.MeshStandardMaterial;
 }
 
 interface Fixture extends LightFixtureDef {
   state: 'intact' | 'smashed' | 'dangling' | 'gone';
   damage: number;
+  /** Whether its bulbs survived the lens being smashed (see BULB_SURVIVES): they still light up. */
+  bulbAlive: boolean;
   /** Car-local rest positions of the fixture and its socket. */
   mountRest: THREE.Vector3;
   /**
@@ -71,7 +89,7 @@ interface Fixture extends LightFixtureDef {
   pos: THREE.Vector3;
   prev: THREE.Vector3;
   socketPrev: THREE.Vector3;
-  wire: THREE.Line | null;
+  wire: HangingWire | null;
   /** Re-hang at rest on the next update (after a teleport). */
   snap: boolean;
   /** The socket's previous position isn't known yet (first update after dropping out). */
@@ -88,7 +106,30 @@ interface Fixture extends LightFixtureDef {
   half: THREE.Vector3;
   /** Size of the sphere kept outside the body while dangling (m). */
   radius: number;
+  /** The socket patch's shape as built (socket-local positions), bent onto the panel from it (see bendSocket). */
+  socketShape?: Float32Array;
+  /** The shell's triangles near the empty socket (their first index), found when it's first laid (see bendSocket). */
+  nearTris?: number[];
 }
+
+/**
+ * The chance a lamp squeezed or knocked out of its socket comes out whole, its lens unbroken: it
+ * hangs on its wire still lit (its bulb still wired) until the wire tears.
+ */
+const WHOLE_POP = 0.25;
+/**
+ * Dev (see CarLights.devStep): the chance a lamp still whole smashes on the first press, and on
+ * later ones; and the share of the lamps still in place each press from the second on pops out.
+ */
+const DEV_SMASH = [0.4, 0.65] as const;
+const DEV_POP = 0.5;
+/** The chance a lamp's bulbs survive its lens being smashed (they go out once it drops out of its socket). */
+const BULB_SURVIVES = 0.5;
+/**
+ * A bare bulb's light: warm white (the red was the lens's), `tail` strong as a tail light and
+ * `brake` braking (far apart: a white bulb washes out to white either way past about 1).
+ */
+const BULB_LIGHT = { colour: new THREE.Color('#ffd9a8'), tail: 0.35, brake: 3, glass: 0.45 };
 
 /** Shards per smashed lens and their tint by kind. */
 const SHARD_COUNT = 10;
@@ -115,12 +156,105 @@ const TENSION_SMOOTHING = 0.05;
 const SOCKET_RAY_START = 0.4;
 /** An empty socket sits this far (m) proud of the surface it's snapped to. */
 const SOCKET_LIFT = 0.004;
+/** The shell's triangles within this (m) of an empty socket, when it's first laid, are the ones its patch is bent onto. */
+const SOCKET_NEAR = 0.35;
+const _ray = new THREE.Ray();
+const _toSocket = new THREE.Matrix4();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _hit = new THREE.Vector3();
 
-const wireMaterial = new THREE.LineBasicMaterial({ color: '#141416' });
+/**
+ * A dangling lamp's wire: a small loom of insulated wires, `radius` m thick, `sides` round, drawn
+ * in `segments`; tied `behind` m behind a lamp's lens unless it says where (LightFixtureDef.tie).
+ */
+const WIRE = { radius: 0.004, sides: 6, segments: 10, behind: 0.03, colour: '#141416' };
+const wireMaterial = new THREE.MeshStandardMaterial({ color: WIRE.colour, roughness: 0.55 });
+const _q0 = new THREE.Vector3();
+const _q1 = new THREE.Vector3();
+const _q2 = new THREE.Vector3();
+const _qt = new THREE.Vector3();
+const _qn = new THREE.Vector3();
+const _qb = new THREE.Vector3();
+const _qp = new THREE.Vector3();
+const _tie = new THREE.Vector3();
+
+/**
+ * A wire hanging between two points: a thin tube along a curve that sags under its own weight
+ * when there's slack (its length longer than the gap) and draws straight when pulled taut.
+ */
+class HangingWire {
+  readonly mesh: THREE.Mesh;
+  private readonly position: THREE.BufferAttribute;
+
+  constructor() {
+    const W = WIRE;
+    const geometry = new THREE.BufferGeometry();
+    this.position = new THREE.BufferAttribute(new Float32Array((W.segments + 1) * W.sides * 3), 3);
+    geometry.setAttribute('position', this.position);
+    const index: number[] = [];
+    for (let i = 0; i < W.segments; i++) {
+      for (let j = 0; j < W.sides; j++) {
+        const a = i * W.sides + j;
+        const b = i * W.sides + ((j + 1) % W.sides);
+        // Wound to face out.
+        index.push(a, b, a + W.sides, b, b + W.sides, a + W.sides);
+      }
+    }
+    geometry.setIndex(index);
+    this.mesh = new THREE.Mesh(geometry, wireMaterial);
+    this.mesh.frustumCulled = false;
+  }
+
+  /**
+   * Hangs it from `from` to `to` (world), `length` m long: a parabola's sag for its slack (a
+   * quadratic curve whose middle hangs that far below the straight line).
+   */
+  set(from: THREE.Vector3, to: THREE.Vector3, length: number): void {
+    const W = WIRE;
+    const gap = from.distanceTo(to);
+    // A shallow parabola over `gap` is `gap + 8 sag² / (3 gap)` long.
+    const sag = gap < length ? Math.min(length / 2, Math.sqrt((3 * Math.max(gap, 1e-3) * (length - gap)) / 8)) : 0;
+    // The control point hangs twice as far below the middle as the curve's middle does.
+    _q1.addVectors(from, to).multiplyScalar(0.5).y -= 2 * sag;
+    for (let i = 0; i <= W.segments; i++) {
+      const t = i / W.segments;
+      const u = 1 - t;
+      // The point and its tangent along the quadratic curve.
+      _qp.copy(from).multiplyScalar(u * u).addScaledVector(_q1, 2 * u * t).addScaledVector(to, t * t);
+      _q0.subVectors(_q1, from).multiplyScalar(u);
+      _q2.subVectors(to, _q1).multiplyScalar(t);
+      _qt.addVectors(_q0, _q2);
+      if (_qt.lengthSq() < 1e-12) _qt.subVectors(to, from);
+      if (_qt.lengthSq() < 1e-12) _qt.set(0, -1, 0);
+      _qt.normalize();
+      // A ring round it, square to its way.
+      _qn.set(1, 0, 0);
+      if (Math.abs(_qt.x) > 0.9) _qn.set(0, 0, 1);
+      _qn.cross(_qt).normalize();
+      _qb.crossVectors(_qt, _qn);
+      for (let j = 0; j < W.sides; j++) {
+        const a = (j / W.sides) * Math.PI * 2;
+        const c = Math.cos(a) * W.radius;
+        const s = Math.sin(a) * W.radius;
+        this.position.setXYZ(i * W.sides + j, _qp.x + _qn.x * c + _qb.x * s, _qp.y + _qn.y * c + _qb.y * s, _qp.z + _qn.z * c + _qb.z * s);
+      }
+    }
+    this.position.needsUpdate = true;
+    this.mesh.geometry.computeVertexNormals();
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+  }
+}
 
 /** A stand-in wire, for compiling the wire's shader at load (see crashWarmUpObjects). */
-export function lightWireWarmUp(): THREE.Line {
-  return new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0.01, 0)]), wireMaterial);
+export function lightWireWarmUp(): THREE.Mesh {
+  const wire = new HangingWire();
+  wire.set(new THREE.Vector3(), new THREE.Vector3(0, -0.1, 0), 0.12);
+  return wire.mesh;
 }
 const raycaster = new THREE.Raycaster();
 const _w = new THREE.Vector3();
@@ -165,6 +299,7 @@ export class CarLights {
         ...def,
         state: 'intact',
         damage: 0,
+        bulbAlive: false,
         mountRest: def.group.position.clone(),
         endsRest,
         endsNow: [endsRest[0].clone(), endsRest[1].clone()],
@@ -185,6 +320,7 @@ export class CarLights {
         half,
         // Vertical half size: the lamp hangs face-down, so this is roughly its footprint.
         radius: half.y,
+        socketShape: def.socket && Float32Array.from(def.socket.geometry.getAttribute('position').array),
       };
     });
   }
@@ -229,6 +365,95 @@ export class CarLights {
       const D = this.tuning.lightDropAtCrush;
       if (pushed > D) this.dropOut(f, velocityAt, THREE.MathUtils.clamp((pushed - D) / (2 * D), 0, 1));
     }
+  }
+
+  /**
+   * Lights the bulbs that survived a smash (in a lamp still in its socket): dim as tail lights,
+   * bright `braking` (see BULB_LIGHT); and the glass left round the hole with them, as the lamp's
+   * lens would shine now (`intensity` in `colour`) × BULB_LIGHT.glass (part of it is gone); the
+   * rest stay dark.
+   */
+  lightBulbs(braking: boolean, intensity: number, colour: THREE.Color): void {
+    for (const f of this.fixtures) {
+      if (!f.bulbs) continue;
+      const lit = f.state === 'smashed' && f.bulbAlive;
+      f.bulbs.emissive.copy(BULB_LIGHT.colour);
+      f.bulbs.emissiveIntensity = lit ? (braking ? BULB_LIGHT.brake : BULB_LIGHT.tail) : 0;
+      if (f.smashed) {
+        f.smashed.emissive.copy(colour);
+        f.smashed.emissiveIntensity = lit ? intensity * BULB_LIGHT.glass : 0;
+      }
+    }
+  }
+
+  /** Whether `lens` is a smashed one whose bulbs still work (in its socket): its brake glow still shows. */
+  litBroken(lens: THREE.Object3D): boolean {
+    const f = this.fixtures.find((x) => x.lens === lens);
+    return !!f && f.state === 'smashed' && f.bulbAlive;
+  }
+
+  /**
+   * Unlit copies of whole lenses' materials (their lamp's light gone with the wire), by material:
+   * at most one per kind of lens, kept (torn-off lamps lie about as debris wearing them).
+   */
+  private readonly unlitCopies = new Map<THREE.Material, THREE.Material>();
+
+  private unlit(material: THREE.Material): THREE.Material {
+    let copy = this.unlitCopies.get(material);
+    if (!copy) {
+      const dark = (material as THREE.MeshStandardMaterial).clone();
+      dark.emissiveIntensity = 0;
+      this.unlitCopies.set(material, (copy = dark));
+    }
+    return copy;
+  }
+
+  /** Whether the lamp whose lens is `lens` still sits in its socket (its glow belongs there). */
+  inSocket(lens: THREE.Object3D): boolean {
+    const f = this.fixtures.find((x) => x.lens === lens);
+    return !f || this.mounted(f);
+  }
+
+  /** Dev: how many times devStep has run on this car. */
+  private devPresses = 0;
+
+  /**
+   * Dev, a press at a time, as blows would: each lamp still whole in its socket smashes by chance
+   * (DEV_SMASH: the first press's, then later presses' higher; the first press at least one
+   * headlight and one taillight); from the second press on, some of
+   * the lamps still in place (DEV_POP of them, at least one) pop out of their sockets to hang on
+   * their wires (or snap off), a whole one coming out whole only by chance (WHOLE_POP). Returns
+   * what it did, or null with nothing left in a socket.
+   */
+  devStep(velocityAt: (world: THREE.Vector3) => THREE.Vector3): { smashed: number; popped: number } | null {
+    const mounted = this.fixtures.filter((f) => this.mounted(f));
+    if (mounted.length === 0) return null;
+    const chance = DEV_SMASH[Math.min(this.devPresses, DEV_SMASH.length - 1)];
+    let smashed = 0;
+    for (const f of mounted) {
+      if (f.state === 'intact' && Math.random() < chance) {
+        this.smash(f, velocityAt);
+        smashed++;
+      }
+    }
+    // The first press smashes at least one headlight and one taillight, so there's one of each to see.
+    if (this.devPresses === 0) {
+      for (const kind of ['head', 'tail'] as const) {
+        const ofKind = mounted.filter((f) => f.kind === kind && !f.name.startsWith('marker'));
+        if (ofKind.length === 0 || ofKind.some((f) => f.state === 'smashed')) continue;
+        this.smash(ofKind[Math.floor(Math.random() * ofKind.length)], velocityAt);
+        smashed++;
+      }
+    }
+    let popped = 0;
+    if (this.devPresses > 0) {
+      const out = mounted.filter(() => Math.random() < DEV_POP);
+      if (out.length === 0) out.push(mounted[Math.floor(Math.random() * mounted.length)]);
+      for (const f of out) this.dropOut(f, velocityAt, 0);
+      popped = out.length;
+    }
+    this.devPresses++;
+    return { smashed, popped };
   }
 
   /** Damages fixtures near a car-local hit point. */
@@ -325,10 +550,7 @@ export class CarLights {
         f.wireDir.copy(_d);
       }
       f.group.position.copy(f.pos);
-      const wire = f.wire!.geometry.getAttribute('position') as THREE.BufferAttribute;
-      wire.setXYZ(0, socket.x, socket.y, socket.z);
-      wire.setXYZ(1, f.pos.x, f.pos.y, f.pos.z);
-      wire.needsUpdate = true;
+      f.wire!.set(socket, this.tieOf(f), T.wireLength);
     }
   }
 
@@ -355,7 +577,10 @@ export class CarLights {
 
   private smash(f: Fixture, velocityAt: (world: THREE.Vector3) => THREE.Vector3): void {
     f.state = 'smashed';
-    f.lens.material = this.smashedLens[f.kind];
+    f.lens.material = f.smashed ?? this.smashedLens[f.kind];
+    breakLens(f.lens, f.normal, f.kind === 'head', !!f.inside);
+    if (f.inside) f.inside.visible = true;
+    f.bulbAlive = Math.random() < BULB_SURVIVES;
     this.root.updateMatrixWorld();
     const pos = f.lens.geometry.getAttribute('position');
     const points: THREE.Vector3[] = [];
@@ -367,9 +592,12 @@ export class CarLights {
     this.debris.shatter(points, velocityAt(at), outward, SHARD_TINT[f.kind]);
   }
 
-  /** @param violence how hard it was knocked out, 0 (only just) .. 1 (see lightSnapChanceHard) */
+  /**
+   * @param violence how hard it was knocked out, 0 (only just) .. 1 (see lightSnapChanceHard)
+   */
   private dropOut(f: Fixture, velocityAt: (world: THREE.Vector3) => THREE.Vector3, violence: number): void {
-    if (f.state === 'intact') this.smash(f, velocityAt);
+    // Whole, it comes out whole only by chance (see WHOLE_POP).
+    if (f.state === 'intact' && Math.random() >= WHOLE_POP) this.smash(f, velocityAt);
     f.state = 'dangling';
     this.snapSocket(f);
     this.root.updateMatrixWorld();
@@ -396,11 +624,17 @@ export class CarLights {
     f.hangTime = 0;
     f.wireDamage = 0;
     f.tension = 0;
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute([...f.socketPrev.toArray(), ...f.pos.toArray()], 3));
-    f.wire = new THREE.Line(geometry, wireMaterial);
-    f.wire.frustumCulled = false;
-    this.scene.add(f.wire);
+    f.group.position.copy(f.pos);
+    f.wire = new HangingWire();
+    f.wire.set(f.socketPrev, this.tieOf(f), T.wireLength);
+    this.scene.add(f.wire.mesh);
+  }
+
+  /** Where dangling `f`'s wire comes out of it now (world; see LightFixtureDef.tie). */
+  private tieOf(f: Fixture): THREE.Vector3 {
+    if (f.tie) _tie.copy(f.tie);
+    else _tie.copy(f.normal).multiplyScalar(-WIRE.behind);
+    return _tie.applyQuaternion(f.group.quaternion).add(f.group.position);
   }
 
   /**
@@ -423,6 +657,59 @@ export class CarLights {
     f.socketNow.copy(this.root.worldToLocal(hit.point)).addScaledVector(normal, SOCKET_LIFT);
     f.socket.position.copy(f.socketNow);
     f.socket.quaternion.setFromUnitVectors(f.normal, normal);
+    this.bendSocket(f, normal);
+  }
+
+  /**
+   * Bends an empty socket patch onto the panel under it, so it follows a curved or dented panel
+   * instead of lying flat across it: each of its points is laid SOCKET_LIFT over the panel straight
+   * under it (along `out`, car-local). Only the shell's triangles near the socket are tried
+   * (found once), so it's a few rays against a few dozen triangles.
+   */
+  private bendSocket(f: Fixture, out: THREE.Vector3): void {
+    const socket = f.socket!;
+    const shape = f.socketShape!;
+    const geometry = this.shell.geometry;
+    const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+    const index = geometry.getIndex();
+    const corner = (t: number, k: number) => (index ? index.getX(t + k) : t + k);
+    const offset = this.shell.position;
+    if (!f.nearTris) {
+      f.nearTris = [];
+      // By each triangle's box, not its corners: the side panels are long strips.
+      const corners = index ? index.count : pos.count;
+      for (let t = 0; t + 2 < corners; t += 3) {
+        _box.makeEmpty();
+        for (let k = 0; k < 3; k++) _box.expandByPoint(_v.fromBufferAttribute(pos, corner(t, k)).add(offset));
+        if (_box.distanceToPoint(f.socketNow) < SOCKET_NEAR) f.nearTris.push(t);
+      }
+    }
+    socket.updateMatrix();
+    _toSocket.copy(socket.matrix).invert();
+    const attr = socket.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < attr.count; i++) {
+      // The point as built, where the patch lies now, car-local; a ray down onto the panel.
+      _v.fromArray(shape, i * 3).applyMatrix4(socket.matrix);
+      _ray.origin.copy(_v).addScaledVector(out, SOCKET_RAY_START);
+      _ray.direction.copy(out).negate();
+      let best = Infinity;
+      for (const t of f.nearTris) {
+        _a.fromBufferAttribute(pos, corner(t, 0)).add(offset);
+        _b.fromBufferAttribute(pos, corner(t, 1)).add(offset);
+        _c.fromBufferAttribute(pos, corner(t, 2)).add(offset);
+        if (!_ray.intersectTriangle(_a, _b, _c, false, _hit)) continue;
+        const d = _hit.distanceTo(_ray.origin);
+        if (d < best) {
+          best = d;
+          _w.copy(_hit);
+        }
+      }
+      if (best <= SOCKET_RAY_START * 2) _v.copy(_w).addScaledVector(out, SOCKET_LIFT);
+      _v.applyMatrix4(_toSocket);
+      attr.setXYZ(i, _v.x, _v.y, _v.z);
+    }
+    attr.needsUpdate = true;
+    socket.geometry.computeBoundingSphere();
   }
 
   /** Keeps a dangling fixture out of its own car's body and above the snow (it has no collider). */
@@ -436,6 +723,8 @@ export class CarLights {
 
   private rip(f: Fixture, velocity: THREE.Vector3): void {
     f.state = 'gone';
+    // Its wire torn, a whole lens goes dark.
+    if (f.lens.material !== this.smashedLens[f.kind] && f.lens.material !== f.smashed) f.lens.material = this.unlit(f.lens.material as THREE.Material);
     this.removeWire(f);
     const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(10);
     const collider = RAPIER.ColliderDesc.cuboid(f.half.x, f.half.y, f.half.z).setDensity(300).setFriction(0.8);
@@ -444,8 +733,9 @@ export class CarLights {
 
   private removeWire(f: Fixture): void {
     if (!f.wire) return;
-    this.scene.remove(f.wire);
-    f.wire.geometry.dispose();
+    // Its material is shared.
+    this.scene.remove(f.wire.mesh);
+    f.wire.dispose();
     f.wire = null;
   }
 }

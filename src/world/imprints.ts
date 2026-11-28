@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Rock, RockShape } from './details';
 
 /** What a boulder lay bedded in: grass, bare soil (in the snow, the earth under it), or rock. */
-export type BedGround = 'grass' | 'soil' | 'rock';
+export type BedGround = 'grass' | 'soil' | 'sand' | 'rock';
 
 /** The hollows boulders leave in the ground when knocked loose. Feel values. */
 export const IMPRINT = {
@@ -20,8 +20,8 @@ export const IMPRINT = {
   grid: 0.1,
   wallSlope: 1.2,
   /**
-   * In rock the hollow is the rock's own colour, darker deeper in: × `rockShade` at its edge
-   * down to × `rockDeep` at its deepest.
+   * In rock and sand the hollow is the ground's own colour, darker deeper in: × `rockShade` at its
+   * edge down to × `rockDeep` at its deepest.
    */
   rockShade: 0.85,
   rockDeep: 0.6,

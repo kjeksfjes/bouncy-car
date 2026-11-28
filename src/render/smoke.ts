@@ -9,6 +9,12 @@ const LIFETIME = 2.2;
  */
 const AFTER_SNOW = 11;
 
+/**
+ * The air the puffs drift with (m/s), shared by every car's smoke: a sandstorm's wind as it blows
+ * (set each frame, see Game), still otherwise. The air's drag pulls each puff toward it.
+ */
+export const smokeWind = new THREE.Vector3();
+
 interface Puff {
   sprite: THREE.Sprite;
   material: THREE.SpriteMaterial;
@@ -76,7 +82,8 @@ export class Smoke {
       if (p.age >= LIFETIME) continue;
       p.age += dt;
       const t = p.age / LIFETIME;
-      p.velocity.multiplyScalar(1 - 1.5 * dt); // air slows the puff
+      // The air slows the puff toward its own drift.
+      p.velocity.sub(smokeWind).multiplyScalar(1 - 1.5 * dt).add(smokeWind);
       p.sprite.position.addScaledVector(p.velocity, dt);
       p.sprite.scale.setScalar(p.size * (0.4 + t * 1.6));
       p.material.opacity = 0.55 * (1 - t) * Math.min(1, t * 8);
