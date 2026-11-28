@@ -356,8 +356,7 @@ const JUICE = {
 const COLOR = {
   snow: new THREE.Color('#f4f8fc'),
   snowShade: new THREE.Color('#dce6f1'),
-  /** Torn turf: grass bits and the dark soil under them, and the faint dust they raise. */
-  turf: new THREE.Color('#5f8a3c'),
+  /** Torn turf: the dark soil under the grass bits (those are the ground's own colour), and the faint dust they raise. */
   soil: new THREE.Color('#5e4330'),
   grassDust: new THREE.Color('#b9b48f'),
   dirtDust: new THREE.Color('#9a7a5a'),
@@ -378,6 +377,7 @@ const WHITE = new THREE.Color(1, 1, 1);
 const _light = new THREE.Color();
 /** The thrown sand's colours, from the ground it's thrown from (see Juice.sandTint). */
 const _sandTint = new THREE.Color();
+const _turfTint = new THREE.Color();
 const _sandGrain = new THREE.Color();
 const _sandDust = new THREE.Color();
 const _plumeTint = new THREE.Color();
@@ -1386,7 +1386,8 @@ export class Juice implements CarEvents {
       });
       this.ice.emit(at, velocity, Math.floor(JUICE.iceCrystals + Math.random()));
     }
-    else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? COLOR.turf : COLOR.soil) : powder(COLOR.grassDust, 1, 0.3, 0.9);
+    // Turf bits are the grass they were torn from.
+    else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? this.field.groundColour(at.x, at.z, _turfTint) : COLOR.soil) : powder(COLOR.grassDust, 1, 0.3, 0.9);
     else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
     else if (ground === 'sand') {
       this.sandTint(at);

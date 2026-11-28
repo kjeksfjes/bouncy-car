@@ -141,6 +141,8 @@ const MESH_SLOPE = GRID_STEP / 2;
 const _surface: SurfaceLayers = { moguls: 0, kickers: 0 };
 const _hardNormal = new THREE.Vector3();
 const _hardEnv = emptySample();
+const _colourNormal = new THREE.Vector3();
+const _colourEnv = emptySample();
 /** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
 const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
 const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
@@ -320,6 +322,11 @@ export class TerrainField {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env), this.biome.sandCover(x, z, n, env)) > HARD_GROUND.stone;
+  }
+
+  /** The ground's colour at (x, z), into `out`: as the terrain is drawn there (see Biome.colour). */
+  groundColour(x: number, z: number, out: THREE.Color): THREE.Color {
+    return this.biome.colour(x, z, this.normal(x, z, _colourNormal), this.environment.at(x, z, _colourEnv), out);
   }
 
   /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand. */

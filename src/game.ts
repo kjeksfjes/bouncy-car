@@ -233,7 +233,7 @@ export class Game {
     const ground = (x: number, z: number) => this.terrain.surfaceHeight(x, z);
     this.map = new MapCamera(this.stage.camera, this.pointer);
     this.photo = new PhotoCamera(this.stage.camera, this.pointer, (ndc, out) => this.stage.surfaceAt(ndc, out), FEATURES.groundSection ? null : ground);
-    this.clods = new Clods(this.stage.scene, ground);
+    this.clods = new Clods(this.stage.scene, ground, (x, z, out) => this.field.groundColour(x, z, out));
     this.birds = new Birds(this.stage.scene, this.field, this.trees, ground, {
       up: (birds) => this.audio.birdsUp(birds),
       call: (at) => this.audio.birdCall(at),
