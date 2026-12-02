@@ -105,7 +105,9 @@ export interface CarConfig {
      *   (`frontPlough` less grip: the car runs wide), a sliding tyre ploughs snow up against its
      *   side as in sand (`plough`, see tire.sand), and the snow soaks up bumps: the springs take
      *   them `compression` × as damped (less of a bump's kick reaches the body) and come back
-     *   up `rebound` × as damped (less bounce).
+     *   up `rebound` × as damped (less bounce);
+     * - any snow soaks up some of it already, by the ground's snow share: `ground.compression` and
+     *   `ground.rebound`, the deep snow's on top.
      */
     snow: {
       pack: number;
@@ -119,6 +121,7 @@ export interface CarConfig {
       plough: number;
       compression: number;
       rebound: number;
+      ground: { compression: number; rebound: number };
     };
   };
 
@@ -432,6 +435,7 @@ export const COUPE_70S: CarConfig = {
       pack: 0.6, sink: 0.45, float: 0.3, floatSpeed: 18, ease: 5, rolling: 0.2,
       grip: { powder: 0.9, loaded: 0.95, crust: 0.95, scoured: 1, ice: 0.6, slush: 0.9 },
       frontPlough: 0.2, plough: 0.3, compression: 0.55, rebound: 1.8,
+      ground: { compression: 0.8, rebound: 1.7 },
     },
   },
 

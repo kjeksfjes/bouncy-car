@@ -510,10 +510,11 @@ export class Car {
       wheel.compression = compression;
       wheel.suspLen = suspLen;
 
-      // Sand soaks up a landing: the spring comes back up more damped (less bounce). Deep snow
-      // soaks up bumps too: less of their kick reaches the body.
-      const rebound = Su.dampRebound * (1 + (Sd.rebound - 1) * sand) * (1 + (Sn.rebound - 1) * deepSnow);
-      const compressing = Su.dampCompression * (1 + (Sn.compression - 1) * deepSnow);
+      // Sand soaks up a landing: the spring comes back up more damped (less bounce). Snow soaks
+      // up bumps too, deep snow most: less of their kick reaches the body.
+      const snow = this.tyreGround.snow;
+      const rebound = Su.dampRebound * (1 + (Sd.rebound - 1) * sand) * (1 + (Sn.ground.rebound - 1) * snow) * (1 + (Sn.rebound - 1) * deepSnow);
+      const compressing = Su.dampCompression * (1 + (Sn.ground.compression - 1) * snow) * (1 + (Sn.compression - 1) * deepSnow);
       let spring = Su.stiffness * compression + (compVel > 0 ? compressing : rebound) * compVel;
       if (compression > bumpStart) spring += Su.bumpStopStiffness * (compression - bumpStart);
       const load = Math.max(0, spring);
