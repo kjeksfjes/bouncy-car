@@ -1,4 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
+import type { Mountain } from './mountain';
 import { hash2, makeNoise, smoothstep } from './noise';
 
 /**
@@ -220,12 +221,14 @@ export class Landform {
    *   which the gullies follow down along with the valleys
    * @param sites where rocky knolls may stand
    * @param desert the dunes the landforms give way to down in the desert
+   * @param mountain the snowy mountain's bowls, which stand in for the valleys and gullies at the top
    */
   constructor(
     private readonly seed: number,
     private readonly base: (x: number, z: number) => number,
     private readonly sites: KnollSites,
     private readonly desert: DesertLand,
+    private readonly mountain: Mountain,
   ) {
     this.meander = makeNoise(seed + 20);
     this.bend = makeNoise(seed + 21);
@@ -274,10 +277,35 @@ export class Landform {
       Object.assign(spot, emptySpot());
       return this.base(x, z) + this.desert.height(x, z) * share;
     }
-    const valleys = this.valleys(x, z, spot);
+    const top = this.mountain.share(z);
+    // At the top, bowls instead of the valleys and gullies (the bowls' ridges at the valleys' crest
+    // height), easing over into them below it.
+    let valleys: number;
+    let knoll: number;
+    if (top >= 1) {
+      valleys = VALLEYS.depth - this.mountain.sample(x, z, spot);
+      spot.ledge = 0;
+      knoll = this.knoll(x, z, spot);
+      // No gullies down the bowls: the snow fills them smooth.
+      spot.gully = 0;
+    } else {
+      valleys = this.valleys(x, z, spot);
+      knoll = this.knoll(x, z, spot);
+      // The gullies read the valley's spot, so they fade out with it rather than jump.
+      spot.gully = this.gullies(x, z, spot) * (1 - top);
+      if (top > 0) {
+        const bowls = VALLEYS.depth - this.mountain.sample(x, z, _bowlSpot);
+        valleys += (bowls - valleys) * top;
+        // The spot is the bowl's or the valley's, whichever shape holds more here; its depth both's.
+        const depth = spot.depth * (1 - top) + _bowlSpot.depth * top;
+        if (top >= 0.5) {
+          Object.assign(spot, _bowlSpot);
+          spot.ledge = 0;
+        }
+        spot.depth = depth;
+      }
+    }
     spot.below = VALLEYS.depth - valleys;
-    const knoll = this.knoll(x, z, spot);
-    spot.gully = this.gullies(x, z, spot);
     const relief = valleys + spot.gully + knoll;
     if (flat <= 0) return this.base(x, z) + relief;
     // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
@@ -480,6 +508,8 @@ export class Landform {
     return h;
   }
 }
+
+const _bowlSpot = { below: 0, flank: 0, fromLine: 0, depth: 0, ridgeGap: 0 };
 
 /** A numeric cache key for grid node (ix, iz), unique while |iz| < 500 000 (far beyond any reachable distance). */
 function nodeKey(ix: number, iz: number): number {

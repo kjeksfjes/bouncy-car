@@ -382,8 +382,8 @@ const PLAIN_EXPOSURE = 0.7;
 export const GROUND = {
   snow: new THREE.Color('#eef3f9'),
   snowShade: new THREE.Color('#dde6f0'),
-  /** Wind-packed snow on steep faces (drop walls): a cooler blue hint, still light. */
-  ice: new THREE.Color('#c4d7ea'),
+  /** Ice: wind-polished crests and steep faces (drop walls), a clear glacier blue against the snow. */
+  ice: new THREE.Color('#9fc2e4'),
   rock: new THREE.Color('#646872'),
   grass: new THREE.Color('#6b9a48'),
   grassDry: new THREE.Color('#a49a63'),

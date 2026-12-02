@@ -10,6 +10,7 @@ import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
 import { Landform } from './landform';
 import { LandmarkLayout } from './landmarks';
+import { Mountain } from './mountain';
 import { makeNoise, smoothstep } from './noise';
 
 /**
@@ -42,6 +43,8 @@ const SHAPE = {
   roughScale: 650,
   roughMin: 0.45,
   roughMax: 1.5,
+  /** On the snowy mountain the powder smooths the moguls over: this share of them is left (see Mountain). */
+  mountainMoguls: 0.45,
   /** In the desert the moguls give way to sand hummocks: noise at `hummockScale` m, ± `hummockAmp` m. */
   hummockScale: 18,
   hummockAmp: 0.7,
@@ -146,6 +149,7 @@ const _colourEnv = emptySample();
 /** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
 const _snowStand: Stand = { chance: 0, maturity: 0 };
 const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
+const _plainLean = new THREE.Vector2();
 const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
 
@@ -176,6 +180,8 @@ export class TerrainField {
   readonly dunes: Dunes;
   /** The desert's long descents (see Descents). */
   readonly descents: Descents;
+  /** The snowy mountain's steeper slope and bowls (see Mountain). */
+  readonly mountain: Mountain;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -208,6 +214,7 @@ export class TerrainField {
     // No set pieces past the steppe's start: the dunes are the desert's.
     this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
     this.descents = new Descents(seed, descentStyle);
+    this.mountain = new Mountain(seed);
     // The dunes die down on the descents' faces, so each reads as one long slope.
     this.dunes = new Dunes(seed, (x, z) => this.descents.face(x, z));
     this.landforms = new Landform(
@@ -220,6 +227,7 @@ export class TerrainField {
           Math.hypot(x, z) > SHAPE.knollSpawnClear + reach && this.features.clearOf(z, SHAPE.knollFeatureClear + reach) && -z < DESERT_ZONE.steppe - reach,
       },
       this.dunes,
+      this.mountain,
     );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
@@ -268,7 +276,7 @@ export class TerrainField {
         s.largeDetail * this.large(x / (s.largeScale * 0.42) + 31.7, z / (s.largeScale * 0.42) - 12.3)) *
       s.largeAmp;
     const swell = this.preset === 'varied' ? this.swell(x / s.swellScaleX, z / s.swellScale) * s.swellAmp : 0;
-    return z * s.slope + swell + large;
+    return z * s.slope + this.mountain.steeper(z) + swell + large;
   }
 
   /** The small-scale layers laid over the landform: moguls (with the fine roughness) and kicker ridges, in m. */
@@ -280,7 +288,8 @@ export class TerrainField {
         : 1;
     // Toward the desert the moguls turn into hummocks and the kicker ridges flatten (the dunes take over).
     const desert = this.dunes.share(z);
-    let mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness;
+    const top = this.mountain.share(z);
+    let mid = this.mid(x / s.midScale, z / s.midScale) * s.midAmp * roughness * (1 - (1 - s.mountainMoguls) * top);
     if (desert > 0) mid += (this.mid(x / s.hummockScale + 57.1, z / s.hummockScale - 13.9) * s.hummockAmp - mid) * desert;
     const small = this.small(x / s.smallScale, z / s.smallScale) * s.smallAmp;
     const big = smoothstep(s.bigKickerFrom, s.bigKickerTo, this.bigKicker(x / s.ridgeScaleX, z / s.ridgeScaleZ));
@@ -347,7 +356,9 @@ export class TerrainField {
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.snowCover(x, z, n, env) <= 0) return null;
     const shelter = Math.min(1, this.treeStand(x, z, env, _snowStand).chance / TREES.maxChance);
-    return this.biome.snowPack(x, z, n, env, shelter, PLAIN_LEAN);
+    // Faces count as turned to or from the wind against the plain slope here, steeper at the top.
+    const slope = MOUNTAIN_SLOPE + this.mountain.extraSlope(z);
+    return this.biome.snowPack(x, z, n, env, shelter, _plainLean.set(0, -slope / Math.hypot(1, slope)));
   }
 
   /**
