@@ -1,3 +1,4 @@
+import type { SnowKind } from '../world/biome';
 import type { CarBlueprint } from './blueprint';
 import type { CrushTuning } from './crush';
 import type { LightTuning } from './lights';
@@ -89,6 +90,36 @@ export interface CarConfig {
       floatSpeed: number;
       ease: number;
     };
+    /**
+     * Driving in snow (see TerrainField.snowPack: its depth and softness under the wheels):
+     * - the car is drawn sunk into it (m, along its up; the physics stays put): the tyres pack the
+     *   snow under them down to `pack` of its depth, sinking that far at most `sink` m, times its
+     *   softness (deep powder all the way, ice not at all), times the share of wheels on the
+     *   ground and the ground's snow; at speed it rides up by `float` of that at `floatSpeed` m/s,
+     *   settling in or rising out at `ease` (1/s);
+     * - rolling resistance, as a share of the load, grows by `rolling` per m it's sunk in (the
+     *   tyres push the snow ahead), on top of `rollingResistance`;
+     * - grip on snow (its `surfaceGrip`) × `grip` by the kind of snow under the tyres (see
+     *   SnowPack), each kind weighed by its share: ice slippery, packed snow as it was;
+     * - in deep snow (how deep the car sinks, as a share of `sink`): the front tyres plough
+     *   (`frontPlough` less grip: the car runs wide), a sliding tyre ploughs snow up against its
+     *   side as in sand (`plough`, see tire.sand), and the snow soaks up bumps: the springs take
+     *   them `compression` × as damped (less of a bump's kick reaches the body) and come back
+     *   up `rebound` × as damped (less bounce).
+     */
+    snow: {
+      pack: number;
+      sink: number;
+      float: number;
+      floatSpeed: number;
+      ease: number;
+      rolling: number;
+      grip: Record<SnowKind, number>;
+      frontPlough: number;
+      plough: number;
+      compression: number;
+      rebound: number;
+    };
   };
 
   engine: {
@@ -167,6 +198,13 @@ export interface CarConfig {
      * cars stay as hard.
      */
     sandGive: { firm: number; loose: number; spread: number };
+    /**
+     * Snow gives way too, more than sand where it's deep and soft: a hit on snow costs from 1 (on
+     * ice or a thin scoured skin) down to `soft` of the harm, by its softness and how deep it is (all
+     * of its cushion from `depth` m), by the ground's snow share; its dents spread up to `spread`
+     * wider. Rock, trees and cars stay as hard.
+     */
+    snowGive: { soft: number; depth: number; spread: number };
     /** Glass panes: hit points, and the fraction of them left when a pane cracks. */
     glassHp: number;
     crackAt: number;
@@ -388,6 +426,13 @@ export const COUPE_70S: CarConfig = {
       softGrip: 0.75, frontPlough: 0.2, rolling: [0.03, 0.13], plough: 0.35, ploughFrom: [1.5, 5], rebound: 1.8,
       sink: [0.05, 0.2], float: 0.25, floatSpeed: 15, ease: 6,
     },
+    // By feel: deep powder takes the car in about to its belly (≈45 cm), as deep snow does; ice
+    // grips least (real ice is far slipperier still; snow stays the arcade baseline, see surfaceGrip).
+    snow: {
+      pack: 0.6, sink: 0.45, float: 0.3, floatSpeed: 18, ease: 5, rolling: 0.2,
+      grip: { powder: 0.9, loaded: 0.95, crust: 0.95, scoured: 1, ice: 0.6, slush: 0.9 },
+      frontPlough: 0.2, plough: 0.3, compression: 0.55, rebound: 1.8,
+    },
   },
 
   engine: {
@@ -436,6 +481,7 @@ export const COUPE_70S: CarConfig = {
     // The HUD's integrity bar turns red below 25 %.
     landingFloor: 0.25,
     sandGive: { firm: 0.95, loose: 0.7, spread: 0.5 },
+    snowGive: { soft: 0.5, depth: 0.6, spread: 0.6 },
     glassHp: 45,
     crackAt: 0.6,
     // Tuned against probed bumper hits: severity ≈12.6 shatters the windshield, ≈9 cracks it, ≈6 leaves it.

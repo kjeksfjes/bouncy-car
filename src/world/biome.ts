@@ -269,7 +269,7 @@ export function dominantSnow(pack: Readonly<SnowPack>): SnowKind {
 }
 
 const _pack: SnowPack = { depth: 0, softness: 0, powder: 0, loaded: 0, crust: 0, scoured: 0, ice: 0, slush: 0 };
-const SNOW_KINDS = Object.keys(SNOW_PACK.softness) as SnowKind[];
+export const SNOW_KINDS = Object.keys(SNOW_PACK.softness) as SnowKind[];
 
 /**
  * How icy the snow is drawn on a face (0..1): packed and icy on steep faces and wind-scoured

@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
 import type { Debris } from '../world/debris';
-import type { GroundMix } from '../world/biome';
+import { SNOW_KINDS, type GroundMix } from '../world/biome';
 import type { FluidStain } from '../world/fluids';
 import type { TerrainField } from '../world/terrainField';
 import type { CarConfig } from './carConfig';
@@ -179,7 +179,8 @@ const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
 const _contactLocal = new THREE.Vector3();
-/** A hit's middle, car-local (see sandGive). */
+const _give = { give: 1, spread: 1 };
+/** A hit's middle, car-local (see groundGive). */
 const _hitAt = new THREE.Vector3();
 const _contactNormal = new THREE.Vector3();
 const _qInv = new THREE.Quaternion();
@@ -456,6 +457,10 @@ export class Car {
     const Sd = Ti.sand;
     const sand = this.tyreGround.sand;
     const loose = sand * this.sandSoft;
+    // Deep snow holds the tyres back as they push it ahead, ploughs and soaks up bumps (see tire.snow).
+    const Sn = Ti.snow;
+    const snowRolling = Sn.rolling * this.tyreGround.snow * this.snowSinkDepth;
+    const deepSnow = (this.tyreGround.snow * this.snowSinkDepth) / Sn.sink;
     const radius = cfg.wheels.radius;
     const mEff = cfg.mass / 4;
     _down.copy(_up).negate();
@@ -505,9 +510,11 @@ export class Car {
       wheel.compression = compression;
       wheel.suspLen = suspLen;
 
-      // Sand soaks up a landing: the spring comes back up more damped (less bounce).
-      const rebound = Su.dampRebound * (1 + (Sd.rebound - 1) * sand);
-      let spring = Su.stiffness * compression + (compVel > 0 ? Su.dampCompression : rebound) * compVel;
+      // Sand soaks up a landing: the spring comes back up more damped (less bounce). Deep snow
+      // soaks up bumps too: less of their kick reaches the body.
+      const rebound = Su.dampRebound * (1 + (Sd.rebound - 1) * sand) * (1 + (Sn.rebound - 1) * deepSnow);
+      const compressing = Su.dampCompression * (1 + (Sn.compression - 1) * deepSnow);
+      let spring = Su.stiffness * compression + (compVel > 0 ? compressing : rebound) * compVel;
       if (compression > bumpStart) spring += Su.bumpStopStiffness * (compression - bumpStart);
       const load = Math.max(0, spring);
       loadSum += load;
@@ -538,13 +545,13 @@ export class Car {
         fLong = (-vLong * mEff) / dt;
         maxF *= Ti.lockedSlide;
       } else {
-        // Front tyres plough in loose sand: the car runs wide.
-        const grip = (wheel.front ? Ti.gripFront * (1 - Sd.frontPlough * loose) : Ti.gripRear) * surfaceGrip;
+        // Front tyres plough in loose sand and deep snow: the car runs wide.
+        const grip = (wheel.front ? Ti.gripFront * (1 - Sd.frontPlough * loose - Sn.frontPlough * deepSnow) : Ti.gripRear) * surfaceGrip;
         fLat = (-vLat * mEff * grip) / dt;
         fLong = wheel.driven && drivenCount > 0 ? drive / drivenCount : 0;
         if (braking) fLong -= Math.sign(vLong) * Math.min(E.brakeForce / 4, stopLong);
         // Rolling resistance, much more in sand: the tyres sink and push it ahead.
-        const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft);
+        const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft) + snowRolling;
         fLong -= Math.sign(vLong) * Math.min(rolling * load, stopLong);
       }
 
@@ -554,10 +561,10 @@ export class Car {
         fLat *= k;
         fLong *= k;
       }
-      // A tyre sliding in sand ploughs it up against its side: a pull against the slide on top of
-      // its friction, so the slide brakes itself (never past stopping the slide this step).
-      if (sand > 0) {
-        const plough = Sd.plough * sand * load * THREE.MathUtils.smoothstep(Math.abs(vLat), Sd.ploughFrom[0], Sd.ploughFrom[1]);
+      // A tyre sliding in sand or deep snow ploughs it up against its side: a pull against the slide
+      // on top of its friction, so the slide brakes itself (never past stopping the slide this step).
+      if (sand > 0 || deepSnow > 0) {
+        const plough = (Sd.plough * sand + Sn.plough * deepSnow) * load * THREE.MathUtils.smoothstep(Math.abs(vLat), Sd.ploughFrom[0], Sd.ploughFrom[1]);
         const stopLat = (Math.abs(vLat) * mEff) / dt;
         fLat = -Math.sign(vLat) * Math.min(stopLat, Math.abs(fLat) + plough);
       }
@@ -610,16 +617,26 @@ export class Car {
     this.panels.step(dt);
   }
 
-  /** Eases the drawn sink into sand toward what the ground under the wheels gives (see tire.sand.sink). */
+  /**
+   * Eases the drawn sink into sand or snow toward what the ground under the wheels gives (see
+   * tire.sand.sink and tire.snow), at the ease of whichever there's more of.
+   */
   private settleIntoSand(grounded: number, dt: number): void {
     const S = this.cfg.tire.sand;
+    const W = this.cfg.tire.snow;
+    const g = this.tyreGround;
     let target = 0;
-    if (grounded > 0 && this.tyreGround.sand > 0) {
-      const depth = S.sink[0] + (S.sink[1] - S.sink[0]) * this.sandSoft;
-      const planing = S.float * Math.min(1, Math.abs(this.forwardSpeed) / S.floatSpeed);
-      target = (grounded / this.wheels.length) * this.tyreGround.sand * depth * (1 - planing);
+    if (grounded > 0) {
+      const speed = Math.abs(this.forwardSpeed);
+      const onWheels = grounded / this.wheels.length;
+      if (g.sand > 0) {
+        const depth = S.sink[0] + (S.sink[1] - S.sink[0]) * this.sandSoft;
+        target += onWheels * g.sand * depth * (1 - S.float * Math.min(1, speed / S.floatSpeed));
+      }
+      if (g.snow > 0) target += onWheels * g.snow * this.snowSinkDepth * (1 - W.float * Math.min(1, speed / W.floatSpeed));
     }
-    this.sink += (target - this.sink) * (1 - Math.exp(-S.ease * dt));
+    const ease = g.snow > g.sand ? W.ease : S.ease;
+    this.sink += (target - this.sink) * (1 - Math.exp(-ease * dt));
   }
 
   /**
@@ -726,8 +743,8 @@ export class Car {
       // A pair that bounced apart within the step has no contacts left; then an upright car counts as landing.
       const upright = _bodyUp.set(0, 1, 0).applyQuaternion(this.currQuat).y > LANDING_UPRIGHT;
       const landing = surfaceOf(impact.other) === 'ground' && (count > 0 ? normal.y < -LANDING_UPRIGHT : upright);
-      // Sand gives way (see sandGive): judged at the hit, or under the car when it bounced off.
-      const give = this.sandGive(surfaceOf(impact.other), count > 0 ? _hitAt.copy(sum).divideScalar(count) : _hitAt.set(0, 0, 0));
+      // Sand and snow give way (see groundGive): judged at the hit, or under the car when it bounced off.
+      const give = this.groundGive(surfaceOf(impact.other), count > 0 ? _hitAt.copy(sum).divideScalar(count) : _hitAt.set(0, 0, 0)).give;
       this.loseIntegrity(Math.max(0, impact.dv - d.toughness) * d.integrityPerDv * give, landing);
 
       // The pair can separate within the step (bounce); then there's no point to dent.
@@ -742,19 +759,40 @@ export class Car {
   }
 
   /**
-   * How much of a hit's harm reaches the car (see sandGive): 1, less on sand ground (by its sand
-   * share, more so loose).
+   * How much of a hit's harm reaches the car, and how much wider its dents spread (see sandGive and
+   * snowGive): all of it on hard ground, less on sand (by its sand share, more so loose) and on snow
+   * (by its snow share, more so deep and soft). Shared result, overwritten on the next call.
    * @param local the hit, car-local
    */
-  private sandGive(surface: ContactSurface, local: THREE.Vector3): number {
-    if (surface !== 'ground') return 1;
+  private groundGive(surface: ContactSurface, local: THREE.Vector3): Readonly<{ give: number; spread: number }> {
+    _give.give = 1;
+    _give.spread = 1;
+    if (surface !== 'ground') return _give;
     const at = this.localToWorld(local);
     const field = this.debris.field;
-    if (field.isHard(at.x, at.z)) return 1;
-    const sand = field.groundMix(at.x, at.z).sand;
-    if (sand <= 0) return 1;
-    const G = this.cfg.damage.sandGive;
-    return 1 - sand * (1 - THREE.MathUtils.lerp(G.firm, G.loose, field.sandSoftness(at.x, at.z)));
+    if (field.isHard(at.x, at.z)) return _give;
+    const mix = field.groundMix(at.x, at.z);
+    const d = this.cfg.damage;
+    // What each ground takes off the harm, and what that spreads the dents by.
+    let off = 0;
+    let spread = 0;
+    if (mix.sand > 0) {
+      const G = d.sandGive;
+      const sandOff = mix.sand * (1 - THREE.MathUtils.lerp(G.firm, G.loose, field.sandSoftness(at.x, at.z)));
+      off += sandOff;
+      spread += (G.spread * sandOff) / (1 - G.loose);
+    }
+    const pack = mix.snow > 0 ? field.snowPack(at.x, at.z) : null;
+    if (pack) {
+      const G = d.snowGive;
+      const cushion = pack.softness * Math.min(1, pack.depth / G.depth);
+      const snowOff = mix.snow * cushion * (1 - G.soft);
+      off += snowOff;
+      spread += (G.spread * snowOff) / (1 - G.soft);
+    }
+    _give.give = 1 - off;
+    _give.spread = 1 + spread;
+    return _give;
   }
 
   /** Takes `loss` off the integrity; a landing's share of it, and only down to the landing floor (see CarConfig landingShare). */
@@ -872,10 +910,9 @@ export class Car {
   private applyImpact(local: THREE.Vector3, normal: THREE.Vector3, severity: number, dv: number, surface: ContactSurface, landing: boolean): void {
     const d = this.cfg.damage;
     this.events?.impact(this, this.localToWorld(local), severity, surface);
-    // On sand the hit is softer and spread wider (see sandGive): it sounds as hard, but harms less.
-    const give = this.sandGive(surface, local);
+    // On sand and snow the hit is softer and spread wider (see groundGive): it sounds as hard, but harms less.
+    const { give, spread } = this.groundGive(surface, local);
     severity *= give;
-    const spread = 1 + (d.sandGive.spread * (1 - give)) / (1 - d.sandGive.loose);
 
     // Hits squarely on the nose or tail crumple that end; the rest of the force dents locally.
     // Squared, because box edges report diagonal normals: a nose-edge scrape on landing
@@ -1397,7 +1434,7 @@ export class Car {
     if (total <= 0) return s.snow;
     // Loose sand grips less than wind-packed (see tire.sand).
     const sand = s.sand * (1 + (this.cfg.tire.sand.softGrip - 1) * this.sandSoft);
-    return (g.snow * s.snow + g.grass * s.grass + g.dirt * s.dirt + g.sand * sand + g.stone * s.stone) / total;
+    return (g.snow * s.snow * this.snowGrip + g.grass * s.grass + g.dirt * s.dirt + g.sand * sand + g.stone * s.stone) / total;
   }
 
   private sampleTyreGround(): void {
@@ -1413,10 +1450,22 @@ export class Car {
     Object.assign(this.tyreGround, field.groundMix(_tyreMid.x, _tyreMid.z));
     if (field.isHard(_tyreMid.x, _tyreMid.z)) this.tyreGround.stone = 1;
     this.sandSoft = this.tyreGround.sand > 0 ? field.sandSoftness(_tyreMid.x, _tyreMid.z) : 0;
+    const pack = this.tyreGround.snow > 0 ? field.snowPack(_tyreMid.x, _tyreMid.z) : null;
+    const W = this.cfg.tire.snow;
+    this.snowSinkDepth = pack ? Math.min(W.sink, pack.depth * W.pack) * pack.softness : 0;
+    this.snowGrip = 1;
+    if (pack) {
+      this.snowGrip = 0;
+      for (const kind of SNOW_KINDS) this.snowGrip += pack[kind] * W.grip[kind];
+    }
   }
 
   /** How loose the sand under the tyres is (0 firm, wind-packed .. 1 loose; see tire.sand), sampled with tyreGround. */
   sandSoft = 0;
+  /** How deep the tyres sink into the snow under them (m, see tire.snow), sampled with tyreGround; 0 off snow. */
+  private snowSinkDepth = 0;
+  /** How the kind of snow under the tyres changes their grip on it (see tire.snow.grip), sampled with tyreGround. */
+  private snowGrip = 1;
 
   /** World-space point and surface of the body's fastest-sliding contact, while scraping. */
   readonly scrapePoint = new THREE.Vector3();
