@@ -152,15 +152,8 @@ interface Feature {
 
 /** A cliff band (see DescentFeatures.bandsBetween). */
 export interface CliffBand {
-  slot: number;
-  /** How far (m) its gaps' ramps run down the slope. */
-  gapLength: number;
   /** The descent z its drop starts at, at x. */
   line(x: number): number;
-  /** How much of it is a gap at x: 0 cliff .. 1 ramp. */
-  gap(x: number): number;
-  /** How far into a couloir x is, across: 0 outside .. 1 between its walls. */
-  couloir(x: number): number;
 }
 
 /** A spot's height offsets from the descent features, by kind (see DescentFeatures.parts). */
@@ -234,7 +227,7 @@ export class DescentFeatures {
 
   /**
    * The cliff bands (see BANDS) whose line or ramps reach between descents zTop and zBottom (zTop >
-   * zBottom), each with how its line runs and how much of it is a gap (0 cliff .. 1 ramp) across x.
+   * zBottom), each with how its line runs across x.
    */
   bandsBetween(zTop: number, zBottom: number): CliffBand[] {
     const out: CliffBand[] = [];
@@ -246,11 +239,7 @@ export class DescentFeatures {
       const reach = FEATURES.waveAmp + f.band.gapLength;
       if (f.z - reach > zTop || f.z + FEATURES.waveAmp < zBottom - reach) continue;
       out.push({
-        slot: k,
-        gapLength: f.band.gapLength,
         line: (x) => f.z + FEATURES.waveAmp * this.wave(x / FEATURES.waveScale, k * 7.31),
-        gap: (x) => this.gapAt(k, x),
-        couloir: (x) => this.couloirAt(k, x).couloir,
       });
     }
     return out;
