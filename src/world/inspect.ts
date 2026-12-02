@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SNOW_KIND_NAMES, SNOW_PACK, type SnowKind } from './biome';
 import { DUNES } from './dunes';
 import type { EnvSample } from './environment';
 import { KICKER_HEIGHT, type TerrainField } from './terrainField';
@@ -11,12 +12,13 @@ import { KICKER_HEIGHT, type TerrainField } from './terrainField';
  * - steepness: the slope of each face, in bands;
  * - moisture, curvature, exposure: the ground's environment (see Environment), as colour scales;
  * - sand: how soft the sand is (firm, wind-packed .. loose, what grip and rolling resistance follow),
- *   hued by why it's loose (see Biome.sandLooseness).
+ *   hued by why it's loose (see Biome.sandLooseness);
+ * - snow: how the snow lies (see Biome.snowPack): hued by its kinds, paler where it's shallow.
  */
-export type InspectMode = 'landforms' | 'layers' | 'steepness' | 'moisture' | 'curvature' | 'exposure' | 'sand';
+export type InspectMode = 'landforms' | 'layers' | 'steepness' | 'moisture' | 'curvature' | 'exposure' | 'sand' | 'snow';
 
 /** In the order I steps through them (Shift+I steps back, so from off it goes straight to the last). */
-export const INSPECT_MODES: readonly InspectMode[] = ['landforms', 'layers', 'steepness', 'moisture', 'exposure', 'curvature', 'sand'];
+export const INSPECT_MODES: readonly InspectMode[] = ['landforms', 'layers', 'steepness', 'moisture', 'exposure', 'curvature', 'sand', 'snow'];
 
 interface LegendEntry {
   colour: string;
@@ -62,7 +64,21 @@ const C = {
   looseCrest: '#e0893a',
   looseSteep: '#c8388a',
   loosePatch: '#4fa65a',
+  noSnow: '#8f8f88',
+  snowShallow: '#eeeeea',
 };
+
+/** The snow view's hue per kind (see Biome.snowPack). */
+const SNOW_HUES: Record<SnowKind, string> = {
+  powder: '#3a74c9',
+  loaded: '#2fa89a',
+  crust: '#e0a23a',
+  scoured: '#8a6fb0',
+  ice: '#5fd0e8',
+  slush: '#8a6a4a',
+};
+/** The snow view shows a kind at full strength from this depth (m); shallower is paler. */
+const SNOW_FULL_DEPTH = 1;
 
 /** Legends for the HUD, per mode. */
 export const INSPECT_LEGENDS: Record<InspectMode, { title: string; entries: LegendEntry[] }> = {
@@ -141,6 +157,14 @@ export const INSPECT_LEGENDS: Record<InspectMode, { title: string; entries: Lege
       { colour: C.noSand, label: 'no sand' },
     ],
   },
+  snow: {
+    title: 'Snow',
+    entries: [
+      ...(Object.keys(SNOW_HUES) as SnowKind[]).map((k) => ({ colour: SNOW_HUES[k], label: `${SNOW_KIND_NAMES[k]} (soft ${SNOW_PACK.softness[k]})` })),
+      { colour: C.snowShallow, label: `paler = shallower (full from ${SNOW_FULL_DEPTH * 100} cm)` },
+      { colour: C.noSnow, label: 'no snow' },
+    ],
+  },
 };
 
 const col = Object.fromEntries(Object.entries(C).map(([k, v]) => [k, new THREE.Color(v)])) as Record<keyof typeof C, THREE.Color>;
@@ -187,6 +211,7 @@ export function inspectColour(
   if (mode === 'exposure') return scale(col.shaded, col.middling, col.sunny, (env.exposure - PLAIN_EXPOSURE) / EXPOSURE_RANGE, out);
 
   if (mode === 'sand') return sandColour(field, x, z, out);
+  if (mode === 'snow') return snowColour(field, x, z, out);
 
   if (mode === 'layers') {
     const s = field.surface(x, z);
@@ -255,6 +280,24 @@ function sandColour(field: TerrainField, x: number, z: number, out: THREE.Color)
   _hue.g = (col.looseLee.g * s.lee + col.looseCrest.g * s.crest + col.looseSteep.g * s.steep + col.loosePatch.g * patch) / weight;
   _hue.b = (col.looseLee.b * s.lee + col.looseCrest.b * s.crest + col.looseSteep.b * s.steep + col.loosePatch.b * patch) / weight;
   return out.copy(col.firm).lerp(_hue, s.total);
+}
+
+const snowHue = Object.fromEntries(Object.entries(SNOW_HUES).map(([k, v]) => [k, new THREE.Color(v)])) as Record<SnowKind, THREE.Color>;
+
+/**
+ * Snow hued by its kinds (each kind's hue weighed by its share), from pale where it's shallow to
+ * full colour at SNOW_FULL_DEPTH. As the car samples it (see TerrainField.snowPack).
+ */
+function snowColour(field: TerrainField, x: number, z: number, out: THREE.Color): THREE.Color {
+  const pack = field.snowPack(x, z);
+  if (!pack) return out.copy(col.noSnow);
+  _hue.setRGB(0, 0, 0);
+  for (const k of Object.keys(snowHue) as SnowKind[]) {
+    _hue.r += snowHue[k].r * pack[k];
+    _hue.g += snowHue[k].g * pack[k];
+    _hue.b += snowHue[k].b * pack[k];
+  }
+  return out.copy(col.snowShallow).lerp(_hue, Math.min(1, pack.depth / SNOW_FULL_DEPTH));
 }
 
 /** A three-colour scale: low at −1, mid at 0, high at 1. */

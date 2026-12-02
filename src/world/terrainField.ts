@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { NoiseFunction2D } from 'simplex-noise';
 import { SUN_DIR } from '../render/stage';
-import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type SandLooseness, type Stand } from './biome';
+import { Biome, DESERT_ZONE, treeSuitability, type GroundMix, type SandLooseness, type SnowPack, type Stand } from './biome';
 import type { EnvSample } from './environment';
 import { emptySample, Environment, GRID_STEP } from './environment';
 import { DEFAULT_DESCENT_STYLE, Descents, type DescentStyle } from './descents';
@@ -144,6 +144,7 @@ const _hardEnv = emptySample();
 const _colourNormal = new THREE.Vector3();
 const _colourEnv = emptySample();
 /** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
+const _snowStand: Stand = { chance: 0, maturity: 0 };
 const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
 const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
@@ -335,6 +336,18 @@ export class TerrainField {
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.sandCover(x, z, n, env) <= 0) return 0;
     return this.biome.sandSoftness(x, z, n, env, PLAIN_LEAN);
+  }
+
+  /**
+   * How the snow lies at (x, z) (see Biome.snowPack): its depth, softness and kinds, sheltered by
+   * the trees standing there; null where there's no snow. Shared result, overwritten on the next call.
+   */
+  snowPack(x: number, z: number): Readonly<SnowPack> | null {
+    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
+    const env = this.environment.at(x, z, _hardEnv);
+    if (this.biome.snowCover(x, z, n, env) <= 0) return null;
+    const shelter = Math.min(1, this.treeStand(x, z, env, _snowStand).chance / TREES.maxChance);
+    return this.biome.snowPack(x, z, n, env, shelter, PLAIN_LEAN);
   }
 
   /**

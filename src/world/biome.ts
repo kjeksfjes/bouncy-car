@@ -184,6 +184,105 @@ export interface SandLooseness {
 const _looseness: SandLooseness = { lee: 0, crest: 0, steep: 0, patch: 0, total: 0 };
 
 /**
+ * The way the snowy mountain's prevailing wind blows (rad, from +x toward downhill): across the
+ * slope and a little down it. The top's snowstorm blows this way (see Game's WEATHER), and it
+ * lays the snow out (see SNOW_PACK).
+ */
+export const SNOW_WIND_HEADING = 0.25;
+/** That wind's direction (horizontal, unit; x and z). */
+export const SNOW_WIND = new THREE.Vector2(Math.cos(SNOW_WIND_HEADING), -Math.sin(SNOW_WIND_HEADING));
+
+/**
+ * How the snow lies (see Biome.snowPack): not as sand does. Wind, shelter, sun and height lay it
+ * out, and it is deep: up to about a metre.
+ * - Depth: `depth[0]` m on plain open slope at the top, thinning to `depth[1]` m by the thaw's
+ *   start; ± `patchy` in patches `patchScale` m across (one storm left more here than there).
+ * - Wind (along SNOW_WIND, weakened by shelter): it strips the faces turned into it and the crests
+ *   (scoured: thin, hard, wind-packed, sastrugi), keeping `scouredKeep` of the depth; and drops it
+ *   on the faces turned from it and in hollows (wind-loaded: deep, a dense slab), up to
+ *   `loadedDepth` × deeper. A face counts as turned into or from the wind by `lee` (its normal's
+ *   lean along the wind, against the plain slope's), the ground as a crest or a hollow by
+ *   curvature `crest` / `hollow`.
+ * - Shelter: trees (the stand's chance as a share of the densest forest's) take `treeShelter`
+ *   of the wind away, valley floors `floorShelter`. Out of the wind the snow stays deep, light powder.
+ * - Sun: faces turned toward the sun past the plain slope by `sun` take a melt-freeze crust (less
+ *   under trees, by `treeShade`); faces turned away keep their powder (`shade` more of it).
+ * - Ice: where the snow is drawn icy (polished crests and steep faces: see SNOW_SURFACE), keeping
+ *   `iceKeep` of the depth. Faces steeper than `steep` (normal.y, ≈35° .. 45°) shed it, down to
+ *   `steepKeep`.
+ * - Slush: from `slush[0]` m before the thaw's start to its end (`slush[1]` m past its start) the
+ *   snow turns wet and heavy, thinning by up to `slushThin` as it goes.
+ * - Calm: plain, unremarkable snow counts as powder by `calm`, so the kinds never all vanish.
+ * How soft each kind is (`softness`: 0 hard as ice .. 1 sinking right in) weighs into the pack's
+ * softness. Feel values; how snow behaves is from general knowledge, to be judged in the game.
+ */
+export const SNOW_PACK = {
+  depth: [0.8, 0.35] as const,
+  patchy: 0.25,
+  patchScale: 70,
+  lee: [0.04, 0.18] as const,
+  crest: [0.08, 0.4] as const,
+  hollow: [0.08, 0.4] as const,
+  scouredKeep: 0.25,
+  loadedDepth: 0.8,
+  treeShelter: 0.8,
+  floorShelter: 0.5,
+  sun: [0.03, 0.15] as const,
+  treeShade: 0.6,
+  shade: 0.6,
+  iceKeep: 0.1,
+  steep: [0.82, 0.7] as const,
+  steepKeep: 0.3,
+  slush: [-400, 1500] as const,
+  slushThin: 0.6,
+  calm: 0.35,
+  softness: { powder: 1, loaded: 0.6, crust: 0.35, scoured: 0.15, ice: 0, slush: 0.5 },
+};
+
+/** The kinds of snow (see SNOW_PACK). */
+export type SnowKind = keyof typeof SNOW_PACK.softness;
+
+/**
+ * How the snow lies at a spot (see Biome.snowPack): how deep (m), how soft (0 hard .. 1 sinking
+ * right in) and which kinds it is, each as a share (they add up to 1).
+ */
+export interface SnowPack extends Record<SnowKind, number> {
+  depth: number;
+  softness: number;
+}
+
+/** The kinds as the dev readout and inspection view name them. */
+export const SNOW_KIND_NAMES: Record<SnowKind, string> = {
+  powder: 'powder',
+  loaded: 'wind-loaded',
+  crust: 'sun crust',
+  scoured: 'wind-scoured',
+  ice: 'ice',
+  slush: 'slush',
+};
+
+/** The kind that most of the snow in `pack` is. */
+export function dominantSnow(pack: Readonly<SnowPack>): SnowKind {
+  let best: SnowKind = 'powder';
+  for (const k of SNOW_KINDS) if (pack[k] > pack[best]) best = k;
+  return best;
+}
+
+const _pack: SnowPack = { depth: 0, softness: 0, powder: 0, loaded: 0, crust: 0, scoured: 0, ice: 0, slush: 0 };
+const SNOW_KINDS = Object.keys(SNOW_PACK.softness) as SnowKind[];
+
+/**
+ * How icy the snow is drawn on a face (0..1): packed and icy on steep faces and wind-scoured
+ * crests (see SNOW_SURFACE), none in hollows, where drifts stay bright. Shared by the snow's
+ * colour and how it lies (see Biome.snowPack), so what looks icy is icy.
+ */
+function icyShare(normal: THREE.Vector3, env: EnvSample): number {
+  const S = SNOW_SURFACE;
+  const ice = Math.max(smoothstep(S.iceFrom, S.iceTo, normal.y), S.scouredIce * Math.max(0, env.curvature));
+  return ice * (1 - Math.max(0, -env.curvature));
+}
+
+/**
  * Bare ground (no snow): rock or grass, decided by the landforms, not by single faces, so cliffs
  * read as cliffs and hills as hills. Some country is rocky: there the upper flanks and ridge tops
  * are rock above a wobbling line, the lower flanks and floors green. Anywhere, drop walls and very
@@ -734,6 +833,55 @@ export class Biome {
     return THREE.MathUtils.clamp(T.base + T.height * high + start + shelter + T.area * area + T.tree * (2 * r - 1), 0.05, 1);
   }
 
+  /**
+   * How the snow lies at (x, z) on this face (see SNOW_PACK): its depth, softness and kinds, for
+   * where it's snow at all (see snowCover; the depth goes with the cover). `shelter` is how much
+   * the trees there keep the wind off (0 open .. 1 the densest forest). Shared result, overwritten
+   * on the next call.
+   */
+  snowPack(x: number, z: number, normal: THREE.Vector3, env: EnvSample, shelter: number, baseLean: THREE.Vector2): Readonly<SnowPack> {
+    const S = SNOW_PACK;
+    const d = this.distance(z);
+    const out = _pack;
+    // Wind: how much reaches here, and how this face lies to it.
+    const windy = (1 - S.treeShelter * shelter) * (1 - S.floorShelter * env.floor);
+    const along = (normal.x - baseLean.x) * SNOW_WIND.x + (normal.z - baseLean.y) * SNOW_WIND.y;
+    const lee = smoothstep(S.lee[0], S.lee[1], along);
+    const windward = smoothstep(S.lee[0], S.lee[1], -along);
+    const crest = smoothstep(S.crest[0], S.crest[1], env.curvature);
+    const hollow = smoothstep(S.hollow[0], S.hollow[1], -env.curvature);
+    const scoured = windy * Math.max(windward, crest) * (1 - hollow);
+    const loaded = windy * Math.max(lee, hollow) * (1 - crest);
+    const sunny = smoothstep(S.sun[0], S.sun[1], env.exposure - PLAIN_EXPOSURE);
+    const shaded = smoothstep(S.sun[0], S.sun[1], PLAIN_EXPOSURE - env.exposure);
+    const ice = icyShare(normal, env);
+    const steep = smoothstep(S.steep[0], S.steep[1], normal.y);
+    const slush = smoothstep(BIOME.thawStart + S.slush[0], BIOME.thawStart + S.slush[1], d);
+    // The kinds, as shares; slush takes over all of them through the thaw.
+    out.powder = S.calm + (1 - windy) + S.shade * shaded;
+    out.loaded = loaded;
+    out.crust = sunny * (1 - S.treeShade * shelter);
+    out.scoured = scoured;
+    out.ice = ice;
+    let sum = 0;
+    for (const k of SNOW_KINDS) if (k !== 'slush') sum += out[k];
+    out.softness = 0;
+    for (const k of SNOW_KINDS) {
+      if (k !== 'slush') out[k] *= (1 - slush) / sum;
+    }
+    out.slush = slush;
+    for (const k of SNOW_KINDS) out.softness += out[k] * S.softness[k];
+    // Depth: deeper higher up, moved about by the wind, shed by steep faces and ice, thinning in the thaw.
+    const high = 1 - smoothstep(0, BIOME.thawStart, d);
+    let depth = S.depth[1] + (S.depth[0] - S.depth[1]) * high;
+    depth *= 1 + S.loadedDepth * loaded - (1 - S.scouredKeep) * scoured;
+    depth *= (1 - (1 - S.iceKeep) * ice) * (1 - (1 - S.steepKeep) * steep);
+    depth *= 1 + S.patchy * this.snowfall(x / S.patchScale + 23.9, z / S.patchScale - 61.7);
+    depth *= 1 - S.slushThin * slush;
+    out.depth = Math.max(0, depth) * this.snowCover(x, z, normal, env);
+    return out;
+  }
+
   /** 1 where it's all snow, 0 where the snow is gone, patchy through the thaw. */
   snowCover(x: number, z: number, normal: THREE.Vector3, env: EnvSample): number {
     const B = BIOME;
@@ -771,12 +919,9 @@ export class Biome {
     const S = SNOW_SURFACE;
     const C = COVER;
     const snow = this.snowCover(x, z, normal, env);
-    const convex = Math.max(0, env.curvature);
     if (snow > 0) {
       out.copy(GROUND.snowShade).lerp(GROUND.snow, smoothstep(S.shadeFrom, S.shadeTo, normal.y));
-      // Packed and icy on steep faces and wind-scoured crests; drifts in hollows stay bright.
-      const ice = Math.max(smoothstep(S.iceFrom, S.iceTo, normal.y), S.scouredIce * convex);
-      out.lerp(GROUND.ice, ice * (1 - Math.max(0, -env.curvature)));
+      out.lerp(GROUND.ice, icyShare(normal, env));
     }
     if (snow < 1) {
       if (this.isRock(x, z, env)) {

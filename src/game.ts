@@ -24,7 +24,7 @@ import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
 import { DEFAULT_DESCENT_STYLE, DESCENT_CHOICES, type DescentStyle } from './world/descents';
-import { BIOMES } from './world/biome';
+import { BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
@@ -629,7 +629,10 @@ export class Game {
     // In the desert: which descents (O) and which look (K) are on, to compare them.
     if (biome.treesLeft(z) <= 0) return `${where} · ${storedDescentStyle()} descents · ${this.desertLook === 'reference' ? 'golden' : 'previous'} look`;
     const woods = biome.greatForest(x, z) > 0.5 ? 'great forest' : biome.woodedStretch(x, z) > 0.5 ? 'wooded' : 'open';
-    return `${where} · ${woods}`;
+    // In the snow: how it lies under the car (see Biome.snowPack).
+    const pack = this.field.snowPack(x, z);
+    const snow = pack ? ` · ${SNOW_KIND_NAMES[dominantSnow(pack)]}, ${Math.round(pack.depth * 100)} cm, soft ${pack.softness.toFixed(2)}` : '';
+    return `${where} · ${woods}${snow}`;
   }
 
   /** How far the camera is from the nearest car smoke (m), or null with none (see Snowfall.smokeAt). */
@@ -707,7 +710,7 @@ export class Game {
     const wave = (i: number, phase: number) => Math.sin((t / W.periods[i]) * 2 * Math.PI + phase);
     const gust = 1 + W.gust * (0.5 * wave(0, 0) + 0.3 * wave(1, 1.3) + 0.2 * wave(2, 2.1));
     // Across the slope (+x), a little downhill, wandering.
-    const heading = 0.25 + W.veer * Math.sin(t / 23);
+    const heading = SNOW_WIND_HEADING + W.veer * Math.sin(t / 23);
     const gale = _gale.set(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(W.speed * gust);
     this.wind.copy(breeze).lerp(gale, storm);
     // A sandstorm's wind over it (see Sandstorm).
