@@ -147,6 +147,20 @@ const _ground = new THREE.Color();
  */
 export const SAND_SPLATS: ScarLook = { ...SAND_TRACKS, capacity: 150_000 };
 
+/**
+ * Marks the car's body leaves in sand (see JUICE.bodyMarks): a broad, shallow smear where it slides
+ * along, and dents where it lands. Their own ring (≈1 km of smear), so they don't push out the
+ * tyres' tracks. Lit as a shallower trough than a tyre's V (`slope`°), a touch darker, softer at
+ * its edges. Feel values.
+ */
+export const BODY_MARKS: ScarLook = {
+  ...SAND_TRACKS,
+  capacity: 20_000,
+  segment: 0.4,
+  taper: 0.3,
+  sand: { slope: 14, shade: 0.93, wander: 0.02, fade: 0.25, endFade: 0.4, storm: 0.6 },
+};
+
 /** How a splat is shaped (see GroundScars.splat). */
 export interface SplatShape {
   /** Outline points round it; each `ragged` (±, share) further in or out, smoothed with its neighbours. */

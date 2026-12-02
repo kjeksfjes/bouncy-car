@@ -129,6 +129,17 @@ export interface Grind {
   surface: ContactSurface;
 }
 
+/**
+ * Where one of the body's boxes touched the ground in the last physics step: its touching points
+ * (world space, the first `count`; none while it's off the ground). `key` stays the same for the
+ * box, so a mark it drags along the ground can be carried on from step to step.
+ */
+export interface GroundTouch {
+  readonly key: object;
+  readonly points: readonly THREE.Vector3[];
+  count: number;
+}
+
 /** At most this many grinds are kept per step (one per touching collider pair). */
 const MAX_GRINDS = 6;
 
@@ -325,6 +336,11 @@ export class Car {
       this.colliderOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
     }
     [this.lowerCollider, this.cabinCollider] = [...this.colliders.values()];
+    for (const handle of this.colliders.keys()) {
+      const touch = { key: {}, points: Array.from({ length: MAX_GRIND_CONTACTS }, () => new THREE.Vector3()), count: 0 };
+      this.groundTouchOf.set(handle, touch);
+      this.groundTouchList.push(touch);
+    }
     this.lowerHull = { center: hull.lower.center.clone(), half: hull.lower.half.clone() };
     this.cabinHull = { center: hull.cabin.center.clone(), half: hull.cabin.half.clone() };
     // Envelope of both boxes, used to aim dents inward.
@@ -654,6 +670,7 @@ export class Car {
     this.grindCount = 0;
     this.scrapeSpeed = 0;
     let scrapeFound = false;
+    for (const touch of this.groundTouchList) touch.count = 0;
     for (const own of this.colliders.values()) {
       this.world.contactPairsWith(own, (other) => {
         // All of the pair's touching points: the body grinds wherever it rests against `other`.
@@ -666,6 +683,12 @@ export class Car {
         });
         if (count === 0) return;
         this.bodyTouching = true;
+        if (surfaceOf(other) === 'ground') {
+          const touch = this.groundTouchOf.get(own.handle)!;
+          for (let c = 0; c < count && touch.count < MAX_GRIND_CONTACTS; c++) {
+            touch.points[touch.count++].copy(_grindContacts[c]).applyQuaternion(this.currQuat).add(this.currPos);
+          }
+        }
         _grindNormal.normalize();
         const speed = this.scratchPaint(_grindContacts, count, _grindNormal, other);
         // The scrape heard and seen is the fastest-sliding pair.
@@ -1432,6 +1455,14 @@ export class Car {
   get grinds(): readonly Grind[] {
     return this.grindPool.slice(0, this.grindCount);
   }
+
+  /** Where each of the body's boxes touched the ground in the last physics step (see GroundTouch); shared, overwritten every step. */
+  get groundTouches(): readonly GroundTouch[] {
+    return this.groundTouchList;
+  }
+
+  private readonly groundTouchOf = new Map<number, GroundTouch & { points: THREE.Vector3[] }>();
+  private readonly groundTouchList: (GroundTouch & { points: THREE.Vector3[] })[] = [];
 
   get tyres(): readonly TyreState[] {
     return this.wheels;

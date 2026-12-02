@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
-import type { Car, CarEvents, ContactSurface, Grind } from '../vehicle/car';
+import type { Car, CarEvents, ContactSurface, Grind, GroundTouch } from '../vehicle/car';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
 import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
@@ -8,7 +8,7 @@ import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
-import { GroundScars, SAND_SPLATS, SAND_TRACKS, type SplatShape } from './groundScars';
+import { BODY_MARKS, GroundScars, SAND_SPLATS, SAND_TRACKS, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
@@ -97,7 +97,9 @@ const JUICE = {
      * seconds before thinning away. Puffs leave from between the rear wheels (on sand, on the
      * ground), `perMetre` per m driven on firm sand: the plume is full up to softness `soft[0]`
      * (Car.sandSoft) and fades to loose sand's faint trace by `soft[1]`, `loose` as many puffs at
-     * `looseAlpha` of the opacity; eased in from `from[0]` to `from[1]` m/s. A puff starts `size` m across, `lift` m up, carried
+     * `looseAlpha` of the opacity. Slow tyres stir little dust: it eases in from `from[0]` to `from[1]`
+     * m/s, in how many puffs per m, their opacity (from `slowAlpha` of it) and their size and
+     * growth (from `slowSize` of them). A puff starts `size` m across, `lift` m up, carried
      * along at `carry` of the car's velocity, rising `up` m/s and `spread` m/s to the sides; it
      * grows `grow` m/s, faster as it ages (by `swell`, see ParticleOptions: it widens into a local
      * haze over where the cars drove), and lives `life` s, at `alpha` for `hold` of it, then thins away; slowed by
@@ -116,7 +118,9 @@ const JUICE = {
       soft: [0.15, 0.4] as const,
       loose: 0.15,
       looseAlpha: 0.35,
-      from: [2, 8] as const,
+      from: [3, 18] as const,
+      slowAlpha: 0.35,
+      slowSize: 0.4,
       size: [1.8, 2.6] as const,
       lift: 0.8,
       carry: 0.1,
@@ -314,6 +318,37 @@ const JUICE = {
   trackDrift: [0.75, 1.5] as const,
   trackHold: 0.3,
   /**
+   * The body in sand (see BODY_MARKS). Sliding, each of its boxes touching the ground smears a mark
+   * as wide as it touches across the way it slides (`width`, plus `pad` m: the sand it pushes
+   * aside), its middle and width eased over `ease` s (the touching corners come and go as the car
+   * rocks and tumbles). A hit on sand harder than `dentFrom` (m/s of severity) presses a dent
+   * the size of what touched (plus `pad`), a round one `dent` m across for a single corner, deeper
+   * by `dentDepth` per m/s of severity up to 1 (see `dent`). Pressed as deep as the tyres' tracks
+   * (trackFirm on firm sand) times `depth`.
+   */
+  bodyMarks: {
+    width: [0.35, 2.4] as const,
+    pad: 0.25,
+    ease: 0.08,
+    depth: 1.2,
+    dentFrom: 2.5,
+    dent: 0.5,
+    dentDepth: 0.12,
+    /** A dent: a hollow, its sides leaning in (negative slope), darker than the sand, softly edged. */
+    shape: {
+      spokes: 12,
+      ragged: 0.2,
+      slope: -16,
+      shade: 0.9,
+      opacity: 0.9,
+      core: 0.55,
+      head: 1,
+      tail: [1, 1.2] as const,
+      narrow: 0,
+      fade: 0.2,
+    } satisfies SplatShape,
+  },
+  /**
    * Torn turf (see GroundScars). Only a tyre in a real slide tears the grass: its sideways slip,
    * held over `tearHold` s (bumps and body roll only spike it), past `tearSlip[0]` m/s, and its
    * slip angle past `tearAngle[0]`°, now and then; past both upper ends all the time. A wheel
@@ -373,6 +408,8 @@ const _across = new THREE.Vector3();
 const _out = new THREE.Vector3();
 const _slide = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _smearAt = new THREE.Vector3();
+const _dentAlong = new THREE.Vector3();
 const WHITE = new THREE.Color(1, 1, 1);
 const _light = new THREE.Color();
 /** The thrown sand's colours, from the ground it's thrown from (see Juice.sandTint). */
@@ -526,6 +563,10 @@ export class Juice implements CarEvents {
   private readonly tracks: GroundScars;
   /** Sand thrown by slides, settled on the ground (see JUICE.sand.settle). */
   private readonly splats: GroundScars;
+  /** Smears and dents the car's body leaves in sand (see JUICE.bodyMarks). */
+  private readonly marks: GroundScars;
+  /** Each body box's smear under way: its eased middle and width (see JUICE.bodyMarks.ease). */
+  private readonly smears = new WeakMap<object, { at: THREE.Vector3; width: number }>();
   /** Thrown sand still in the air: where and when it lands, and the splat it leaves (see settleSand). */
   private landing: { at: THREE.Vector3; along: THREE.Vector3; length: number; width: number; due: number }[] = [];
   /** Each car's last gouge: where, how wide, and when (see `time`). */
@@ -564,6 +605,12 @@ export class Juice implements CarEvents {
       surfaceHeight,
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       SAND_SPLATS,
+    );
+    this.marks = new GroundScars(
+      scene,
+      surfaceHeight,
+      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      BODY_MARKS,
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
@@ -657,6 +704,7 @@ export class Juice implements CarEvents {
     this.plumeWind.set(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(P.wind).lerp(this.stormWind, this.sandstorm);
     this.tracks.flatten(this.stormDust);
     this.splats.flatten(this.stormDust);
+    this.marks.flatten(this.stormDust);
     for (const car of cars) {
       if (!this.inRange(car)) continue;
       this.tyreSpray(dt, car);
@@ -666,9 +714,11 @@ export class Juice implements CarEvents {
       this.carDust.update(dt, car, car.model.pieces, car.model.root, car.velocity, this.lampsOf(car));
       this.scrape(dt, car);
       this.tear(dt, car);
+      for (const touch of car.groundTouches) this.smear(dt, car, touch);
     }
     this.scars.update();
     this.tracks.update();
+    this.marks.update();
     this.laySplats();
     this.splats.update();
     this.snow.update(dt, halfHeight);
@@ -780,6 +830,7 @@ export class Juice implements CarEvents {
       } else if (surface !== 'tree') {
         this.burstGround(at, car.velocity, 8 + Math.round(40 * k), 2 + 4 * k);
         if (surface === 'ground' && severity > JUICE.gougeFrom && grassy(this.groundAt(at))) this.gouges(car, at, severity);
+        if (surface === 'ground' && severity > JUICE.bodyMarks.dentFrom) this.dent(car, at, severity);
       }
     }
 
@@ -948,6 +999,82 @@ export class Juice implements CarEvents {
       this.hole(point, velocity, radius * (0.8 + 0.4 * Math.random()), stretch * (0.8 + 0.4 * Math.random()));
     }
     this.groundBits.burst(at, velocity, radius, 'grass');
+  }
+
+  /**
+   * A body box dragging through sand smears it (see JUICE.bodyMarks): carried on from frame to
+   * frame while it touches, ended where it lifts off or leaves the sand.
+   */
+  private smear(dt: number, car: Car, touch: GroundTouch): void {
+    const B = JUICE.bodyMarks;
+    const v = car.velocity;
+    let mid: THREE.Vector3 | null = null;
+    let width = 0;
+    if (touch.count > 0 && Math.hypot(v.x, v.z) > 0.5) {
+      mid = _smearAt.set(0, 0, 0);
+      for (let i = 0; i < touch.count; i++) mid.add(touch.points[i]);
+      mid.divideScalar(touch.count);
+      // Its reach across the slide (horizontal): how wide a band it sweeps.
+      const sx = -v.z;
+      const sz = v.x;
+      const s = Math.hypot(sx, sz);
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = 0; i < touch.count; i++) {
+        const across = (touch.points[i].x * sx + touch.points[i].z * sz) / s;
+        lo = Math.min(lo, across);
+        hi = Math.max(hi, across);
+      }
+      width = THREE.MathUtils.clamp(hi - lo + B.pad, B.width[0], B.width[1]);
+      if (this.isRock(mid) || this.groundAt(mid).sand <= 0.5) mid = null;
+    }
+    if (!mid) {
+      this.smears.delete(touch.key);
+      this.marks.streak(touch.key, _smearAt, v, 0, false);
+      return;
+    }
+    let eased = this.smears.get(touch.key);
+    if (!eased) this.smears.set(touch.key, (eased = { at: mid.clone(), width }));
+    const k = Math.min(1, dt / B.ease);
+    eased.at.lerp(mid, k);
+    eased.width += (width - eased.width) * k;
+    const soft = this.field.sandSoftness(eased.at.x, eased.at.z);
+    this.marks.streak(touch.key, eased.at, v, eased.width, true, (JUICE.trackFirm + (1 - JUICE.trackFirm) * soft) * B.depth);
+  }
+
+  /**
+   * A hit on sand presses a dent where the body touched (see Car.hitPoints): one hollow over all
+   * of it, as long and wide as the points spread (plus a pad), lying along the farthest two.
+   */
+  private dent(car: Car, at: THREE.Vector3, severity: number): void {
+    const B = JUICE.bodyMarks;
+    if (this.isRock(at) || this.groundAt(at).sand <= 0.5) return;
+    const points = car.hitPoints.length > 0 ? car.hitPoints : [at];
+    const mid = _smearAt.set(0, 0, 0);
+    for (const p of points) mid.add(p);
+    mid.divideScalar(points.length);
+    // Its long way: between the two points farthest apart (horizontally).
+    let reach = 0;
+    _dentAlong.set(car.velocity.x, 0, car.velocity.z);
+    for (let i = 0; i < points.length; i++) {
+      for (let j = i + 1; j < points.length; j++) {
+        const dx = points[j].x - points[i].x;
+        const dz = points[j].z - points[i].z;
+        const d = Math.hypot(dx, dz);
+        if (d > reach) {
+          reach = d;
+          _dentAlong.set(dx, 0, dz);
+        }
+      }
+    }
+    if (_dentAlong.lengthSq() < 1e-6) _dentAlong.set(1, 0, 0);
+    _dentAlong.normalize();
+    let across = 0;
+    for (const p of points) across = Math.max(across, Math.abs((p.x - mid.x) * -_dentAlong.z + (p.z - mid.z) * _dentAlong.x));
+    const deep = Math.min(1, (severity - B.dentFrom) * B.dentDepth + 0.3);
+    const soft = this.field.sandSoftness(mid.x, mid.z);
+    const shape = { ...B.shape, slope: B.shape.slope * deep * (JUICE.trackFirm + (1 - JUICE.trackFirm) * soft), shade: 1 - (1 - B.shape.shade) * deep };
+    this.marks.splat(mid, _dentAlong, Math.max(B.dent, reach + B.pad), Math.max(B.dent, 2 * across + B.pad), shape);
   }
 
   /** Whether the ground at `at` is grass or dirt the car can tear up: not snow, stone or rock face. */
@@ -1136,7 +1263,8 @@ export class Juice implements CarEvents {
     // 1 on firm sand .. 0 on loose (see P.soft).
     const firm = 1 - THREE.MathUtils.smoothstep(car.sandSoft, P.soft[0], P.soft[1]);
     const rate = P.loose + (1 - P.loose) * firm;
-    const alpha = P.alpha * (P.looseAlpha + (1 - P.looseAlpha) * firm);
+    const alpha = P.alpha * (P.looseAlpha + (1 - P.looseAlpha) * firm) * (P.slowAlpha + (1 - P.slowAlpha) * pace);
+    const scale = P.slowSize + (1 - P.slowSize) * pace;
     const n = this.take(_plumeKey(car), P.perMetre * speed * dt * pace * rate);
     if (n === 0) return;
     this.carDust.plume(car, n);
@@ -1154,7 +1282,7 @@ export class Juice implements CarEvents {
       _v.x += (Math.random() - 0.5) * 2 * P.spread;
       _v.z += (Math.random() - 0.5) * 2 * P.spread;
       _v.y += between(P.up);
-      this.dust.emit({ position: _p, velocity: _v, size: between(P.size), grow: between(P.grow), life: between(P.life), color: _plumeTint, alpha });
+      this.dust.emit({ position: _p, velocity: _v, size: between(P.size) * scale, grow: between(P.grow) * scale, life: between(P.life), color: _plumeTint, alpha });
     }
   }
 
