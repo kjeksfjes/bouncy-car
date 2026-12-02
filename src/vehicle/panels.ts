@@ -117,11 +117,12 @@ export class HingedPanels {
   /**
    * Places panel meshes between their last two physics poses. Must use the same `alpha`
    * as the car body: a raw physics pose against an interpolated car jumps by up to a
-   * whole step's travel every frame, which reads as fast vibration at speed.
+   * whole step's travel every frame, which reads as fast vibration at speed. `sink` is the
+   * car's drawn sink into sand or snow, so the panels sit where the drawn body does.
    */
-  sync(alpha: number): void {
+  sync(alpha: number, sink: THREE.Vector3): void {
     for (const p of this.panels) {
-      p.piece.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha);
+      p.piece.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha).add(sink);
       p.piece.mesh.quaternion.slerpQuaternions(p.prevQuat, p.currQuat, alpha);
     }
   }

@@ -1304,8 +1304,10 @@ export class Car {
     root.position.lerpVectors(this.prevPos, this.currPos, alpha);
     root.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);
     // Sunk into sand, along the car's up (drawn only: the physics rides on top).
+    // Hanging panels are drawn sunk with it, or an open bonnet floats above the bay.
     const sink = THREE.MathUtils.lerp(this.prevSink, this.sink, alpha);
-    if (sink > 0) root.position.addScaledVector(_sinkDir.set(0, 1, 0).applyQuaternion(root.quaternion), -sink);
+    _sinkDir.set(0, 1, 0).applyQuaternion(root.quaternion).multiplyScalar(-sink);
+    root.position.add(_sinkDir);
     // Springs and steering are drawn between steps too, as the body is: in slow motion a step
     // lasts several frames, and drawing the latest step's would jerk from one to the next.
     const steer = THREE.MathUtils.lerp(this.prevSteer, this.steer, alpha);
@@ -1317,7 +1319,7 @@ export class Car {
     }
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
-    this.panels.sync(alpha);
+    this.panels.sync(alpha, _sinkDir);
     this.leak(frameDt);
     this.lights.update(frameDt);
     this.emitEngineSmoke(frameDt);
