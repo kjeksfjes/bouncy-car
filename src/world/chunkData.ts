@@ -28,6 +28,8 @@ export interface ChunkData {
   ground: Float32Array;
   /** Each grid triangle's sand ripples (see Biome.ripples). */
   ripple: Float32Array;
+  /** Each grid triangle's sastrugi (see TerrainField.sastrugi). */
+  sastrugi: Float32Array;
   /** How much of the ripples each grid point keeps for the sand's softness (see rippleFirmness); NaN where no rippled triangle needs it. */
   firmness: Float32Array;
 }
@@ -52,7 +54,7 @@ export type FarTileReply = { type: 'tile'; version: number; data: FarTileData };
 /** The buffers of a chunk's data, to hand across to or from a worker without copying. */
 export function chunkBuffers(d: ChunkData): ArrayBuffer[] {
   const e = d.env;
-  return [e.heights, e.slope, e.curvature, e.moisture, e.exposure, e.elevation, e.cliff, e.knoll, e.floor, d.splits, d.ground, d.ripple, d.firmness].map(
+  return [e.heights, e.slope, e.curvature, e.moisture, e.exposure, e.elevation, e.cliff, e.knoll, e.floor, d.splits, d.ground, d.ripple, d.sastrugi, d.firmness].map(
     (a) => a.buffer as ArrayBuffer,
   );
 }
@@ -88,6 +90,7 @@ export function chunkData(field: TerrainField, cx: number, cz: number): ChunkDat
   const triangles = CHUNK_RES * CHUNK_RES * 2;
   const ground = new Float32Array(triangles * 3);
   const ripple = new Float32Array(triangles);
+  const sastrugi = new Float32Array(triangles);
   const firmness = new Float32Array(n * n).fill(NaN);
   const point = (k: number, out: THREE.Vector3) => out.set(x0 + (k % n) * step, h[k], z0 + Math.floor(k / n) * step);
   for (let t = 0; t < triangles; t++) {
@@ -105,13 +108,14 @@ export function chunkData(field: TerrainField, cx: number, cz: number): ChunkDat
     _colour.toArray(ground, t * 3);
     const r = field.biome.ripples(mx, mz, _n, _env);
     ripple[t] = r;
+    if (r <= 0) sastrugi[t] = field.sastrugi(mx, mz, _n, _env);
     if (r > 0) {
       for (const k of [ia, ib, ic]) {
         if (Number.isNaN(firmness[k])) firmness[k] = rippleFirmness(field.sandSoftness(x0 + (k % n) * step, z0 + Math.floor(k / n) * step));
       }
     }
   }
-  return { cx, cz, env, splits, ground, ripple, firmness };
+  return { cx, cz, env, splits, ground, ripple, sastrugi, firmness };
 }
 
 /** A grid triangle's corners (grid point indices, counter-clockwise from above): triangle t is cell t >> 1's first or second. */

@@ -1,4 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
+import { MOUNTAIN_ZONE } from './mountain';
 import { hash2, smoothstep } from './noise';
 
 type Kind = 'drop' | 'kicker' | 'valley' | 'hill';
@@ -93,6 +94,36 @@ const FEATURES = {
   waveScale: 220,
 };
 
+/**
+ * Cliff bands: on the snowy mountain (slots ending by MOUNTAIN_ZONE.gone), the set pieces are
+ * bands of rock across the slope instead, dropping the same height all the way across but not in
+ * the same way: mostly a short, near-vertical rock face (`cliffSlope` of extra gradient at its
+ * steepest: ≈ 63° with the mountain's slope, past where rock shows through the snow); in gaps, a
+ * long ramp (`gapSlope`: ≈ 37°) to drive down; and in couloirs, a narrow chute cut back up into
+ * the band (`cut` m above its top), between rock walls. Below a cliff the ground is a hollow, where
+ * the snow lies deep. Feel values.
+ */
+const BANDS = {
+  chance: 0.9,
+  drop: [15, 32] as const,
+  cliffSlope: 1.6,
+  gapSlope: 0.3,
+  /** Kept this far (m) from the slot's ends: covers the line's wiggle (FEATURES.waveAmp) with room to spare. */
+  margin: 40,
+  /** Gaps where noise at `gapScale` m across passes `gap[0]` (a ramp by `gap[1]`). */
+  gapScale: 300,
+  gap: [0, 0.6] as const,
+  /**
+   * One couloir per `couloirCell` m across, with this chance: `width` m wide, its walls `wall` m
+   * across, cut up to `cut` m above the band's top up its middle.
+   */
+  couloirCell: 160,
+  couloirChance: 0.5,
+  width: [14, 26] as const,
+  wall: 5,
+  cut: [50, 80] as const,
+};
+
 /** Slots beyond this (≈ 3800–4500 km downhill) are treated as a bug, not terrain. */
 const MAX_SLOT = 10_000;
 
@@ -115,6 +146,8 @@ interface Feature {
   /** Valleys (negative) and hills (positive): height at the middle, and half width. */
   bell: number;
   halfWidth: number;
+  /** A cliff band (see BANDS): its drop's length in gaps (`length` is the cliff's); null for any other feature. */
+  band: { gapLength: number } | null;
 }
 
 /** A spot's height offsets from the descent features, by kind (see DescentFeatures.parts). */
@@ -163,6 +196,10 @@ export class DescentFeatures {
     if (!f) return out;
 
     const zs = f.z + F.waveAmp * this.wave(x / F.waveScale, k * 7.31);
+    if (f.band) {
+      out.drop -= f.drop * this.bandAt(f, k, x, z, zs);
+      return out;
+    }
     if (f.drop > 0) out.drop -= f.drop * smoothstep(0, 1, (zs - z) / f.length);
     if (f.lip > 0 && f.hump) {
       // Smooth hump around the drop's top; its back side runs into the drop.
@@ -190,8 +227,8 @@ export class DescentFeatures {
     for (let j = Math.max(0, k - 1); j <= k + 1; j++) {
       const f = this.feature(j);
       if (!f) continue;
-      const up = f.bell !== 0 ? f.halfWidth : f.lipUp + f.lipDown;
-      const down = f.bell !== 0 ? f.halfWidth : f.length;
+      const up = f.bell !== 0 ? f.halfWidth : f.band ? BANDS.cut[1] : f.lipUp + f.lipDown;
+      const down = f.bell !== 0 ? f.halfWidth : f.band ? f.band.gapLength : f.length;
       if (z < f.z + up + FEATURES.waveAmp + margin && z > f.z - down - FEATURES.waveAmp - margin) return false;
     }
     return true;
@@ -206,11 +243,13 @@ export class DescentFeatures {
     f = null;
     if ((k + 1) * this.slot > this.until) {
       // Past the last slot allowed: none.
+    } else if (k >= FEATURES.firstSlot && (k + 1) * this.slot <= MOUNTAIN_ZONE.gone) {
+      f = this.bandFeature(k);
     } else if (this.preset === 'classic') {
       f = this.classicFeature(k, r);
     } else if (k >= F.firstSlot && r(0) < F.chance) {
       const kind = pick(F.weights, r(1));
-      const base: Feature = { kind, z: 0, drop: 0, length: 1, lip: 0, hump: false, lipUp: 1, lipDown: 1, lipPower: 1, bell: 0, halfWidth: 1 };
+      const base: Feature = { kind, z: 0, drop: 0, length: 1, lip: 0, hump: false, lipUp: 1, lipDown: 1, lipPower: 1, bell: 0, halfWidth: 1, band: null };
       // How far the feature reaches uphill and downhill of its anchor.
       let up = 0;
       let down = 0;
@@ -263,7 +302,67 @@ export class DescentFeatures {
       lipPower: 1,
       bell: 0,
       halfWidth: 1,
+      band: null,
     };
+  }
+
+  /** A cliff band (see BANDS) in slot k, on the snowy mountain, or none. */
+  private bandFeature(k: number): Feature | null {
+    const B = BANDS;
+    const r = (i: number) => hash2(k, i, this.seed + 131);
+    if (r(0) >= B.chance) return null;
+    const drop = B.drop[0] + r(1) * (B.drop[1] - B.drop[0]);
+    const length = (1.5 * drop) / B.cliffSlope;
+    const gapLength = (1.5 * drop) / B.gapSlope;
+    const room = this.slot - 2 * B.margin - B.cut[1] - gapLength - 2 * FEATURES.waveAmp;
+    return {
+      kind: 'drop',
+      z: -k * this.slot - B.margin - FEATURES.waveAmp - B.cut[1] - r(2) * Math.max(0, room),
+      drop,
+      length,
+      lip: 0,
+      hump: false,
+      lipUp: 1,
+      lipDown: 1,
+      lipPower: 1,
+      bell: 0,
+      halfWidth: 1,
+      band: { gapLength },
+    };
+  }
+
+  /**
+   * How far down a cliff band in slot k is at (x, z), 0 above it .. 1 below, its line at `zs`: the
+   * cliff's, the gap's ramp's and the couloir's chute's profiles, blended across by how much of each
+   * is here (blending heights, not lengths, so a buttress tapers over the whole blend).
+   */
+  private bandAt(f: Feature, k: number, x: number, z: number, zs: number): number {
+    const B = BANDS;
+    const gap = smoothstep(B.gap[0], B.gap[1], this.wave(x / B.gapScale + 113.3, k * 5.17));
+    let couloir = 0;
+    let cut = 0;
+    const i0 = Math.floor(x / B.couloirCell);
+    for (let i = i0 - 1; i <= i0 + 1; i++) {
+      const h = (n: number) => hash2(k * 31 + n, i, this.seed + 133);
+      if (h(0) >= B.couloirChance) continue;
+      const half = (B.width[0] + h(1) * (B.width[1] - B.width[0])) / 2;
+      const centre = (i + 0.5 + (h(2) - 0.5) * 0.6) * B.couloirCell;
+      // Cut deepest up its middle, the head rounded: a chute narrowing up into the band.
+      const across = Math.abs(x - centre) / (half + B.wall);
+      if (across >= 1) continue;
+      const inside = smoothstep(1, half / (half + B.wall), across);
+      const depth = (B.cut[0] + h(3) * (B.cut[1] - B.cut[0])) * (1 - across * across);
+      if (depth * inside > cut * couloir) {
+        couloir = inside;
+        cut = depth;
+      }
+    }
+    const cliff = smoothstep(0, 1, (zs - z) / f.length);
+    const ramp = smoothstep(0, 1, (zs - z) / f.band!.gapLength);
+    const open = cliff + (ramp - cliff) * gap;
+    if (couloir <= 0) return open;
+    const chute = smoothstep(0, 1, (zs + cut - z) / (cut + f.length));
+    return open + (chute - open) * couloir;
   }
 
   private cumulativeDrop(k: number): number {

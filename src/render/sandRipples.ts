@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DESERT_WIND } from '../world/biome';
 import { addSandStreamers } from './sandStreamers';
+import { addSastrugi } from './sastrugi';
 import { addStormFront } from './stormFront';
 import { MOUNTAIN_SLOPE } from '../world/terrainField';
 
@@ -179,6 +180,8 @@ if (vRipple > 0.001) {
       );
     // Sand skimming along in a sandstorm's wind (see sandStreamers).
     addSandStreamers(shader);
+    // Wind-carved fins on scoured snow (see sastrugi).
+    addSastrugi(shader);
     // A sandstorm's front darkens the ground at its foot (see stormFront).
     addStormFront(shader);
   };

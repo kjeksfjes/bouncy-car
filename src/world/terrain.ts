@@ -396,6 +396,7 @@ export class Terrain {
     const positions = new Float32Array(indices.length * 3);
     const colors = new Float32Array(indices.length * 3);
     const ripples = new Float32Array(indices.length);
+    const sastrugis = new Float32Array(indices.length);
     const sands = new Float32Array(indices.length);
     const va = new THREE.Vector3();
     const vb = new THREE.Vector3();
@@ -405,6 +406,7 @@ export class Terrain {
     const ground = new THREE.Color();
     let groundOf = -1;
     let ripple = 0;
+    let sastrugi = 0;
     // How much of the ripples each vertex keeps for the sand's softness there (NaN: not yet known),
     // per vertex so the ripples fade smoothly across faces.
     // The grid points' come with the data; the finer points round a hollow are worked out here.
@@ -428,10 +430,12 @@ export class Terrain {
           faceEnvironment(env, ia, ib, ic, _env);
           inspectColour(this.field, this.inspectMode, va, vb, vc, normal, _env, ground);
           ripple = 0;
+          sastrugi = 0;
         } else {
           // Its colour and ripples, from the data (see chunkData).
           ground.fromArray(data.ground, t * 3);
           ripple = data.ripple[t];
+          sastrugi = data.sastrugi[t];
         }
       }
       col.copy(ground);
@@ -463,12 +467,15 @@ export class Terrain {
       // A hollow's sides have no ripples.
       if (hollow || ripple <= 0) ripples[f] = ripples[f + 1] = ripples[f + 2] = 0;
       else for (let k = 0; k < 3; k++) ripples[f + k] = ripple * firmAt(indices[f + k]);
+      // Nor sastrugi: the car has broken the crust there.
+      sastrugis[f] = sastrugis[f + 1] = sastrugis[f + 2] = hollow ? 0 : sastrugi;
     }
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('ripple', new THREE.BufferAttribute(ripples, 1));
+    geometry.setAttribute('sastrugi', new THREE.BufferAttribute(sastrugis, 1));
     geometry.setAttribute('sand', new THREE.BufferAttribute(sands, 1));
     geometry.computeVertexNormals();
     geometry.computeBoundingSphere();

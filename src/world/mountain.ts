@@ -59,11 +59,21 @@ const BOWLS = {
   runOut: 1.6,
   /** The floor (for the environment: sheltered, gathering snow) is inside this share of the radius. */
   floor: 0.45,
+  /**
+   * Cornices: on a ridge, the wind builds a lip of snow out over the lee bowl. A heightfield can't
+   * overhang, so it is a raised lip instead, `height` m (per bowl, between these) over the ridge,
+   * just over the crest: it rises over the lee wall's first `out` m of fall (in height below the
+   * ridge), holding the ridge's height as the wall falls away beneath it, then breaks off into the
+   * bowl over the next `in` m. They come and go along the ridge: strength from noise at `scale` m,
+   * past `from` (full by `to`). A neighbouring bowl less than `neighbour` m deep here counts as
+   * plain ridge top.
+   */
+  cornice: { height: [1.5, 3] as const, out: 4, in: 6, scale: 90, from: -0.2, to: 0.3, neighbour: 2 },
 };
 
 /** What a bowl leaves at a spot (see Bowls.sample). */
 export interface BowlSpot {
-  /** How far (m) the ground lies below the ridges. */
+  /** How far (m) the ground lies below the ridges (negative up on a cornice). */
   below: number;
   /** Position up the deepest bowl's wall: < 0 on its floor, 0..1 up the wall, ≥ 1 on the rim. */
   flank: number;
@@ -84,6 +94,8 @@ interface Bowl {
   head: number;
   tail: number;
   depth: number;
+  /** The cornice's height (m). */
+  cornice: number;
 }
 
 const _none: BowlSpot = { below: 0, flank: Infinity, fromLine: Infinity, depth: 0, ridgeGap: Infinity };
@@ -130,6 +142,11 @@ export class Mountain {
     const d = -z + this.warp(wx + 31.4, wz - 17.2) * B.warp;
     let deepest = 0;
     let second = 0;
+    // Which way (−1 lee .. 1 windward, see below) the deepest two bowls' walls face here, and the
+    // deepest's cornice; plain ridge top counts as windward.
+    let deepSide = 1;
+    let secondSide = 1;
+    let deepLip = 0;
     // A bowl reaches up to rowJitter above its row's top, and length[1] × row below it.
     const r0 = Math.floor((d - B.start) / B.row);
     for (let r = r0 - 1; r <= r0 + 1; r++) {
@@ -152,18 +169,41 @@ export class Mountain {
         const sink = b.depth * (1 - Math.pow(rad, p));
         if (sink > deepest) {
           second = deepest;
+          secondSide = deepSide;
           deepest = sink;
+          deepSide = side;
+          deepLip = b.cornice;
           spot.flank = (rad - B.floor) / (1 - B.floor);
           spot.fromLine = rad * b.half;
           spot.depth = b.depth;
         } else if (sink > second) {
           second = sink;
+          secondSide = side;
         }
       }
     }
-    spot.below = deepest;
+    // A neighbour only just below the ridge is as good as plain ridge top (windward), so the
+    // cornice doesn't switch as its rim passes.
+    const other = 1 + (secondSide - 1) * smoothstep(0, BOWLS.cornice.neighbour, second);
+    const lip = this.cornice(x, z, deepest - second, deepSide, other, deepLip);
+    spot.below = deepest - lip;
     spot.ridgeGap = deepest - second;
-    return deepest;
+    return deepest - lip;
+  }
+
+  /**
+   * The cornice's height (m) over the ground at a spot (see BOWLS.cornice): on the deepest bowl's
+   * wall there, `into` m below the ridge with the next-deepest bowl (or plain ridge top), if that
+   * wall faces downwind (`side` < 0) and the other way faces into the wind (`other` > 0).
+   */
+  private cornice(x: number, z: number, into: number, side: number, other: number, height: number): number {
+    const C = BOWLS.cornice;
+    if (side >= 0 || into >= C.out + C.in) return 0;
+    const facing = side * side * smoothstep(0, 0.3, other);
+    if (facing <= 0) return 0;
+    // It rises over the wall's first `out` m of fall, cancelling it, and breaks off over the next `in` m.
+    const lip = into <= C.out ? into + height * smoothstep(0, C.out, into) : (into + height) * smoothstep(C.out + C.in, C.out, into);
+    return lip * facing * smoothstep(C.from, C.to, this.warp(x / C.scale - 71.3, z / C.scale + 5.9));
   }
 
   private bowl(r: number, c: number): Bowl {
@@ -183,6 +223,7 @@ export class Mountain {
       head: length * deepest,
       tail: length * (1 - deepest),
       depth: between(B.depth, 1),
+      cornice: between(B.cornice.height, 6),
     };
     if (this.bowls.size > 10_000) this.bowls.clear();
     this.bowls.set(key, b);

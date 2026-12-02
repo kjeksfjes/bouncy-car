@@ -124,6 +124,12 @@ const TREES = {
   suitabilityShift: 0.3,
 };
 
+/**
+ * Where sastrugi show (see TerrainField.sastrugi): on faces whose snow is this much wind-scoured
+ * (a share of the snow's kinds: plain snow facing the wind comes out at ≈0.6). Feel values.
+ */
+const SASTRUGI = { scoured: [0.2, 0.5] as const };
+
 /** See TerrainField.surface. */
 export interface SurfaceLayers {
   moguls: number;
@@ -352,13 +358,30 @@ export class TerrainField {
    * the trees standing there; null where there's no snow. Shared result, overwritten on the next call.
    */
   snowPack(x: number, z: number): Readonly<SnowPack> | null {
-    const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
-    const env = this.environment.at(x, z, _hardEnv);
+    return this.snowPackOn(x, z, this.normal(x, z, _hardNormal, MESH_SLOPE), this.environment.at(x, z, _hardEnv));
+  }
+
+  /** How the snow lies at (x, z) on ground with this normal and environment (see snowPack). */
+  private snowPackOn(x: number, z: number, n: THREE.Vector3, env: EnvSample): Readonly<SnowPack> | null {
     if (this.biome.snowCover(x, z, n, env) <= 0) return null;
     const shelter = Math.min(1, this.treeStand(x, z, env, _snowStand).chance / TREES.maxChance);
     // Faces count as turned to or from the wind against the plain slope here, steeper at the top.
     const slope = MOUNTAIN_SLOPE + this.mountain.extraSlope(z);
     return this.biome.snowPack(x, z, n, env, shelter, _plainLean.set(0, -slope / Math.hypot(1, slope)));
+  }
+
+  /**
+   * How much of a terrain face at (x, z), with this normal and environment, takes sastrugi (0..1):
+   * wind-scoured snow (past SASTRUGI.scoured[0] of it, fully by [1]) up on the snowy mountain
+   * (see Mountain.share), not its rock faces. See render/sastrugi.
+   */
+  sastrugi(x: number, z: number, n: THREE.Vector3, env: EnvSample): number {
+    const top = this.mountain.share(z);
+    if (top <= 0) return 0;
+    const pack = this.snowPackOn(x, z, n, env);
+    if (!pack) return 0;
+    const S = SASTRUGI;
+    return top * smoothstep(S.scoured[0], S.scoured[1], pack.scoured) * (1 - this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env)));
   }
 
   /**
