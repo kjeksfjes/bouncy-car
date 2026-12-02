@@ -560,6 +560,7 @@ export class Game {
     this.debris.update(gt, pos, this.view, alpha);
     this.cacti.update(gt);
     this.deadTrees.update(gt);
+    this.terrain.poles.update(gt, this.world, this.allCars.map((car) => car.body));
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);

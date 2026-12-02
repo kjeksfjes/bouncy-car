@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { StandingTree } from './props';
 
+/** Anything drawn as an instance that can sway: a standing tree, a marker pole. */
+export type SwayInstance = Pick<StandingTree, 'mesh' | 'index' | 'matrix'>;
+
 /**
  * How a standing tree gives to a knock (see Sways): it leans away (`kick` × the speed the knock
  * would give its trunk, over half its height, in rad/s; at most `max` rad) and springs back
@@ -15,7 +18,7 @@ export interface SwaySpring {
 
 /** A tree leaning from a knock and springing back: its lean toward x and z (rad) and how fast it changes. */
 interface Swaying {
-  standing: StandingTree;
+  standing: SwayInstance;
   lean: THREE.Vector2;
   rate: THREE.Vector2;
 }
@@ -27,18 +30,18 @@ const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 
-/** Standing trees (drawn as instances: see StandingTree) leaning from knocks and springing back upright (see SwaySpring). */
+/** Standing trees and poles (drawn as instances: see SwayInstance) leaning from knocks and springing back upright (see SwaySpring). */
 export class Sways {
   private readonly swaying = new Map<number, Swaying>();
 
   /** @param stillStanding the tree standing by trunk collider `key` now, if its chunk is still loaded and it hasn't broken */
   constructor(
     private readonly spring: SwaySpring,
-    private readonly stillStanding: (key: number) => StandingTree | undefined,
+    private readonly stillStanding: (key: number) => SwayInstance | undefined,
   ) {}
 
   /** A knock on `standing` (its trunk collider `key`, `height` m tall) toward `dir`, closing on it at `speed` m/s: it gives. */
-  give(key: number, standing: StandingTree, dir: THREE.Vector3, speed: number, height: number): void {
+  give(key: number, standing: SwayInstance, dir: THREE.Vector3, speed: number, height: number): void {
     const kick = (this.spring.kick * speed) / (height / 2);
     let sw = this.swaying.get(key);
     if (!sw) this.swaying.set(key, (sw = { standing, lean: new THREE.Vector2(), rate: new THREE.Vector2() }));
@@ -70,7 +73,7 @@ export class Sways {
 }
 
 /** Draws `standing` leaning by `lean` (rad toward x and z), pivoting at its foot. */
-function pose(standing: StandingTree, lean: THREE.Vector2): void {
+function pose(standing: SwayInstance, lean: THREE.Vector2): void {
   standing.matrix.decompose(_p, _yaw, _s);
   const angle = lean.length();
   if (angle > 1e-6) {

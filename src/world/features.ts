@@ -150,6 +150,19 @@ interface Feature {
   band: { gapLength: number } | null;
 }
 
+/** A cliff band (see DescentFeatures.bandsBetween). */
+export interface CliffBand {
+  slot: number;
+  /** How far (m) its gaps' ramps run down the slope. */
+  gapLength: number;
+  /** The descent z its drop starts at, at x. */
+  line(x: number): number;
+  /** How much of it is a gap at x: 0 cliff .. 1 ramp. */
+  gap(x: number): number;
+  /** How far into a couloir x is, across: 0 outside .. 1 between its walls. */
+  couloir(x: number): number;
+}
+
 /** A spot's height offsets from the descent features, by kind (see DescentFeatures.parts). */
 export interface FeatureParts {
   drop: number;
@@ -158,6 +171,7 @@ export interface FeatureParts {
 }
 
 const _parts: FeatureParts = { drop: 0, lip: 0, bell: 0 };
+const _couloir = { couloir: 0, cut: 0 };
 
 /** Height offsets from descent features. Deterministic per seed. */
 export class DescentFeatures {
@@ -216,6 +230,63 @@ export class DescentFeatures {
       if (Math.abs(u) < 1) out.bell = f.bell * Math.cos((u * Math.PI) / 2) ** 2;
     }
     return out;
+  }
+
+  /**
+   * The cliff bands (see BANDS) whose line or ramps reach between descents zTop and zBottom (zTop >
+   * zBottom), each with how its line runs and how much of it is a gap (0 cliff .. 1 ramp) across x.
+   */
+  bandsBetween(zTop: number, zBottom: number): CliffBand[] {
+    const out: CliffBand[] = [];
+    const k0 = Math.max(0, Math.floor(-zTop / this.slot) - 1);
+    const k1 = Math.floor(-zBottom / this.slot) + 1;
+    for (let k = k0; k <= k1; k++) {
+      const f = this.feature(k);
+      if (!f?.band) continue;
+      const reach = FEATURES.waveAmp + f.band.gapLength;
+      if (f.z - reach > zTop || f.z + FEATURES.waveAmp < zBottom - reach) continue;
+      out.push({
+        slot: k,
+        gapLength: f.band.gapLength,
+        line: (x) => f.z + FEATURES.waveAmp * this.wave(x / FEATURES.waveScale, k * 7.31),
+        gap: (x) => this.gapAt(k, x),
+        couloir: (x) => this.couloirAt(k, x).couloir,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * The couloir cutting into cliff band k at x, if any (see BANDS): how much of the way into it
+   * across (0 outside .. 1 between its walls) and how far (m) it cuts up into the band there.
+   */
+  private couloirAt(k: number, x: number): { couloir: number; cut: number } {
+    const B = BANDS;
+    const out = _couloir;
+    out.couloir = 0;
+    out.cut = 0;
+    const i0 = Math.floor(x / B.couloirCell);
+    for (let i = i0 - 1; i <= i0 + 1; i++) {
+      const h = (n: number) => hash2(k * 31 + n, i, this.seed + 133);
+      if (h(0) >= B.couloirChance) continue;
+      const half = (B.width[0] + h(1) * (B.width[1] - B.width[0])) / 2;
+      const centre = (i + 0.5 + (h(2) - 0.5) * 0.6) * B.couloirCell;
+      // Cut deepest up its middle, the head rounded: a chute narrowing up into the band.
+      const across = Math.abs(x - centre) / (half + B.wall);
+      if (across >= 1) continue;
+      const inside = smoothstep(1, half / (half + B.wall), across);
+      const depth = (B.cut[0] + h(3) * (B.cut[1] - B.cut[0])) * (1 - across * across);
+      if (depth * inside > out.cut * out.couloir) {
+        out.couloir = inside;
+        out.cut = depth;
+      }
+    }
+    return out;
+  }
+
+  /** How much of cliff band k is a gap at x (0 cliff .. 1 ramp: see BANDS). */
+  private gapAt(k: number, x: number): number {
+    return smoothstep(BANDS.gap[0], BANDS.gap[1], this.wave(x / BANDS.gapScale + 113.3, k * 5.17));
   }
 
   /**
@@ -337,26 +408,8 @@ export class DescentFeatures {
    * is here (blending heights, not lengths, so a buttress tapers over the whole blend).
    */
   private bandAt(f: Feature, k: number, x: number, z: number, zs: number): number {
-    const B = BANDS;
-    const gap = smoothstep(B.gap[0], B.gap[1], this.wave(x / B.gapScale + 113.3, k * 5.17));
-    let couloir = 0;
-    let cut = 0;
-    const i0 = Math.floor(x / B.couloirCell);
-    for (let i = i0 - 1; i <= i0 + 1; i++) {
-      const h = (n: number) => hash2(k * 31 + n, i, this.seed + 133);
-      if (h(0) >= B.couloirChance) continue;
-      const half = (B.width[0] + h(1) * (B.width[1] - B.width[0])) / 2;
-      const centre = (i + 0.5 + (h(2) - 0.5) * 0.6) * B.couloirCell;
-      // Cut deepest up its middle, the head rounded: a chute narrowing up into the band.
-      const across = Math.abs(x - centre) / (half + B.wall);
-      if (across >= 1) continue;
-      const inside = smoothstep(1, half / (half + B.wall), across);
-      const depth = (B.cut[0] + h(3) * (B.cut[1] - B.cut[0])) * (1 - across * across);
-      if (depth * inside > cut * couloir) {
-        couloir = inside;
-        cut = depth;
-      }
-    }
+    const gap = this.gapAt(k, x);
+    const { couloir, cut } = this.couloirAt(k, x);
     const cliff = smoothstep(0, 1, (zs - z) / f.length);
     const ramp = smoothstep(0, 1, (zs - z) / f.band!.gapLength);
     const open = cliff + (ramp - cliff) * gap;

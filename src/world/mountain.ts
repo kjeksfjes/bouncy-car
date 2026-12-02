@@ -85,7 +85,14 @@ export interface BowlSpot {
   ridgeGap: number;
 }
 
-interface Bowl {
+/**
+ * A bowl, laid out as its sampler sees the ground: the ground is read through a warp (see
+ * BOWLS.warp), so in the world it lies up to that far off.
+ */
+export interface Bowl {
+  /** Its row down the slope and column across, which name it. */
+  row: number;
+  column: number;
   /** The deepest point. */
   x: number;
   d: number;
@@ -206,6 +213,25 @@ export class Mountain {
     return lip * facing * smoothstep(C.from, C.to, this.warp(x / C.scale - 71.3, z / C.scale + 5.9));
   }
 
+  /**
+   * The bowls whose deepest points lie between x0 and x1 across and descent d0 and d1 (m downhill),
+   * in the bowls' own layout (see Bowl).
+   */
+  bowlsAround(x0: number, x1: number, d0: number, d1: number): Bowl[] {
+    const B = BOWLS;
+    const out: Bowl[] = [];
+    const r0 = Math.max(0, Math.floor((d0 - B.start - B.row) / B.row));
+    const r1 = Math.floor((d1 - B.start) / B.row) + 1;
+    for (let r = r0; r <= r1; r++) {
+      const shift = (r & 1) * 0.5;
+      for (let c = Math.floor(x0 / B.spacing - shift) - 1; c <= Math.floor(x1 / B.spacing - shift) + 1; c++) {
+        const b = this.bowl(r, c);
+        if (b.x >= x0 && b.x < x1 && b.d >= d0 && b.d < d1) out.push(b);
+      }
+    }
+    return out;
+  }
+
   private bowl(r: number, c: number): Bowl {
     const B = BOWLS;
     const key = r * 100_003 + c;
@@ -217,6 +243,8 @@ export class Mountain {
     const length = B.row * between(B.length, 3);
     const deepest = between(B.deepest, 4);
     b = {
+      row: r,
+      column: c,
       x: (c + 0.5 + (r & 1) * 0.5 + (h(0) * 2 - 1) * B.jitter) * B.spacing,
       d: top + length * deepest,
       half: B.spacing * between(B.halfWidth, 5),

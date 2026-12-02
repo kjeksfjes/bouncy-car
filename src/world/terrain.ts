@@ -8,6 +8,7 @@ import { hash2 } from './noise';
 import { inspectColour, type InspectMode } from './inspect';
 import { DetailScatter, type Rock, type RockLayout, type RockShape } from './details';
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
+import { MarkerPoles } from './markerPoles';
 import { PropScatter, type ChunkProps } from './props';
 import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
@@ -42,6 +43,8 @@ export class Terrain {
   });
   /** The trees on the loaded chunks (the standing cacti among them: see CactusBreaks). */
   readonly props: PropScatter;
+  /** The marker poles at the cliff bands' gaps (see MarkerPoles). */
+  readonly poles: MarkerPoles;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
   private inspectMode: InspectMode | null = null;
@@ -70,6 +73,7 @@ export class Terrain {
   ) {
     addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
+    this.poles = new MarkerPoles(field);
     this.details = new DetailScatter(field, trees, rocks, world);
     this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE, {
       ask: (tx, tz) => {
@@ -492,11 +496,13 @@ export class Terrain {
 
     const trees = this.props.populate(x0, z0, CHUNK_SIZE, env, body);
     const details = this.details.populate(x0, z0, CHUNK_SIZE, step, env, body);
+    const poles = this.poles.populate(x0, z0, CHUNK_SIZE);
     const props: ChunkProps = {
-      objects: [...trees.objects, ...details.objects],
+      objects: [...trees.objects, ...details.objects, ...poles.objects],
       dispose: () => {
         trees.dispose();
         details.dispose();
+        poles.dispose();
       },
     };
     props.objects.forEach((o) => this.scene.add(o));
