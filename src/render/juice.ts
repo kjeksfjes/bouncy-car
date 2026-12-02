@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
 import type { Car, CarEvents, ContactSurface, Grind, GroundTouch } from '../vehicle/car';
+import { SNOW_KINDS, type SnowKind, type SnowPack } from '../world/biome';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
 import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
@@ -8,7 +9,7 @@ import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
-import { BODY_MARKS, GroundScars, SAND_SPLATS, SAND_TRACKS, type SplatShape } from './groundScars';
+import { BODY_MARKS, GroundScars, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
@@ -318,6 +319,26 @@ const JUICE = {
   trackDrift: [0.75, 1.5] as const,
   trackHold: 0.3,
   /**
+   * Ruts in snow (see SNOW_TRACKS), `snowTrack` m wide (the tyre's own): as deep as the tyre sinks
+   * in there (the car's tire.snow, as the car itself is drawn), pressed by its load as the sand
+   * tracks are (trackLoad) up to `deepest` × that, and at least `print` m (a print on packed
+   * snow). None where `iceFrom` of the snow is ice. How clearly the tread prints (`tread`) and how
+   * broken the edges are (`ragged`), by the kinds of snow (each weighed by its share). The body
+   * dragging through snow ploughs a rut as deep as `bodyDepth` × the snow's depth (at most `bodyMax`
+   * m), without a print; a hit presses a dent `dentTint` blue in its shade.
+   */
+  snowTrack: 0.42,
+  snowRut: {
+    deepest: 1.3,
+    print: 0.012,
+    iceFrom: 0.5,
+    tread: { powder: 0.35, loaded: 0.7, crust: 0.6, scoured: 1, ice: 0.3, slush: 0.25 } satisfies Record<SnowKind, number>,
+    ragged: { powder: 0.12, loaded: 0.06, crust: 0.3, scoured: 0.02, ice: 0, slush: 0.04 } satisfies Record<SnowKind, number>,
+    bodyDepth: 0.5,
+    bodyMax: 0.4,
+    dentTint: new THREE.Color(0.86, 0.92, 1),
+  },
+  /**
    * The body in sand (see BODY_MARKS). Sliding, each of its boxes touching the ground smears a mark
    * as wide as it touches across the way it slides (`width`, plus `pad` m: the sand it pushes
    * aside), its middle and width eased over `ease` s (the touching corners come and go as the car
@@ -409,6 +430,7 @@ const _out = new THREE.Vector3();
 const _slide = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
 const _smearAt = new THREE.Vector3();
+const _rut: SnowRut = { depth: 0, tread: 0, ragged: 0, wet: 0 };
 const _dentAlong = new THREE.Vector3();
 const WHITE = new THREE.Color(1, 1, 1);
 const _light = new THREE.Color();
@@ -565,6 +587,8 @@ export class Juice implements CarEvents {
   private readonly splats: GroundScars;
   /** Smears and dents the car's body leaves in sand (see JUICE.bodyMarks). */
   private readonly marks: GroundScars;
+  /** Ruts in snow, the tyres' and the body's (see JUICE.snowRut). */
+  private readonly snowTracks: GroundScars;
   /** Each body box's smear under way: its eased middle and width (see JUICE.bodyMarks.ease). */
   private readonly smears = new WeakMap<object, { at: THREE.Vector3; width: number }>();
   /** Thrown sand still in the air: where and when it lands, and the splat it leaves (see settleSand). */
@@ -605,6 +629,12 @@ export class Juice implements CarEvents {
       surfaceHeight,
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       SAND_SPLATS,
+    );
+    this.snowTracks = new GroundScars(
+      scene,
+      surfaceHeight,
+      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      SNOW_TRACKS,
     );
     this.marks = new GroundScars(
       scene,
@@ -719,6 +749,7 @@ export class Juice implements CarEvents {
     this.scars.update();
     this.tracks.update();
     this.marks.update();
+    this.snowTracks.update();
     this.laySplats();
     this.splats.update();
     this.snow.update(dt, halfHeight);
@@ -974,6 +1005,11 @@ export class Juice implements CarEvents {
       this.trackLoad.set(tyre, load);
       const pressed = THREE.MathUtils.clamp(load, J.trackLoad[0], J.trackLoad[1]);
       this.tracks.streak(tyre, tyre.contact, car.velocity, J.sandTrack, inSand, (J.trackFirm + (1 - J.trackFirm) * car.sandSoft) * pressed);
+      // And a rut into snow, as deep as the tyre sinks in there (see JUICE.snowRut).
+      const inSnow = rolling && own && !this.isRock(tyre.contact) && this.groundAt(tyre.contact).snow > 0.5;
+      const pack = inSnow ? this.field.snowPack(tyre.contact.x, tyre.contact.z) : null;
+      const rut = pack && pack.ice < J.snowRut.iceFrom ? this.tyreRut(car, pack, pressed) : null;
+      this.snowTracks.streak(tyre, tyre.contact, car.velocity, J.snowTrack, rut !== null, 1, rut ?? undefined);
     }
   }
 
@@ -1026,20 +1062,57 @@ export class Juice implements CarEvents {
         hi = Math.max(hi, across);
       }
       width = THREE.MathUtils.clamp(hi - lo + B.pad, B.width[0], B.width[1]);
-      if (this.isRock(mid) || this.groundAt(mid).sand <= 0.5) mid = null;
+      if (this.isRock(mid)) mid = null;
     }
-    if (!mid) {
+    // In sand a smear, in snow a rut ploughed through it (none on ice).
+    const ground = mid ? this.groundAt(mid) : null;
+    const sandy = ground !== null && ground.sand > 0.5;
+    const pack = ground !== null && !sandy && ground.snow > 0.5 ? this.field.snowPack(mid!.x, mid!.z) : null;
+    const snowy = pack !== null && pack.ice < JUICE.snowRut.iceFrom;
+    if (!sandy) this.marks.streak(touch.key, _smearAt, v, 0, false);
+    if (!snowy) this.snowTracks.streak(touch.key, _smearAt, v, 0, false);
+    if (!sandy && !snowy) {
       this.smears.delete(touch.key);
-      this.marks.streak(touch.key, _smearAt, v, 0, false);
       return;
     }
+    mid = mid!;
     let eased = this.smears.get(touch.key);
     if (!eased) this.smears.set(touch.key, (eased = { at: mid.clone(), width }));
     const k = Math.min(1, dt / B.ease);
     eased.at.lerp(mid, k);
     eased.width += (width - eased.width) * k;
+    if (snowy) {
+      this.snowTracks.streak(touch.key, eased.at, v, eased.width, true, 1, this.bodyRut(pack!));
+      return;
+    }
     const soft = this.field.sandSoftness(eased.at.x, eased.at.z);
     this.marks.streak(touch.key, eased.at, v, eased.width, true, (JUICE.trackFirm + (1 - JUICE.trackFirm) * soft) * B.depth);
+  }
+
+  /** A tyre's rut into this snow (see JUICE.snowRut): as deep as it sinks in, pressed by its load. Shared result. */
+  private tyreRut(car: Car, pack: Readonly<SnowPack>, pressed: number): SnowRut {
+    const R = JUICE.snowRut;
+    const W = car.cfg.tire.snow;
+    const sinks = Math.min(W.sink, pack.depth * W.pack) * pack.softness;
+    _rut.depth = Math.max(R.print, Math.min(W.sink * R.deepest, sinks * pressed));
+    _rut.tread = 0;
+    _rut.ragged = 0;
+    for (const k of SNOW_KINDS) {
+      _rut.tread += pack[k] * R.tread[k];
+      _rut.ragged += pack[k] * R.ragged[k];
+    }
+    _rut.wet = pack.slush;
+    return _rut;
+  }
+
+  /** The rut the body ploughs through this snow (see JUICE.snowRut): no tread, a little crumbly. Shared result. */
+  private bodyRut(pack: Readonly<SnowPack>): SnowRut {
+    const R = JUICE.snowRut;
+    _rut.depth = Math.max(R.print, Math.min(R.bodyMax, pack.depth * R.bodyDepth * pack.softness));
+    _rut.tread = 0;
+    _rut.ragged = R.ragged.powder;
+    _rut.wet = pack.slush;
+    return _rut;
   }
 
   /**
@@ -1048,7 +1121,12 @@ export class Juice implements CarEvents {
    */
   private dent(car: Car, at: THREE.Vector3, severity: number): void {
     const B = JUICE.bodyMarks;
-    if (this.isRock(at) || this.groundAt(at).sand <= 0.5) return;
+    if (this.isRock(at)) return;
+    const ground = this.groundAt(at);
+    const pack = ground.sand <= 0.5 && ground.snow > 0.5 ? this.field.snowPack(at.x, at.z) : null;
+    // Sand takes a dent, and snow that isn't ice.
+    const ring = ground.sand > 0.5 ? this.marks : pack && pack.ice < JUICE.snowRut.iceFrom ? this.snowTracks : null;
+    if (!ring) return;
     const points = car.hitPoints.length > 0 ? car.hitPoints : [at];
     const mid = _smearAt.set(0, 0, 0);
     for (const p of points) mid.add(p);
@@ -1072,9 +1150,9 @@ export class Juice implements CarEvents {
     let across = 0;
     for (const p of points) across = Math.max(across, Math.abs((p.x - mid.x) * -_dentAlong.z + (p.z - mid.z) * _dentAlong.x));
     const deep = Math.min(1, (severity - B.dentFrom) * B.dentDepth + 0.3);
-    const soft = this.field.sandSoftness(mid.x, mid.z);
-    const shape = { ...B.shape, slope: B.shape.slope * deep * (JUICE.trackFirm + (1 - JUICE.trackFirm) * soft), shade: 1 - (1 - B.shape.shade) * deep };
-    this.marks.splat(mid, _dentAlong, Math.max(B.dent, reach + B.pad), Math.max(B.dent, 2 * across + B.pad), shape);
+    const soft = pack ? pack.softness : this.field.sandSoftness(mid.x, mid.z);
+    const shape = { ...B.shape, slope: B.shape.slope * deep * (JUICE.trackFirm + (1 - JUICE.trackFirm) * soft), shade: 1 - (1 - B.shape.shade) * deep, tint: pack ? JUICE.snowRut.dentTint : undefined };
+    ring.splat(mid, _dentAlong, Math.max(B.dent, reach + B.pad), Math.max(B.dent, 2 * across + B.pad), shape);
   }
 
   /** Whether the ground at `at` is grass or dirt the car can tear up: not snow, stone or rock face. */

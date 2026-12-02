@@ -74,6 +74,39 @@ export interface ScarLook {
   rutRagged: number;
   taper: number;
   sand?: { slope: number; shade: number; wander: number; fade: number; endFade: number; storm: number };
+  /** Lays them as snow ruts instead (see SNOW_TRACKS). */
+  snow?: SnowLook;
+}
+
+/** How snow ruts look (see SNOW_TRACKS). */
+export interface SnowLook {
+  wall: number;
+  berm: readonly [number, number];
+  bermLight: number;
+  floorShade: number;
+  blue: THREE.Color;
+  wet: THREE.Color;
+  wetShare: number;
+  pitch: number;
+  skew: number;
+  groove: number;
+  treadDark: number;
+}
+
+/**
+ * One stretch of a rut in snow (see GroundScars.streak), from what the snow is like there:
+ * - `depth`: how deep the tyre went in (m): the snow it pushes aside stands up beside it in berms,
+ *   and the packed floor lies darker and bluer in their shade;
+ * - `tread`: how clearly the tyre's tread is printed in the floor (0..1): sharp in packed snow,
+ *   blurred in powder, faint in slush;
+ * - `ragged`: how broken its edges are (± share): a little crumbly in powder, chunky in crust;
+ * - `wet`: how much of it is slush (a dark, wet rut).
+ */
+export interface SnowRut {
+  depth: number;
+  tread: number;
+  ragged: number;
+  wet: number;
 }
 
 /** Torn turf (see SCARS). */
@@ -103,12 +136,50 @@ export const SAND_TRACKS: ScarLook = {
   sand: { slope: 28, shade: 0.94, wander: 0, fade: 0.12, endFade: 0.8, storm: 0.6 },
 };
 
+/**
+ * Ruts in snow, unlike the sand's flat V: real geometry, the turf's way round (the ground can't be
+ * dug, so the floor lies on it and the snow pushed aside stands up beside it). The tyre's floor
+ * (as wide as the tyre) packed down, darker by up to `floorShade` and bluer (toward `blue`) the
+ * deeper it went in, as snow in shade is; steep inner walls `wall` m wide; berms of the snow pushed
+ * aside, as high as `berm[0]` of how deep it went in and `berm[1]` × that wide again, a little
+ * brighter on top (`bermLight`, loose fresh snow), their outer foot back in the snow's own colour.
+ * Slush turns the floor toward `wet` (by `wetShare` at full slush). The floor carries the tread's
+ * print: chevron blocks every `pitch` m along, slanting by `skew` (pitch per tread half-width),
+ * grooves `groove` of the pitch, `treadDark` darker at a full-strength print. Opaque, layered as
+ * the turf's so crossing ruts don't flicker. Feel values.
+ */
+export const SNOW_TRACKS: ScarLook = {
+  capacity: 60_000,
+  segment: 0.5,
+  rutDepth: 0,
+  widthWander: 0.04,
+  depthWander: 0.3,
+  rutRagged: 0.12,
+  taper: 0.3,
+  snow: {
+    wall: 0.04,
+    berm: [0.35, 0.6] as const,
+    bermLight: 1.04,
+    floorShade: 0.78,
+    blue: new THREE.Color(0.84, 0.9, 1),
+    wet: new THREE.Color('#7d8288'),
+    wetShare: 0.75,
+    pitch: 0.09,
+    skew: 0.35,
+    groove: 0.45,
+    treadDark: 0.16,
+  },
+};
+
 /** One cross-section of a rut: the lips' feet and tops and the floor's edges, left to right. */
 interface Station {
   at: THREE.Vector3;
   dir: THREE.Vector3;
   points: THREE.Vector3[];
   turf: THREE.Color;
+  /** A snow rut's colour at each point, and its tread print's strength here (see SnowRut). */
+  colours?: THREE.Color[];
+  tread?: number;
   /** How deep a sand track is pressed here (see streak), and how opaque it is (fading in at its start). */
   depth: number;
   alpha: number;
@@ -140,6 +211,7 @@ const _leant = new THREE.Vector3();
 const _pressed = new THREE.Color();
 const _heap = new THREE.Color();
 const _ground = new THREE.Color();
+const _blued = new THREE.Color();
 
 /**
  * Sand thrown by a sliding tyre, settled where it landed (see GroundScars.splat): its own ring, as
@@ -182,6 +254,8 @@ export interface SplatShape {
   tail: readonly [number, number];
   narrow: number;
   fade: number;
+  /** Tinted by this too (snow in a hollow's shade turns blue), if given. */
+  tint?: THREE.Color;
 }
 
 /**
@@ -195,6 +269,8 @@ export class GroundScars {
   private readonly positions: THREE.BufferAttribute;
   private readonly colours: THREE.BufferAttribute;
   private readonly normals: THREE.BufferAttribute;
+  /** Snow ruts' tread print, per vertex: how far along the rut (m), where across its floor (−1..1), how strong. */
+  private readonly treads: THREE.BufferAttribute | null = null;
   /** Next triangle to write, and how many have been written in all. */
   private next = 0;
   private written = 0;
@@ -230,6 +306,10 @@ export class GroundScars {
     this.geometry.setAttribute('position', this.positions);
     this.geometry.setAttribute('color', this.colours);
     this.geometry.setAttribute('normal', this.normals);
+    if (look.snow) {
+      this.treads = attribute();
+      this.geometry.setAttribute('tread', this.treads);
+    }
     this.geometry.setDrawRange(0, 0);
     const material = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -262,6 +342,30 @@ export class GroundScars {
           // screen-space derivatives as flat shading takes it; view space, as `normal` is).
           '#include <normal_fragment_begin>\nnormal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), scarFlat ) );',
           'Sand track',
+        );
+      };
+    }
+    if (look.snow) {
+      const W = look.snow;
+      material.flatShading = false;
+      material.onBeforeCompile = (shader, renderer) => {
+        THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
+        shader.vertexShader = replaceOnce(
+          replaceOnce(shader.vertexShader, '#include <common>', '#include <common>\nattribute vec3 tread;\nvarying vec3 vTread;', 'Snow rut'),
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvTread = tread;',
+          'Snow rut',
+        );
+        shader.fragmentShader = replaceOnce(
+          replaceOnce(shader.fragmentShader, '#include <common>', '#include <common>\nvarying vec3 vTread;', 'Snow rut'),
+          '#include <color_fragment>',
+          // Chevron blocks across the floor (a centre rib and the edges left whole), darker in their grooves.
+          `#include <color_fragment>
+          float across = abs( vTread.y );
+          float block = fract( vTread.x / ${W.pitch.toFixed(4)} + across * ${W.skew.toFixed(4)} );
+          float groove = step( ${(1 - W.groove).toFixed(4)}, block ) * step( 0.15, across ) * step( across, 0.9 );
+          diffuseColor.rgb *= 1.0 - ${W.treadDark.toFixed(4)} * clamp( vTread.z, 0.0, 1.0 ) * groove;`,
+          'Snow rut',
         );
       };
     }
@@ -329,9 +433,10 @@ export class GroundScars {
    * ends there and the next one starts afresh.
    * @param depth for sand tracks: how deep it's pressed here (1: as SAND_TRACKS; less a fainter,
    *   more a deeper groove: its slope and darkening scaled), blended along the track
+   * @param snow for snow ruts: what the snow makes of it here (see SnowRut)
    * @returns whether a new piece of rut was laid
    */
-  streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean, depth = 1): boolean {
+  streak(key: object, at: THREE.Vector3, along: THREE.Vector3, width: number, tearing: boolean, depth = 1, snow?: SnowRut): boolean {
     const S = SCARS;
     const L = this.look;
     let rut = this.ruts.get(key);
@@ -358,6 +463,7 @@ export class GroundScars {
     const phases = rut?.phases ?? Array.from({ length: 7 }, () => Math.random() * Math.PI * 2);
     const wave = (k: number, f: number) => Math.sin(run * f + phases[k]);
     const taper = Math.min(1, run / L.taper);
+    if (L.snow) return this.snowStation(key, rut, at, width, run, phases, raise, taper, snow ?? { depth: 0, tread: 0, ragged: 0, wet: 0 });
     // Torn ruts narrow in at their start; a sand track keeps the tyre's width and fades in instead.
     const half = (width / 2) * (1 + L.widthWander * (0.7 * wave(0, 1.7) + 0.3 * wave(1, 4.3))) * (L.sand ? 1 : taper);
     const lipHeight = (k: number) => L.rutDepth * Math.max(0.1, 1 + L.depthWander * (0.6 * wave(k, 1.3) + 0.4 * wave(k + 1, 3.1))) * taper;
@@ -423,6 +529,72 @@ export class GroundScars {
     return true;
   }
 
+  /**
+   * Lays a snow rut's next stretch (see SNOW_TRACKS): from the cross-section before to this one at
+   * `at`, its berms as high as `snow.depth` asks, the floor packed and printed.
+   */
+  private snowStation(key: object, rut: Rut | undefined, at: THREE.Vector3, width: number, run: number, phases: number[], raise: number, taper: number, snow: SnowRut): boolean {
+    const L = this.look;
+    const W = L.snow!;
+    const wave = (k: number, f: number) => Math.sin(run * f + phases[k]);
+    const half = (width / 2) * (1 + L.widthWander * wave(0, 1.7)) * (0.6 + 0.4 * taper);
+    const ragged = () => 1 + (Math.random() - 0.5) * 2 * (L.rutRagged + snow.ragged);
+    const height = (k: number) => snow.depth * W.berm[0] * Math.max(0.2, 1 + L.depthWander * wave(k, 1.3)) * taper;
+    const reach = Math.max(0.05, snow.depth * W.berm[1]);
+    // The berm's outer foot, its top, the floor's edge; then the other side.
+    const offsets: [number, number][] = [
+      [(half + W.wall + reach) * ragged(), -SCARS.lift],
+      [(half + W.wall) * ragged(), height(2)],
+      [half, 0],
+      [-half, 0],
+      [-(half + W.wall) * ragged(), height(4)],
+      [-(half + W.wall + reach) * ragged(), -SCARS.lift],
+    ];
+    _side.crossVectors(UP, _dir);
+    const ground = this.grassColour(at.x, at.z, new THREE.Color());
+    // The floor: packed, in the berms' shade (darker and bluer the deeper), wet in slush.
+    const deep = Math.min(1, snow.depth / 0.3);
+    const floor = ground.clone().multiplyScalar(1 - (1 - W.floorShade) * deep).lerp(_blued.copy(ground).multiply(W.blue), deep);
+    floor.lerp(W.wet, W.wetShare * snow.wet);
+    const top = ground.clone().multiplyScalar(W.bermLight);
+    const station: Station = {
+      at: at.clone(),
+      dir: _dir.clone(),
+      points: offsets.map(([out, up]) => this.onGround(at.clone().addScaledVector(_side, out), up + raise)),
+      turf: ground,
+      colours: [ground, top, floor, floor, top, ground],
+      tread: snow.tread * taper,
+      depth: snow.depth,
+      alpha: 1,
+    };
+    this.ruts.set(key, { last: station, run, phases, raise });
+    if (!rut) return false;
+    const last = rut.last;
+    const lastRun = run - last.at.distanceTo(at);
+    // Across: the floor's edges at ±1, the walls and berms outside it (no print there).
+    const across = [1.6, 1.3, 1, -1, -1.3, -1.6];
+    for (let k = 0; k < 5; k++) {
+      const p = [last.points[k], last.points[k + 1], station.points[k + 1], station.points[k]];
+      const c = [last.colours![k], last.colours![k + 1], station.colours![k + 1], station.colours![k]];
+      const t = [
+        [lastRun, across[k], last.tread!],
+        [lastRun, across[k + 1], last.tread!],
+        [run, across[k + 1], station.tread!],
+        [run, across[k], station.tread!],
+      ];
+      this.snowTriangle([p[0], p[1], p[2]], [c[0], c[1], c[2]], [t[0], t[1], t[2]]);
+      this.snowTriangle([p[0], p[2], p[3]], [c[0], c[2], c[3]], [t[0], t[2], t[3]]);
+    }
+    return true;
+  }
+
+  /** A snow rut's triangle: its corners' colours and tread print (see snowStation), its own normal, facing up. */
+  private snowTriangle(corners: THREE.Vector3[], colours: THREE.Color[], treads: number[][]): void {
+    const t = this.next;
+    this.blendTriangle(corners, colours, [null, null, null], [1, 1, 1]);
+    for (let k = 0; k < 3; k++) this.treads!.setXYZ(t * 3 + k, treads[k][0], treads[k][1], treads[k][2]);
+  }
+
   /** How far a sand track's halves lean (rise over run) at this depth (see SAND_TRACKS' slope). */
   private trackLean(depth: number): number {
     return Math.tan((this.look.sand!.slope * depth * Math.PI) / 180);
@@ -452,6 +624,7 @@ export class GroundScars {
     const lean = Math.tan((shape.slope * Math.PI) / 180);
     const ground = this.grassColour(at.x, at.z, _ground);
     const heap = _heap.copy(ground).multiplyScalar(shape.shade);
+    if (shape.tint) heap.multiply(shape.tint);
     const middle = this.onGround(at.clone(), 0);
     const inner: THREE.Vector3[] = [];
     const outer: THREE.Vector3[] = [];
@@ -494,6 +667,16 @@ export class GroundScars {
     if (rut.run === 0) return;
     const L = this.look;
     const [a, b, c, d, e, f] = points;
+    if (L.snow) {
+      // Rounded off a short way on, where the tyre lifted out: everything closes in on the floor's middle.
+      const tip = this.onGround(at.clone().addScaledVector(dir, L.taper * 0.5), 0);
+      const colours = rut.last.colours!;
+      const ring = [a, b, c, d, e, f];
+      for (let k = 0; k < 5; k++) {
+        this.blendTriangle([ring[k], ring[k + 1], tip], [colours[k], colours[k + 1], colours[2]], [null, null, null], [1, 1, 1]);
+      }
+      return;
+    }
     if (L.sand) {
       // Carried on `endFade` m at its full width, fading out to nothing.
       const [A, B, C, D, E] = points.map((p) => this.onGround(p.clone().addScaledVector(dir, L.sand!.endFade), 0));
@@ -523,7 +706,7 @@ export class GroundScars {
     const first = this.dirtyFrom;
     const count = Math.min(this.dirty, this.look.capacity);
     const end = first + count;
-    for (const attribute of [this.positions, this.colours, this.normals]) {
+    for (const attribute of [this.positions, this.colours, this.normals, ...(this.treads ? [this.treads] : [])]) {
       attribute.clearUpdateRanges();
       // Floats per triangle: 3 vertices × the attribute's size.
       const per = 3 * attribute.itemSize;
@@ -585,6 +768,8 @@ export class GroundScars {
       const v = t * 3 + k;
       _leant.copy(_n);
       if (leans[k]) _leant.add(leans[k]!).normalize();
+      // No tread print unless the caller writes one (see snowTriangle).
+      this.treads?.setXYZ(v, 0, 2, 0);
       this.positions.setXYZ(v, corners[k].x, corners[k].y, corners[k].z);
       this.colours.setXYZW(v, colours[k].r, colours[k].g, colours[k].b, alphas[k]);
       this.normals.setXYZ(v, _leant.x, _leant.y, _leant.z);
@@ -604,6 +789,7 @@ export class GroundScars {
     const corners = [a, b, c];
     for (let k = 0; k < 3; k++) {
       const v = t * 3 + k;
+      this.treads?.setXYZ(v, 0, 2, 0);
       this.positions.setXYZ(v, corners[k].x, corners[k].y, corners[k].z);
       this.colours.setXYZW(v, colour.r, colour.g, colour.b, 1);
       this.normals.setXYZ(v, _n.x, _n.y, _n.z);
