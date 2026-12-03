@@ -1,4 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
+import type { Forest } from './forest';
 import type { Mountain } from './mountain';
 import { hash2, makeNoise, smoothstep } from './noise';
 
@@ -222,6 +223,7 @@ export class Landform {
    * @param sites where rocky knolls may stand
    * @param desert the dunes the landforms give way to down in the desert
    * @param mountain the snowy mountain's bowls, which stand in for the valleys and gullies at the top
+   * @param forest the snowy forest's shallower, broader valleys and softer gullies
    */
   constructor(
     private readonly seed: number,
@@ -229,6 +231,7 @@ export class Landform {
     private readonly sites: KnollSites,
     private readonly desert: DesertLand,
     private readonly mountain: Mountain,
+    private readonly forest: Forest,
   ) {
     this.meander = makeNoise(seed + 20);
     this.bend = makeNoise(seed + 21);
@@ -469,12 +472,15 @@ export class Landform {
         weights += w;
       }
     }
-    return (G.depth / 2) * strength * steady * (sum / weights);
+    return (G.depth / 2) * this.forest.gullies(z) * strength * steady * (sum / weights);
   }
 
   /** Height offset (m) of the valleys: 0 on the deepest floors, up to VALLEYS.depth on a crest. */
   private valleys(x: number, z: number, spot?: LandformSpot): number {
     const V = VALLEYS;
+    // Shallower and broader in the snowy forest.
+    const scale = this.forest.valleys(z, _forestValleys);
+    const flank = V.flank * scale.flank;
     const u = x + V.bendAmp * this.bend(x / (V.bendScale * 2), z / V.bendScale);
     const k0 = Math.floor(u / V.spacing);
     // The ground is as low as the lowest valley profile around it: where two lines come close, the
@@ -488,11 +494,11 @@ export class Landform {
     if (spot) Object.assign(spot, emptySpot());
     for (let k = k0 - 2; k <= k0 + 2; k++) {
       const line = (k + 0.5 + V.jitter * this.meander(k * 13.7, z / V.meanderScale)) * V.spacing;
-      const floor = V.floor + hash2(k, 0, this.seed + 211) * V.floorExtra;
+      const floor = (V.floor + hash2(k, 0, this.seed + 211) * V.floorExtra) * scale.floor;
       // Relief read at the valley's line, not here, so the whole valley shares one floor height.
       const relief = V.reliefMin + (1 - V.reliefMin) * smoothstep(-0.4, 0.4, this.relief(line / V.reliefScale, z / (V.reliefScale * 2)));
-      const depth = V.depth * relief * smoothstep(-0.8, 0.0, this.fade(k * 9.3, z / V.fadeScale));
-      const t = (Math.abs(u - line) - floor) / V.flank;
+      const depth = V.depth * scale.depth * relief * smoothstep(-0.8, 0.0, this.fade(k * 9.3, z / V.fadeScale));
+      const t = (Math.abs(u - line) - floor) / flank;
       const ledge = this.ledge(k, u > line, z, t);
       const profile = V.depth - depth * (1 - flankProfile(ledge.t, V.roundFloor, V.roundCrest));
       h = smoothMin(h, profile, V.crestRounding);
@@ -509,6 +515,7 @@ export class Landform {
   }
 }
 
+const _forestValleys = { depth: 1, flank: 1, floor: 1 };
 const _bowlSpot = { below: 0, flank: 0, fromLine: 0, depth: 0, ridgeGap: 0 };
 
 /** A numeric cache key for grid node (ix, iz), unique while |iz| < 500 000 (far beyond any reachable distance). */

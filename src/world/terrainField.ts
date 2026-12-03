@@ -8,6 +8,7 @@ import { DEFAULT_DESCENT_STYLE, Descents, type DescentStyle } from './descents';
 import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
+import { Forest } from './forest';
 import { Landform } from './landform';
 import { LandmarkLayout } from './landmarks';
 import { Mountain } from './mountain';
@@ -188,6 +189,8 @@ export class TerrainField {
   readonly descents: Descents;
   /** The snowy mountain's steeper slope and bowls (see Mountain). */
   readonly mountain: Mountain;
+  /** The snowy forest's gentler, rolling slope and broader valleys (see Forest). */
+  readonly woods: Forest;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -221,6 +224,7 @@ export class TerrainField {
     this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
     this.descents = new Descents(seed, descentStyle);
     this.mountain = new Mountain(seed);
+    this.woods = new Forest(seed);
     // The dunes die down on the descents' faces, so each reads as one long slope.
     this.dunes = new Dunes(seed, (x, z) => this.descents.face(x, z));
     this.landforms = new Landform(
@@ -234,6 +238,7 @@ export class TerrainField {
       },
       this.dunes,
       this.mountain,
+      this.woods,
     );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
@@ -282,7 +287,8 @@ export class TerrainField {
         s.largeDetail * this.large(x / (s.largeScale * 0.42) + 31.7, z / (s.largeScale * 0.42) - 12.3)) *
       s.largeAmp;
     const swell = this.preset === 'varied' ? this.swell(x / s.swellScaleX, z / s.swellScale) * s.swellAmp : 0;
-    return z * s.slope + this.mountain.steeper(z) + swell + large;
+    const rolls = this.woods.rolls(x, z, s.slope - this.woods.lessSlope(z));
+    return z * s.slope + this.mountain.steeper(z) + this.woods.gentler(z) + rolls + swell + large;
   }
 
   /** The small-scale layers laid over the landform: moguls (with the fine roughness) and kicker ridges, in m. */
@@ -366,7 +372,7 @@ export class TerrainField {
     if (this.biome.snowCover(x, z, n, env) <= 0) return null;
     const shelter = Math.min(1, this.treeStand(x, z, env, _snowStand).chance / TREES.maxChance);
     // Faces count as turned to or from the wind against the plain slope here, steeper at the top.
-    const slope = MOUNTAIN_SLOPE + this.mountain.extraSlope(z);
+    const slope = MOUNTAIN_SLOPE + this.mountain.extraSlope(z) - this.woods.lessSlope(z);
     return this.biome.snowPack(x, z, n, env, shelter, _plainLean.set(0, -slope / Math.hypot(1, slope)));
   }
 
