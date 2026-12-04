@@ -29,7 +29,7 @@ const POLES = {
    * of its poles.
    */
   couloir: {
-    gates: [3, 4] as const,
+    gates: [6, 8] as const,
     first: [-22, -15] as const,
     every: [15, 20] as const,
     wobble: 3,
