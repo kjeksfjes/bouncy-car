@@ -9,8 +9,10 @@
  * A car carries two horns a major third apart (`interval`), its low one at `low` Hz (between
  * these, per car). Each press comes up over `attack` s from `scoop` flat (the diaphragm getting
  * going) to pitch over `scoopTime` s, and dies over `release` s. Patterns (`patterns`): presses
- * as [start, length] in s, a quick honk-honk or one long blast. Feel values, picked by ear from
- * side-by-side renders (deeper horns won over 410/515 Hz).
+ * as [start, length] in s, a quick honk-honk, one long blast, or a honk-honk then a long one. No two
+ * honks quite alike: each press's length is stretched by a factor in `vary.length`, each pause
+ * between presses by one in `vary.gap`. Feel values, picked by ear from side-by-side renders
+ * (deeper horns won over 410/515 Hz).
  */
 export const HORN = {
   low: [320, 360] as const,
@@ -41,10 +43,19 @@ export const HORN = {
       [0.25, 0.22],
     ],
     long: [[0, 1.7]],
-  } as Record<HonkPattern, readonly (readonly [number, number])[]>,
+    doubleLong: [
+      [0, 0.15],
+      [0.25, 0.18],
+      [0.55, 1.3],
+    ],
+  } as Record<HonkPattern, readonly Press[]>,
+  vary: { length: [0.65, 1.4], gap: [0.8, 1.3] } as const,
 };
 
-export type HonkPattern = 'double' | 'long';
+export type HonkPattern = 'double' | 'long' | 'doubleLong';
+
+/** A press of the horn: [start, length] in s. */
+export type Press = readonly [number, number];
 
 /** A car's own horns (see HORN): their pitches (Hz). */
 export function hornTones(): number[] {
@@ -61,7 +72,8 @@ export interface Honk {
 }
 
 /**
- * Sounds `pattern` on horns of these `tones` (Hz) into `out`, about `level` loud at its peak.
+ * Sounds `pattern` (one of HORN.patterns, or presses of its own) on horns of these `tones` (Hz)
+ * into `out`, about `level` loud at its peak, varied (see HORN.vary).
  * @param noise white noise, for the slaps' unevenness
  */
 export function honk(
@@ -69,12 +81,12 @@ export function honk(
   out: AudioNode,
   noise: AudioBuffer,
   tones: readonly number[],
-  pattern: HonkPattern,
+  pattern: HonkPattern | readonly Press[],
   level: number,
 ): Honk {
   const H = HORN;
   const now = ctx.currentTime;
-  const presses = H.patterns[pattern];
+  const presses = varied(typeof pattern === 'string' ? H.patterns[pattern] : pattern);
   const end = now + Math.max(...presses.map(([t, len]) => t + len)) + H.release * 4;
   const horn = hornGraph(ctx, out, noise, tones);
   for (const [t, len] of presses) {
@@ -84,6 +96,24 @@ export function honk(
   }
   horn.stop(end);
   return { end, bend: horn.bend };
+}
+
+/** `presses` as some driver would press them this time: lengths and pauses varied (see HORN.vary). */
+function varied(presses: readonly Press[]): [number, number][] {
+  const { length, gap } = HORN.vary;
+  const out: [number, number][] = [];
+  let at = 0;
+  presses.forEach(([start, len], i) => {
+    if (i > 0) at += (start - presses[i - 1][0] - presses[i - 1][1]) * between(gap);
+    const pressed = len * between(length);
+    out.push([at, pressed]);
+    at += pressed;
+  });
+  return out;
+}
+
+function between([lo, hi]: readonly [number, number]): number {
+  return lo + Math.random() * (hi - lo);
 }
 
 /** A horn held down (see holdHorn): sounding until let go. */

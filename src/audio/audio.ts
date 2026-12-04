@@ -4,7 +4,7 @@ import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
 import { glassBreak } from './glass';
-import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern } from './horn';
+import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
@@ -77,9 +77,14 @@ const OWN_HORN = { pitch: 0.85 };
 
 /**
  * AI cars honk as they pass the player (see horn.ts). A car about to pass (coming within `within`
- * m at its closest, now under `near` m off) honks with `chance`, at most once every `gap` s: a
- * honk-honk (`double`, its share) right as it passes (closest within `lead.double` s), or else one
- * long blast that starts `lead.long` s before, so it sounds out across the pass. Pitch shifts with
+ * m at its closest, now under `near` m off) honks with `chance`, at most once every `gap` s, a
+ * pattern picked by the weights in `patterns`, timed by `lead` (s before it's closest): a
+ * honk-honk right as it passes, a long blast or a honk-honk-hooonk starting earlier, so it sounds
+ * out across the pass. When the player honks, each AI car within `answer.near` m may answer
+ * (`answer.chance`, the same `gap` apart): once the player's horn has been quiet `answer.settle` s
+ * (their honking done), after another `answer.delay` s, a pattern of its own, or with
+ * `answer.mimic` the player's own presses back (the first `answer.presses`, none over
+ * `answer.longest` s). Pitch shifts with
  * the cars' motion toward or away from the listener (Doppler, the speed of sound `sound` m/s),
  * `doppler` × as strong as real (1: true to life), within `bend` either way.
  */
@@ -88,8 +93,9 @@ const HONKS = {
   near: 60,
   chance: 1 / 3,
   gap: 8,
-  double: 0.5,
-  lead: { double: 0.35, long: 0.9 } as Record<HonkPattern, number>,
+  patterns: { double: 0.4, long: 0.35, doubleLong: 0.25 } as Record<HonkPattern, number>,
+  lead: { double: 0.35, long: 0.9, doubleLong: 0.6 } as Record<HonkPattern, number>,
+  answer: { near: 45, chance: 0.5, mimic: 0.4, settle: 0.35, delay: [0.15, 0.7] as const, presses: 6, longest: 3 },
   sound: 343,
   doppler: 1,
   bend: [0.85, 1.18] as const,
@@ -245,6 +251,11 @@ class CarVoice {
   private held: HeldHorn | null = null;
   /** What its next honk will be (picked ahead, so it waits for the right moment: see HONKS). */
   nextPattern: HonkPattern = pickHonk();
+  /**
+   * Its answer to the player's horn, if it's going to: in kind (`mimic`) or not, and once the
+   * player's honking is done, when (context time) and with what.
+   */
+  answer: { mimic: boolean; at: number | null; pattern: HonkPattern | readonly Press[] } | null = null;
 
   constructor(
     private readonly ctx: AudioContext,
@@ -293,7 +304,7 @@ class CarVoice {
   }
 
   /** Sounds its horn (see horn.ts), from where it is. */
-  sound(pattern: HonkPattern, level: number): void {
+  sound(pattern: HonkPattern | readonly Press[], level: number): void {
     this.honk = honk(this.ctx, this.panner, this.noise, this.horn, pattern, level);
   }
 
@@ -648,8 +659,13 @@ class AudioEngine {
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
   private enginesOff = false;
-  /** The player holding the horn down. */
+  /** The player holding the horn down, and as of the last update (to catch a new press). */
   private horn = false;
+  private hornBefore = false;
+  /** The player's honking under way: their presses (from its first, see Press), when it began, when last let go. */
+  private hornPresses: [number, number][] = [];
+  private hornStart = 0;
+  private hornUp = 0;
 
   constructor() {
     loadEngineWorklet(this.ctx).then(
@@ -766,6 +782,7 @@ class AudioEngine {
     const player = cars[0];
     this.player = player;
     this.voices.get(player)?.hold(this.horn, MIX.ownHorn, OWN_HORN.pitch, this.doppler(player) * this.pitch);
+    this.playerHonking(cars);
     this.honks(cars);
     const speed = player.velocity.length();
     const now = this.ctx.currentTime;
@@ -787,6 +804,13 @@ class AudioEngine {
         voice.honk.bend(this.doppler(car) * this.pitch, now);
         continue;
       }
+      if (voice.answer) {
+        if (voice.answer.at === null || now < voice.answer.at) continue;
+        this.sound(car, voice, voice.answer.pattern);
+        voice.answer = null;
+        voice.nextHonk = now + H.gap;
+        continue;
+      }
       if (now < voice.nextHonk) continue;
       // When it comes closest to the player, and how close, at the speeds they have now.
       _rel.subVectors(car.position, player.position);
@@ -803,9 +827,57 @@ class AudioEngine {
       voice.nextHonk = now + H.gap;
       voice.nextPattern = pickHonk();
       if (Math.random() >= H.chance) continue;
-      voice.sound(pattern, MIX.horn);
-      voice.honk!.bend(this.doppler(car) * this.pitch, now);
+      this.sound(car, voice, pattern);
     }
+  }
+
+  /**
+   * Follows the player's honking: its presses, AI cars near deciding at its first press whether to
+   * answer, and their answers timed once it's done (see HONKS.answer).
+   */
+  private playerHonking(cars: readonly Car[]): void {
+    const A = HONKS.answer;
+    const now = this.ctx.currentTime;
+    const presses = this.hornPresses;
+    if (this.horn && !this.hornBefore) {
+      if (presses.length === 0) {
+        this.hornStart = now;
+        this.answerers(cars);
+      }
+      presses.push([now - this.hornStart, 0]);
+    }
+    if (this.horn) presses[presses.length - 1][1] = now - this.hornStart - presses[presses.length - 1][0];
+    else if (this.hornBefore) this.hornUp = now;
+    this.hornBefore = this.horn;
+    if (this.horn || presses.length === 0 || now - this.hornUp < A.settle) return;
+
+    const theirs: Press[] = presses.slice(0, A.presses).map(([start, len]) => [start, Math.min(len, A.longest)]);
+    for (const voice of this.voices.values()) {
+      if (!voice.answer || voice.answer.at !== null) continue;
+      voice.answer.at = now + A.delay[0] + Math.random() * (A.delay[1] - A.delay[0]);
+      if (voice.answer.mimic) voice.answer.pattern = theirs;
+    }
+    this.hornPresses = [];
+  }
+
+  /** AI cars near the player who'll answer the horn they've just started honking (see HONKS.answer). */
+  private answerers(cars: readonly Car[]): void {
+    const A = HONKS.answer;
+    const now = this.ctx.currentTime;
+    for (let i = 1; i < cars.length; i++) {
+      const voice = this.voices.get(cars[i]);
+      if (!voice || voice.honk || voice.answer || now < voice.nextHonk) continue;
+      if (cars[i].position.distanceTo(cars[0].position) > A.near) continue;
+      voice.nextHonk = now + HONKS.gap;
+      if (Math.random() >= A.chance) continue;
+      voice.answer = { mimic: Math.random() < A.mimic, at: null, pattern: pickHonk() };
+    }
+  }
+
+  /** `car` honks `pattern`, bent by its motion. */
+  private sound(car: Car, voice: CarVoice, pattern: HonkPattern | readonly Press[]): void {
+    voice.sound(pattern, MIX.horn);
+    voice.honk!.bend(this.doppler(car) * this.pitch, this.ctx.currentTime);
   }
 
   /** How much the listener hears `car`'s sounds shifted in pitch by its and their motion (see HONKS). */
@@ -1225,9 +1297,12 @@ function whiteNoise(ctx: AudioContext, seconds: number): AudioBuffer {
   return buffer;
 }
 
-/** A honk's pattern, at random (see HONKS.double). */
+/** A honk's pattern, at random by its weight (see HONKS.patterns). */
 function pickHonk(): HonkPattern {
-  return Math.random() < HONKS.double ? 'double' : 'long';
+  const weights = Object.entries(HONKS.patterns) as [HonkPattern, number][];
+  let roll = Math.random() * weights.reduce((sum, [, w]) => sum + w, 0);
+  for (const [pattern, weight] of weights) if ((roll -= weight) < 0) return pattern;
+  return weights[weights.length - 1][0];
 }
 
 function softClip(): Float32Array<ArrayBuffer> {
