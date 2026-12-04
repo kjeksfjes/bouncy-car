@@ -15,10 +15,14 @@ import type { PathPoint } from '../vehicle/woodsPath';
  *   it off: `push`), `ring` m round, thicker the harder they pull.
  * - What ahead holds its speed down (AiDebug.limit): a `limit` bar across its way there,
  *   `limitLength` m long and `limitWidth` m wide.
- * - Over the car: what mainly sets the way it's going (AiDebug.reason), `labelHeight` m up. In the
- *   map view, which looks straight down, it's the HUD's smaller #ai-reason instead, under the car on
- *   screen: `labelGap` px below the lowest corner of a box `carBox` m round the car (half width,
- *   half height, half length), kept on screen.
+ * - By the car, a ticker (the HUD's #ai-reason) of what mainly sets the way it's going
+ *   (AiDebug.reason): the newest line nearest the car, `labelGap` px off a box `carBox` m round it
+ *   (half width, half height, half length), over it on screen, or under it in the map view (which
+ *   looks straight down). Each new reason pops in in the newest's place; the older ones slide a
+ *   `tickerStep` px slot further off (the one it replaced fading in from nothing as it goes), fainter
+ *   the older (`tickerFade`, one per line shown). How fast is the stylesheet's transition on
+ *   #ai-reason's lines. A reason has to hold for `tickerHold` s to get a line, so a flicker doesn't
+ *   flood it.
  * Everything sits `lift` m over the ground and is sampled every `step` m along a strip.
  */
 const LOOK = {
@@ -42,8 +46,10 @@ const LOOK = {
   limit: new THREE.Color(0xff8a00),
   limitLength: 3.6,
   limitWidth: 0.6,
-  labelHeight: 3.2,
   labelGap: 10,
+  tickerStep: 26,
+  tickerFade: [1, 0.75, 0.55, 0.4, 0.25],
+  tickerHold: 0.25,
   carBox: [1, 0.8, 2.4],
   lift: 0.25,
   step: 2,
@@ -61,11 +67,13 @@ export class AiDebugView {
   private readonly free: THREE.InstancedMesh;
   private readonly wall: THREE.InstancedMesh;
   private plans = -1;
-  private readonly label: THREE.Sprite;
-  private readonly labelCanvas = document.createElement('canvas');
-  private labelText = '';
-  /** The label in the map view (see LOOK). */
+  /** The ticker (see LOOK), its lines newest first, and the reason waiting to hold long enough for one. */
   private readonly tag = document.getElementById('ai-reason')!;
+  private readonly lines: HTMLElement[] = [];
+  private waiting = '';
+  private waitingSince = 0;
+  /** Which side of the car the ticker was on (lines run off upward over it, downward under it). */
+  private under = false;
   private readonly corner = new THREE.Vector3();
   private readonly positions: number[] = [];
   private readonly colours: number[] = [];
@@ -89,26 +97,23 @@ export class AiDebugView {
     };
     this.free = squares(LOOK.free);
     this.wall = squares(LOOK.wall);
-    this.labelCanvas.width = 512;
-    this.labelCanvas.height = 64;
-    this.label = new THREE.Sprite(
-      new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(this.labelCanvas), depthTest: false, sizeAttenuation: false, transparent: true }),
-    );
-    this.label.scale.set(0.48, 0.06, 1);
-    this.label.renderOrder = 12;
-    this.strips.visible = this.free.visible = this.wall.visible = this.label.visible = false;
-    scene.add(this.free, this.wall, this.strips, this.label);
+    this.strips.visible = this.free.visible = this.wall.visible = false;
+    scene.add(this.free, this.wall, this.strips);
   }
 
   /**
    * Draws `debug` round the car (`car`, its model's root), with the woods path it follows (if any),
-   * seen through `camera`; the label under the car when `fromAbove` (the map view). Null hides it all.
+   * seen through `camera`; the ticker under the car when `fromAbove` (the map view). Null hides it
+   * all and empties the ticker.
    */
   update(debug: AiDebug | null, path: readonly PathPoint[] | null, car: THREE.Object3D, camera: THREE.Camera, fromAbove: boolean): void {
     this.strips.visible = this.free.visible = this.wall.visible = debug !== null;
-    this.label.visible = debug !== null && !fromAbove;
-    this.tag.classList.toggle('visible', debug !== null && fromAbove);
-    if (!debug) return;
+    this.tag.classList.toggle('visible', debug !== null);
+    if (!debug) {
+      if (this.lines.length) this.tag.replaceChildren();
+      this.lines.length = 0;
+      return;
+    }
     const at = car.position;
     const L = LOOK;
     this.positions.length = 0;
@@ -141,11 +146,8 @@ export class AiDebugView {
       const across = { x: Math.cos(debug.chosen) * half, z: -Math.sin(debug.chosen) * half };
       this.strip([{ x: x - across.x, z: z - across.z }, { x: x + across.x, z: z + across.z }], L.limitWidth, L.limit);
     }
-    if (fromAbove) this.placeTag(debug.reason, car, camera);
-    else {
-      this.label.position.set(at.x, at.y + L.labelHeight, at.z);
-      this.setLabel(debug.reason);
-    }
+    this.tick(debug.reason, fromAbove);
+    this.placeTag(car, camera, fromAbove);
 
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
@@ -180,17 +182,18 @@ export class AiDebugView {
   }
 
   /**
-   * Writes `text` on the map view's label and puts it just below the car on screen, or at the
-   * bottom edge when the car reaches past it (hidden when the car is behind the camera).
+   * Puts the ticker by the car on screen: the newest line just over it, or just under it when
+   * `under` (kept on screen; hidden when the car is behind the camera).
    */
-  private placeTag(text: string, car: THREE.Object3D, camera: THREE.Camera): void {
+  private placeTag(car: THREE.Object3D, camera: THREE.Camera, under: boolean): void {
     const tag = this.tag;
-    if (tag.textContent !== text) tag.textContent = text;
-    const [hx, hy, hz] = LOOK.carBox;
+    const L = LOOK;
+    const [hx, hy, hz] = L.carBox;
     // The camera has moved since the last render, which is what updates its matrices.
     car.updateMatrixWorld();
     camera.updateMatrixWorld();
     let x = 0;
+    let top = Infinity;
     let bottom = -Infinity;
     let seen = 0;
     for (let k = 0; k < 8; k++) {
@@ -198,35 +201,63 @@ export class AiDebugView {
       if (this.corner.z > 1) continue;
       seen++;
       x += this.corner.x;
+      top = Math.min(top, -this.corner.y);
       bottom = Math.max(bottom, -this.corner.y);
     }
     tag.style.visibility = seen === 8 ? '' : 'hidden';
     if (seen < 8) return;
     const box = tag.parentElement!.getBoundingClientRect();
     const left = ((x / 8 + 1) / 2) * box.width;
-    const top = Math.min(((bottom + 1) / 2) * box.height + LOOK.labelGap, box.height - tag.offsetHeight - LOOK.labelGap);
-    tag.style.transform = `translate(calc(${left.toFixed(1)}px - 50%), ${top.toFixed(1)}px)`;
+    const y = under
+      ? Math.min(((bottom + 1) / 2) * box.height + L.labelGap, box.height - L.tickerStep - L.labelGap)
+      : Math.max(((top + 1) / 2) * box.height - L.labelGap, L.tickerStep + L.labelGap);
+    tag.style.transform = `translate(${left.toFixed(1)}px, ${y.toFixed(1)}px)`;
   }
 
-  /** Writes `text` on the label over the car, as a dark pill (redrawn only when it changes). */
-  private setLabel(text: string): void {
-    if (text === this.labelText) return;
-    this.labelText = text;
-    const c = this.labelCanvas;
-    const g = c.getContext('2d')!;
-    g.clearRect(0, 0, c.width, c.height);
-    g.font = '600 34px Barlow, sans-serif';
-    const w = Math.min(c.width, g.measureText(text).width + 36);
-    const x = (c.width - w) / 2;
-    g.fillStyle = 'rgba(16, 22, 34, 0.78)';
-    g.beginPath();
-    g.roundRect(x, 6, w, c.height - 12, (c.height - 12) / 2);
-    g.fill();
-    g.fillStyle = '#ffffff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, c.width / 2, c.height / 2 + 1);
-    (this.label.material.map as THREE.Texture).needsUpdate = true;
+  /**
+   * Feeds `reason` to the ticker: once it has held for LOOK.tickerHold s (at once into an empty
+   * one), it gets a new line nearest the car and the older ones move a slot off, the oldest going.
+   */
+  private tick(reason: string, under: boolean): void {
+    const L = LOOK;
+    const now = performance.now() / 1000;
+    if (reason !== this.waiting) {
+      this.waiting = reason;
+      this.waitingSince = now;
+    }
+    const lines = this.lines;
+    const fresh = reason !== lines[0]?.textContent && (lines.length === 0 || now - this.waitingSince >= L.tickerHold);
+    if (fresh) {
+      // The one it replaces vanishes at once, to fade back in as it slides off with the others.
+      const replaced = lines[0];
+      if (replaced) {
+        replaced.style.transition = 'none';
+        replaced.style.opacity = '0';
+        void replaced.offsetWidth;
+        replaced.style.transition = '';
+      }
+      // The new one just pops in.
+      const line = document.createElement('div');
+      line.textContent = reason;
+      line.style.transition = 'none';
+      this.tag.append(line);
+      lines.unshift(line);
+      if (lines.length > L.tickerFade.length) lines.pop()!.remove();
+    }
+    if (fresh || under !== this.under) {
+      lines.forEach((line, k) => {
+        if (k > 0) line.style.transition = '';
+        line.style.transform = this.slot(k, under);
+        line.style.opacity = String(L.tickerFade[k]);
+      });
+    }
+    this.under = under;
+  }
+
+  /** Where the ticker's `k`th line sits (0 the newest): centred, running off away from the car. */
+  private slot(k: number, under: boolean): string {
+    const off = k * LOOK.tickerStep;
+    return under ? `translate(-50%, ${off}px)` : `translate(-50%, calc(-100% - ${off}px))`;
   }
 
   /** Adds a flat strip `width` m wide along `points`, draped over the ground. */
