@@ -474,13 +474,14 @@ export class Car {
     // Throttle/brake intent. Pressing against the direction of travel brakes first.
     const E = cfg.engine;
     let drive = 0;
-    let braking = false;
+    // How hard it brakes, 0..1: the pedal pressed against the way it's going.
+    let braking = 0;
     if (input.throttle > 0) {
-      if (forwardSpeed < -1) braking = true;
+      if (forwardSpeed < -1) braking = input.throttle;
       else if (this.engineAlive) drive += input.throttle * E.force * Math.max(0, 1 - forwardSpeed / E.maxSpeed);
     }
     if (input.brake > 0) {
-      if (forwardSpeed > 1 || input.holdStill) braking = true;
+      if (forwardSpeed > 1 || input.holdStill) braking = input.brake;
       else if (this.engineAlive) drive -= input.brake * E.reverseForce * Math.max(0, 1 + forwardSpeed / E.reverseMaxSpeed);
     }
     const drivenCount = this.wheels.filter((w) => w.attached && w.driven).length;
@@ -590,7 +591,7 @@ export class Car {
         const grip = (wheel.front ? Ti.gripFront * (1 - Sd.frontPlough * loose - Sn.frontPlough * deepSnow) : Ti.gripRear) * surfaceGrip;
         fLat = (-vLat * mEff * grip) / dt;
         fLong = wheel.driven && drivenCount > 0 ? drive / drivenCount : 0;
-        if (braking) fLong -= Math.sign(vLong) * Math.min(E.brakeForce / 4, stopLong);
+        if (braking > 0) fLong -= Math.sign(vLong) * Math.min((E.brakeForce / 4) * braking, stopLong);
         // Rolling resistance, much more in sand: the tyres sink and push it ahead.
         const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft) + snowRolling;
         fLong -= Math.sign(vLong) * Math.min(rolling * load, stopLong);
@@ -626,7 +627,7 @@ export class Car {
     }
 
     // Brake lights only for braking on the ground: in the air the same key levels the car.
-    this.braking = braking && grounded > 0;
+    this.braking = braking > 0 && grounded > 0;
 
     // --- Air control (also works when stuck on the roof: a handy self-righting tool).
     this.groundedWheels = grounded;

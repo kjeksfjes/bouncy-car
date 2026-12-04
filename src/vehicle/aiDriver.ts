@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GRAVITY } from '../constants';
 import type { Obstacles } from '../world/details';
 import type { Varde } from '../world/landmarks';
 import type { TerrainField } from '../world/terrainField';
@@ -71,9 +72,9 @@ const AI = {
   routeKeep: 0.15,
   /**
    * Speed: `cruiseSpeed` on snow, scaled by the grip under the tyres to the power `gripSpeed` (so
-   * faster on grass and rock); `cautiousSpeed` with a tree on the chosen path within
-   * `cautionDistance` m; × `hazardSlow` with rock face or a tipping side slope on the route within
-   * `hazardDistance` m. Corners slow it by `cornerSlow` per radian off the heading (less where it grips).
+   * faster on grass and rock). What lies ahead caps it (see speedLimit): down to `cautiousSpeed`
+   * (also scaled by grip) by the time a tree on the chosen path is `cautionDistance` m off; to
+   * × `hazardSlow` by the time rock face or a tipping side slope on the route is `hazardDistance` m off.
    */
   cruiseSpeed: 24,
   cautiousSpeed: 12,
@@ -81,16 +82,53 @@ const AI = {
   gripSpeed: 0.7,
   hazardDistance: 30,
   hazardSlow: 0.7,
-  cornerSlow: 0.6,
+  /**
+   * Looking ahead for the speed (see speedLimit): along the chosen heading, every `planStep` m, as
+   * far as it takes to stop from its speed plus `planBase` m (at most `planMax` m). Each thing ahead
+   * caps the speed there, and it slows in time for it, counting on braking `brakeDecel` m/s² (× the
+   * grip; less what the slope takes back, but at least `brakeMin`): well under what the tyres
+   * manage (about 11 m/s² on snow), as it's often bouncing over bumps, light on its tyres.
+   */
+  planStep: 2.5,
+  planBase: 20,
+  planMax: 120,
+  brakeDecel: 5,
+  brakeMin: 1.5,
+  /**
+   * Crests: it may leave the ground over one, but not by more than `crestGap` m: from each spot
+   * ahead, going on at the slope it comes up to it on (the last 2 planSteps), the way a car thrown
+   * off there would fall, it mustn't come more than that over the ground in the next `crestRange`
+   * m. Never capped under `crestFloor` m/s (a drop that steep it can't be slow enough for anyway).
+   */
+  crestGap: 2.5,
+  crestRange: 25,
+  crestFloor: 18,
+  /**
+   * Bends: turning off the way it's going (its velocity) onto the chosen heading, it should get
+   * round within `bendRun` m, cornering at `bendGrip` m/s² (× the grip): v = sqrt(a · bendRun / angle).
+   */
+  bendRun: 30,
+  bendGrip: 5,
+  /**
+   * A car ahead (within `laneWidth` m of its line) going slower: by `followGap` m behind it, it's
+   * down to that car's speed (the way it's going) plus `passSpeed` m/s, coming up on it gently
+   * enough for the company push (AI.personalSpace) to steer it past.
+   */
+  laneWidth: 2.5,
+  followGap: 10,
+  passSpeed: 3,
   /** Steering gain: steer input per radian of heading error. */
   steerGain: 2.2,
   /**
    * Allowed overspeed before braking (m/s); gravity alone keeps pushing downhill. `carefulMargin`
-   * where it's taking care (a tree on its path, or among many): the slope would carry it well past
-   * the careful speed otherwise.
+   * where it's taking care (something ahead caps it, or among many trees): the slope would carry
+   * it well past the careful speed otherwise. The pedals go in proportionally: full throttle
+   * `throttleBand` m/s under the target, full brake `brakeBand` m/s past the margin.
    */
   brakeMargin: 5,
   carefulMargin: 1.5,
+  throttleBand: 1,
+  brakeBand: 3,
   /**
    * Cairns: a standing varde ahead, `cairnRange` (min..max) m away and within `cairnCone` rad of
    * downhill, becomes the target: the route aims at it (`costCairn` per radian off it, downhill
@@ -170,7 +208,8 @@ const AI = {
    * of them (none past the list: forestSpeed). They're looked for at the same time where it is and
    * `woodsStep` m at a time out to `woodsLook` m the way it's going, and it slows in time to be down
    * to each spot's cap there, counting on braking only `woodsBrake` m/s² (it's often in the air
-   * over the bumps, where it can neither brake nor steer).
+   * over the bumps, where it can neither brake nor steer). With the way it's going clear of trunks
+   * as far as it looks, a few trees about (fewer than `woodsFrom`) don't slow it: it isn't in a wood.
    * (Trees stand at most one to a 6 m cell, so a full wood has about 12 within 12 m; 4 is about a
    * tree every 10 m, measured over the map.)
    * In it, the car drives at most `forestSpeed` m/s (`forestCreep` with a trunk within
@@ -180,6 +219,7 @@ const AI = {
    */
   forestRadius: 12,
   treeSpeeds: [Infinity, Infinity, 16, 12],
+  woodsFrom: 3,
   woodsLook: 120,
   woodsStep: 8,
   woodsBrake: 3,
@@ -251,8 +291,11 @@ const AI = {
  * - `chosen`: the heading it went for; `route`: the long-range route's.
  * - `squares`: the squares the woods planner last looked at (blocked by a trunk or not), and `plans`
  *   counts the plans, so a view knows when they've changed.
- * - `reason`: what mainly sets the way it's going (see RouteReason); `cairn`: the cairn it's going
- *   for; `company`: the cars pulling it toward them (pull > 0) or pushing it off (< 0).
+ * - `reason`: what mainly sets the way it's going (see RouteReason), and what it's slowing for;
+ *   `cairn`: the cairn it's going for; `company`: the cars pulling it toward them (pull > 0) or
+ *   pushing it off (< 0).
+ * - `limit`: what ahead holds its speed down (see speedLimit): where, the speed it has to be down to
+ *   there, and why; null when nothing does.
  */
 export interface AiDebug {
   fan: { yaw: number; clear: number }[];
@@ -264,11 +307,23 @@ export interface AiDebug {
   reason: string;
   cairn: { x: number; z: number } | null;
   company: { x: number; z: number; pull: number }[];
+  limit: { x: number; z: number; speed: number; why: SlowReason } | null;
 }
 
 /** An empty AiDebug, to hand a driver. */
 export function emptyAiDebug(): AiDebug {
-  return { fan: [], look: 0, chosen: 0, route: 0, squares: [], plans: 0, reason: '', cairn: null, company: [] };
+  return { fan: [], look: 0, chosen: 0, route: 0, squares: [], plans: 0, reason: '', cairn: null, company: [], limit: null };
+}
+
+/** What ahead holds the speed down (see speedLimit). */
+export type SlowReason = 'crest' | 'bend' | 'tree' | 'rock or side slope' | 'trees ahead' | 'car ahead';
+
+/** The fastest it may go now (m/s; Infinity: nothing ahead holds it), and what sets that: where, and the speed there. */
+interface SpeedLimit {
+  speed: number;
+  why: SlowReason | null;
+  at: number;
+  there: number;
 }
 
 /**
@@ -361,10 +416,11 @@ export class AiDriver {
   private flipped = 0;
   /** Among many trees: slow, careful, seeking open ground (see AI forest mode). */
   private forest = false;
-  /** The speed the trees about allow, here and ahead (m/s; see AI.treeSpeeds). */
+  /** The speed the trees about allow, here and ahead (m/s; see AI.treeSpeeds), and the woods alone (AI.woodsFrom). */
   private treeCap = Infinity;
-  /** Cars it can't see for trees (their positions, as the others list hands them over; see AI.goalSight). */
-  private readonly hidden = new Set<THREE.Vector3>();
+  private woodsCap = Infinity;
+  /** Cars it can't see for trees (see AI.goalSight). */
+  private readonly hidden = new Set<Car>();
   /** What mainly sets the route's way, worked out only for the debug view. */
   private routeReason: RouteReason = 'downhill';
   /** How long the car has lain with its engine dead and still (s). */
@@ -378,6 +434,8 @@ export class AiDriver {
   private pathAt = 0;
   /** Seconds until it may back and turn to face its path again. */
   private turnWait = 0;
+  /** The ground's height along the chosen heading, kept to fill each frame (see speedLimit). */
+  private readonly heights: number[] = [];
 
   /** @param cruiseSpeed preferred speed on snow in m/s; varies per car so traffic spreads out */
   constructor(
@@ -397,12 +455,13 @@ export class AiDriver {
     return this.forest ? this.path : null;
   }
 
-  /** @param others world positions of the other cars (the player included) */
-  update(dt: number, car: Car, others: readonly THREE.Vector3[]): AiDecision {
+  /** @param others the other cars (the player's included) */
+  update(dt: number, car: Car, others: readonly Car[]): AiDecision {
     this.time += dt;
     this.tabooLeft = Math.max(0, this.tabooLeft - dt);
     this.escape = Math.max(0, this.escape - dt);
     this.turnWait = Math.max(0, this.turnWait - dt);
+    if (this.debug) this.debug.limit = null;
     const q = car.model.root.quaternion;
     _fwd.set(0, 0, -1).applyQuaternion(q);
     _up.set(0, 1, 0).applyQuaternion(q);
@@ -450,12 +509,14 @@ export class AiDriver {
     if (this.routeTimer <= 0) {
       this.routeTimer = AI.routeEvery;
       this.hidden.clear();
-      for (const o of others) {
+      for (const other of others) {
+        const o = other.position;
         const d = Math.hypot(o.x - pos.x, o.z - pos.z);
-        if (d < AI.companyRange && d >= AI.personalSpace && !this.inSightOf(pos, o.x, o.z)) this.hidden.add(o);
+        if (d < AI.companyRange && d >= AI.personalSpace && !this.inSightOf(pos, o.x, o.z)) this.hidden.add(other);
       }
       const trees = this.obstacles.treesWithin(pos.x, pos.z, AI.forestRadius);
-      this.treeCap = this.treeLimit(pos, car.velocity, trees);
+      this.treeCap = this.treeLimit(pos, car.velocity, trees, 0);
+      this.woodsCap = this.treeLimit(pos, car.velocity, trees, AI.woodsFrom);
       this.forest = trees >= (this.forest ? AI.forestExit : AI.forestEnter);
       if (this.forest) {
         this.cairn = null;
@@ -535,9 +596,10 @@ export class AiDriver {
       debug.reason = this.escape > 0 ? 'escaping, any way it can' : way ? 'path out of the woods' : forest ? 'to open ground' : this.routeReason;
       debug.cairn = this.cairn && { x: this.cairn.x, z: this.cairn.z };
       debug.company.length = 0;
-      for (const o of others) {
+      for (const other of others) {
+        const o = other.position;
         const d = Math.hypot(o.x - pos.x, o.z - pos.z);
-        if (d >= AI.companyRange || d < 0.1 || this.hidden.has(o)) continue;
+        if (d >= AI.companyRange || d < 0.1 || this.hidden.has(other)) continue;
         debug.company.push({ x: o.x, z: o.z, pull: d < AI.personalSpace ? -(1 - d / AI.personalSpace) : 1 - d / AI.companyRange });
       }
     }
@@ -545,24 +607,29 @@ export class AiDriver {
     const error = wrapAngle(bestYaw - carYaw);
     const steer = THREE.MathUtils.clamp(error * AI.steerGain, -1, 1);
 
-    // Faster where the tyres grip, slower for trees, hazards and corners (less so where it grips).
+    // Faster where the tyres grip, and slow in time for what lies ahead.
     const grip = car.grip;
-    const hunting = this.cairn !== null;
-    const cautious = bestTreeDist < AI.cautionDistance && !hunting;
-    let target = (cautious ? AI.cautiousSpeed : this.cruiseSpeed) * Math.pow(grip, AI.gripSpeed);
-    if (this.hazardAt < AI.hazardDistance && !hunting) target *= AI.hazardSlow;
+    const gripScale = Math.pow(grip, AI.gripSpeed);
+    const cruise = this.cruiseSpeed * gripScale;
+    const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, others);
+    let target = Math.min(cruise, limit.speed);
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
     const creep = way ? way.bend > AI.pathBend : bestTreeDist < AI.forestCaution;
-    if (forest) target = Math.min(target, creep ? AI.forestCreep : AI.forestSpeed * Math.pow(grip, AI.gripSpeed));
-    // Trees about, here and ahead: slow enough to be down to their cap by the time it's there.
-    else target = Math.min(target, this.treeCap);
-    target *= 1 - Math.min(0.5, (Math.abs(error) * AI.cornerSlow) / grip);
+    if (forest) target = Math.min(target, creep ? AI.forestCreep : AI.forestSpeed * gripScale);
+    // Crests and the trees about keep the usual margin, as gravity pulls it on past either.
+    const careful = forest || (limit.speed < cruise && limit.why !== 'crest' && limit.why !== 'trees ahead');
+    const margin = careful ? AI.carefulMargin : AI.brakeMargin;
     const input: CarInput = {
-      throttle: speed < target ? 1 : 0,
-      brake: speed > target + (cautious || forest ? AI.carefulMargin : AI.brakeMargin) ? 1 : 0,
+      throttle: THREE.MathUtils.clamp((target - speed) / AI.throttleBand, 0, 1),
+      brake: THREE.MathUtils.clamp((speed - target - margin) / AI.brakeBand, 0, 1),
       steer,
       handbrake: false,
     };
+    if (debug) {
+      const held = !forest && limit.why !== null && limit.speed < cruise;
+      debug.limit = held ? { x: pos.x - Math.sin(bestYaw) * limit.at, z: pos.z - Math.cos(bestYaw) * limit.at, speed: limit.there, why: limit.why! } : null;
+      if (held) debug.reason += ` · ${input.brake > 0 ? 'braking' : 'slow'} for ${limit.why}`;
+    }
 
     // Stuck: pushing without getting anywhere.
     if (input.throttle === 0 || pos.distanceTo(this.anchor) > AI.stuckProgress) this.madeProgress(pos);
@@ -977,13 +1044,14 @@ export class AiDriver {
   }
 
   /** Yaw toward each nearby car and how strongly it pulls (+) or pushes (−); cars out of sight for trees don't pull. */
-  private companyBearings(from: THREE.Vector3, others: readonly THREE.Vector3[]): { yaw: number; pull: number }[] {
+  private companyBearings(from: THREE.Vector3, others: readonly Car[]): { yaw: number; pull: number }[] {
     const out: { yaw: number; pull: number }[] = [];
-    for (const o of others) {
+    for (const other of others) {
+      const o = other.position;
       const dx = o.x - from.x;
       const dz = o.z - from.z;
       const d = Math.hypot(dx, dz);
-      if (d >= AI.companyRange || d < 0.1 || this.hidden.has(o)) continue;
+      if (d >= AI.companyRange || d < 0.1 || this.hidden.has(other)) continue;
       const pull = d < AI.personalSpace ? -(1 - d / AI.personalSpace) : 1 - d / AI.companyRange;
       out.push({ yaw: Math.atan2(-dx, -dz), pull });
     }
@@ -1026,11 +1094,11 @@ export class AiDriver {
   /**
    * The speed the trees allow (see AI.treeSpeeds): `here` of them round the car, and ahead the way
    * `velocity` goes along the ground, each spot's cap raised by what braking can take off before
-   * it's there.
+   * it's there. Spots with fewer than `from` trees don't count.
    */
-  private treeLimit(pos: THREE.Vector3, velocity: THREE.Vector3, here: number): number {
+  private treeLimit(pos: THREE.Vector3, velocity: THREE.Vector3, here: number, from: number): number {
     const A = AI;
-    const cap = (trees: number) => A.treeSpeeds[trees] ?? A.forestSpeed;
+    const cap = (trees: number) => (trees < from ? Infinity : (A.treeSpeeds[trees] ?? A.forestSpeed));
     let limit = cap(here);
     const along = Math.hypot(velocity.x, velocity.z);
     if (along < 1) return limit;
@@ -1039,6 +1107,82 @@ export class AiDriver {
     for (let d = A.woodsStep; d <= A.woodsLook; d += A.woodsStep) {
       const at = cap(this.obstacles.treesWithin(pos.x + dx * d, pos.z + dz * d, A.forestRadius));
       if (at < Infinity) limit = Math.min(limit, Math.sqrt(at * at + 2 * A.woodsBrake * d));
+    }
+    return limit;
+  }
+
+  /**
+   * The fastest it may go now, for what lies ahead along `yaw` (the chosen heading): each thing caps
+   * the speed where it is, and it may go as fast as it can still brake down from in time, v =
+   * sqrt(cap² + 2·a·d) (see AI.planStep). Caps come from crests (AI.crestGap), the bend onto `yaw`
+   * (AI.bendRun), a tree on the way `treeDist` m off and rock face or a tipping side slope on the
+   * route (AI.cautiousSpeed, AI.hazardSlow, both only when it isn't going for a cairn), the trees about
+   * (treeLimit, worked out a few times a second) and slower cars ahead (AI.followGap).
+   * `cruise`: its speed here with nothing ahead.
+   */
+  private speedLimit(car: Car, pos: THREE.Vector3, yaw: number, cruise: number, treeDist: number, others: readonly Car[]): SpeedLimit {
+    const A = AI;
+    const g = GRAVITY;
+    const grip = car.grip;
+    const speed = Math.max(0, car.forwardSpeed);
+    const dx = -Math.sin(yaw);
+    const dz = -Math.cos(yaw);
+    const height = (d: number) => this.field.quickHeight(pos.x + dx * d, pos.z + dz * d);
+    // Braking downhill, the slope (over the first planBase m) takes some of it back.
+    const fall = (height(0) - height(A.planBase)) / A.planBase;
+    const a = Math.max(A.brakeMin, A.brakeDecel * grip - g * fall);
+    const reach = Math.min(A.planMax, (speed * speed) / (2 * a) + A.planBase);
+    const steps = Math.ceil(reach / A.planStep);
+    const crestSteps = Math.round(A.crestRange / A.planStep);
+    const heights = this.heights;
+    heights.length = 0;
+    for (let i = 0; i <= steps + crestSteps; i++) heights.push(height(i * A.planStep));
+    const limit: SpeedLimit = { speed: Infinity, why: null, at: 0, there: Infinity };
+    const cap = (d: number, v: number, why: SlowReason) => {
+      const now = Math.sqrt(v * v + 2 * a * Math.max(0, d));
+      if (now >= limit.speed) return;
+      limit.speed = now;
+      limit.why = why;
+      limit.at = Math.max(0, d);
+      limit.there = v;
+    };
+
+    // Crests: thrown off at each spot ahead, how fast it may be to come down within crestGap of the ground.
+    for (let i = 1; i <= steps; i++) {
+      const slope = (heights[i] - heights[Math.max(0, i - 2)]) / ((i - Math.max(0, i - 2)) * A.planStep);
+      let v2 = Infinity;
+      for (let j = 1; j <= crestSteps; j++) {
+        const s = j * A.planStep;
+        const over = heights[i] + slope * s - heights[i + j] - A.crestGap;
+        if (over > 0) v2 = Math.min(v2, (g * s * s) / (2 * over));
+      }
+      if (v2 < Infinity) cap(i * A.planStep, Math.max(A.crestFloor, Math.sqrt(v2)), 'crest');
+    }
+
+    // The bend from the way it's going onto the chosen heading.
+    const v = car.velocity;
+    if (Math.hypot(v.x, v.z) > 2) {
+      const turn = Math.abs(wrapAngle(yaw - Math.atan2(-v.x, -v.z)));
+      if (turn > 0.01) cap(0, Math.sqrt((A.bendGrip * grip * A.bendRun) / turn), 'bend');
+    }
+
+    // A tree on the way, and rock face or a tipping side slope on the route (unless it's after a cairn).
+    if (!this.cairn) {
+      if (treeDist < Infinity) cap(treeDist - A.cautionDistance, A.cautiousSpeed * Math.pow(grip, A.gripSpeed), 'tree');
+      if (this.hazardAt < Infinity) cap(this.hazardAt - A.hazardDistance, cruise * A.hazardSlow, 'rock or side slope');
+    }
+    // The trees about, here and ahead (already braked in time for); only a wood's, with its way clear.
+    const trees = treeDist === Infinity ? this.woodsCap : this.treeCap;
+    if (!this.forest && trees < limit.speed) Object.assign(limit, { speed: trees, why: 'trees ahead', at: 0, there: trees });
+
+    // Slower cars ahead on its line.
+    for (const other of others) {
+      const o = other.position;
+      const along = (o.x - pos.x) * dx + (o.z - pos.z) * dz;
+      if (along <= 0 || along > reach) continue;
+      if (Math.abs((o.x - pos.x) * dz - (o.z - pos.z) * dx) > A.laneWidth) continue;
+      const ov = other.velocity;
+      cap(along - A.followGap, Math.max(0, ov.x * dx + ov.z * dz) + A.passSpeed, 'car ahead');
     }
     return limit;
   }

@@ -943,7 +943,7 @@ export class Game {
   }
 
   private drive(driver: AiDriver, car: Car, dt: number): CarInput {
-    const others = this.allCars.filter((c) => c !== car).map((c) => c.position);
+    const others = this.allCars.filter((c) => c !== car);
     const decision = driver.update(dt, car, others);
     if (decision.reset) this.resetCar(car, decision.resetTo);
     // The autopilot's wreck is replaced next frame, as N would (traffic wrecks stay where they lie).

@@ -12,6 +12,8 @@ import type { PathPoint } from '../vehicle/woodsPath';
  *   wide) and where it ends (a `goalSize` m square).
  * - The cairn it's going for: a `cairn` ring; cars pulling it toward them: `pull` rings (pushing
  *   it off: `push`), `ring` m round, thicker the harder they pull.
+ * - What ahead holds its speed down (AiDebug.limit): a `limit` bar across its way there,
+ *   `limitLength` m long and `limitWidth` m wide.
  * - Over the car: what mainly sets the way it's going (AiDebug.reason), `labelHeight` m up. In the
  *   map view, which looks straight down, it's the HUD's smaller #ai-reason instead, under the car on
  *   screen: `labelGap` px below the lowest corner of a box `carBox` m round the car (half width,
@@ -36,6 +38,9 @@ const LOOK = {
   pull: new THREE.Color(0x1f6fff),
   push: new THREE.Color(0xff4b2b),
   ring: 3.2,
+  limit: new THREE.Color(0xff8a00),
+  limitLength: 3.6,
+  limitWidth: 0.6,
   labelHeight: 3.2,
   labelGap: 10,
   carBox: [1, 0.8, 2.4],
@@ -129,6 +134,12 @@ export class AiDebugView {
     ray(debug.chosen, Math.min(debug.look, 12), L.chosenWidth, L.chosen);
     if (debug.cairn) this.ring(debug.cairn.x, debug.cairn.z, L.ring, 0.5, L.cairn);
     for (const c of debug.company) this.ring(c.x, c.z, L.ring, 0.1 + 0.4 * Math.abs(c.pull), c.pull > 0 ? L.pull : L.push);
+    if (debug.limit) {
+      const { x, z } = debug.limit;
+      const half = L.limitLength / 2;
+      const across = { x: Math.cos(debug.chosen) * half, z: -Math.sin(debug.chosen) * half };
+      this.strip([{ x: x - across.x, z: z - across.z }, { x: x + across.x, z: z + across.z }], L.limitWidth, L.limit);
+    }
     if (fromAbove) this.placeTag(debug.reason, car, camera);
     else {
       this.label.position.set(at.x, at.y + L.labelHeight, at.z);
