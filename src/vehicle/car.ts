@@ -44,6 +44,12 @@ export interface CarInput {
   parkingBrake?: boolean;
   /** Brake only, never back up: held on from braking, it stops the car and holds it (the player's keys, see Input.car). */
   holdStill?: boolean;
+  /**
+   * In the air: turn the car's up toward this (world, any length) instead of levelling it to its
+   * flight path (see addAirAim), whatever its speed or however far over it is. The AI sets it to
+   * the ground's normal where it'll come down.
+   */
+  airUp?: Readonly<{ x: number; y: number; z: number }>;
 }
 
 /** What a body contact touched: snow/rock ground, a tree trunk, a boulder, or another moving body. */
@@ -200,6 +206,8 @@ const MAX_HIT_POINTS = 8;
 const LANDING_UPRIGHT = 0.7;
 const _grindContacts = Array.from({ length: MAX_GRIND_CONTACTS }, () => new THREE.Vector3());
 const _grindNormal = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+const _axis = new THREE.Vector3();
 const _grindCentre = new THREE.Vector3();
 /** World-space move of the car by its crush (see advanceIntoCrush). */
 const _shift = new THREE.Vector3();
@@ -642,7 +650,10 @@ export class Car {
       _imp.set(0, 0, 0);
       if (A.leveling === 'auto') _imp.addScaledVector(_right, input.brake * A.pitchTorque * dt);
       _imp.addScaledVector(_fwd, -input.steer * A.rollTorque * dt);
-      if (!this.bodyTouching && (A.leveling === 'auto' || holdLevel)) this.addAirLeveling(_imp, dt);
+      if (!this.bodyTouching) {
+        if (input.airUp) this.addAirAim(_imp, input.airUp, dt);
+        else if (A.leveling === 'auto' || holdLevel) this.addAirLeveling(_imp, dt);
+      }
       this.body.applyTorqueImpulse(_imp, true);
     } else {
       if (this.airTime > 0.25) this.events?.land(this, _p.clone(), Math.max(0, -_lin.y));
@@ -698,6 +709,28 @@ export class Car {
     const pitchAcc = A.levelPitch * pitchError - A.levelPitchDamping * _ang.dot(_right);
     const rollError = _right.y; // + = right side high
     const rollAcc = A.levelRoll * rollError - A.levelRollDamping * _ang.dot(_fwd);
+    torqueImpulse.addScaledVector(_right, pitchAcc * pitchInertia * dt);
+    torqueImpulse.addScaledVector(_fwd, rollAcc * rollInertia * dt);
+  }
+
+  /**
+   * Adds the torque impulse that turns the car's up toward `up` (see CarInput.airUp): the same
+   * spring and damping as the levelling (air.levelPitch and the rest), on the turn that takes the
+   * up there, split into pitch and roll.
+   */
+  private addAirAim(torqueImpulse: THREE.Vector3, up: Readonly<{ x: number; y: number; z: number }>, dt: number): void {
+    const A = this.cfg.air;
+    const [pitchInertia, , rollInertia] = this.cfg.inertia;
+    _aim.set(up.x, up.y, up.z).normalize();
+    // The turn taking the car's up to the aim: about this axis (world), by its length (rad).
+    _axis.crossVectors(_up, _aim);
+    const sin = _axis.length();
+    const angle = Math.atan2(sin, _up.dot(_aim));
+    // Right over (no axis to speak of): roll it back.
+    if (sin < 1e-4) _axis.copy(_fwd).multiplyScalar(angle);
+    else _axis.multiplyScalar(angle / sin);
+    const pitchAcc = A.levelPitch * _axis.dot(_right) - A.levelPitchDamping * _ang.dot(_right);
+    const rollAcc = A.levelRoll * _axis.dot(_fwd) - A.levelRollDamping * _ang.dot(_fwd);
     torqueImpulse.addScaledVector(_right, pitchAcc * pitchInertia * dt);
     torqueImpulse.addScaledVector(_fwd, rollAcc * rollInertia * dt);
   }
@@ -1476,6 +1509,28 @@ export class Car {
       this.debris.fluids.drip(at.x, at.z, kind, size, velocity, 1 + Math.min(speed, 30) * 0.08);
     }
     return lost;
+  }
+
+  /**
+   * Up on the wheels of one side: the side still on the ground (1 right, −1 left), or 0 when both
+   * sides are on it, or neither (or one side has lost all its wheels, so it can't be up on the other).
+   */
+  get onOneSide(): -1 | 0 | 1 {
+    let left = false;
+    let right = false;
+    let leftWheels = false;
+    let rightWheels = false;
+    for (const w of this.wheels) {
+      if (!w.attached) continue;
+      const isRight = w.anchor.x > 0;
+      if (isRight) rightWheels = true;
+      else leftWheels = true;
+      if (!w.grounded) continue;
+      if (isRight) right = true;
+      else left = true;
+    }
+    if (!leftWheels || !rightWheels || left === right) return 0;
+    return right ? 1 : -1;
   }
 
   /** True while the body itself drags along something (for scrape sounds and sparks). */

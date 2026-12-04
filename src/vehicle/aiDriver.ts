@@ -117,6 +117,34 @@ const AI = {
   laneWidth: 2.5,
   followGap: 10,
   passSpeed: 3,
+  /**
+   * In the air: it works out where it comes down (thrown on from where it is, gravity only, in
+   * `landStep` s steps out to `landLook` s, until its middle is within `landClear` m of the
+   * ground) and turns the car to sit flat on the ground there (CarInput.airUp: the ground's
+   * normal, sampled `landSpan` m apart). Nowhere in sight: it levels to its flight path, as S does.
+   */
+  landStep: 0.05,
+  landLook: 3,
+  landClear: 0.7,
+  landSpan: 2,
+  /**
+   * Up on one side's wheels for `tipAfter` s: it steers hard toward the side still on the ground
+   * and lifts off the throttle, so the car drops back onto all four.
+   */
+  tipAfter: 0.1,
+  /**
+   * Turned round (spun, sliding tail first down the slope): with the way it wants to go more than
+   * `jTurnFrom` rad off its nose and not driving forward faster than `jTurnForward` m/s, it reverses
+   * with the wheels turned so the nose swings round (a J-turn), until it's within `jTurnTo` rad;
+   * then it drives off forward. Out on open ground only (in the woods it backs and turns with care,
+   * see planEscape). At most `jTurnMax` s at a time (backed against something, say), then not
+   * again for `jTurnWait` s.
+   */
+  jTurnFrom: 2,
+  jTurnTo: 1,
+  jTurnForward: 2,
+  jTurnMax: 5,
+  jTurnWait: 3,
   /** Steering gain: steer input per radian of heading error. */
   steerGain: 2.2,
   /**
@@ -436,6 +464,13 @@ export class AiDriver {
   private turnWait = 0;
   /** The ground's height along the chosen heading, kept to fill each frame (see speedLimit). */
   private readonly heights: number[] = [];
+  /** How long it has been up on one side's wheels (s; see AI.tipAfter). */
+  private tipped = 0;
+  /** How long it has been reversing round (s), and from when (its own time) it may again (see AI.jTurnFrom). */
+  private jTurning = 0;
+  private jTurnAgain = 0;
+  /** The ground's normal where it'll come down (see landing). */
+  private readonly landUp = new THREE.Vector3();
 
   /** @param cruiseSpeed preferred speed on snow in m/s; varies per car so traffic spreads out */
   constructor(
@@ -492,10 +527,17 @@ export class AiDriver {
       return { input: idle, reset: true };
     }
 
-    // Airborne: hold S to engage the air levelling. Flying isn't being stuck.
+    // Airborne: turn to land flat on the ground where it comes down (or level to its flight path,
+    // as holding S does, with no ground in sight). Flying isn't being stuck.
     if (car.groundedWheels === 0) {
       this.madeProgress(pos);
-      return { input: { ...idle, brake: 1 }, reset: false };
+      this.tipped = 0;
+      const airUp = this.landing(pos, car.velocity) ?? undefined;
+      if (this.debug) {
+        this.debug.reason = airUp ? 'in the air: lining up to land' : 'in the air: levelling';
+        this.debug.fan.length = 0;
+      }
+      return { input: { ...idle, brake: 1, airUp }, reset: false };
     }
 
     const carYaw = Math.atan2(-_fwd.x, -_fwd.z);
@@ -625,7 +667,26 @@ export class AiDriver {
       steer,
       handbrake: false,
     };
+    // Turned round: reverse round, swinging the nose to the way it wants to go, rather than drive
+    // on up the slope to turn (see AI.jTurnFrom).
+    const turnedRound = Math.abs(error) > (this.jTurning > 0 ? AI.jTurnTo : AI.jTurnFrom);
+    if (!forest && turnedRound && speed < AI.jTurnForward && this.time > this.jTurnAgain) {
+      this.jTurning += dt;
+      if (this.jTurning > AI.jTurnMax) this.jTurnAgain = this.time + AI.jTurnWait;
+      // Backing, the steering turns it the other way.
+      Object.assign(input, { throttle: 0, brake: 1, steer: -Math.sign(error) });
+      if (debug) debug.reason = 'turned round: reversing round';
+    } else this.jTurning = 0;
+    // Up on one side's wheels: steer toward the side still down and lift off, to drop back on all four.
+    const side = car.onOneSide;
+    this.tipped = side !== 0 ? this.tipped + dt : 0;
+    const tipping = this.tipped > AI.tipAfter;
+    if (tipping) {
+      input.steer = -side;
+      input.throttle = 0;
+    }
     if (debug) {
+      if (tipping) debug.reason += ' · on two wheels: steering into it';
       const held = !forest && limit.why !== null && limit.speed < cruise;
       debug.limit = held ? { x: pos.x - Math.sin(bestYaw) * limit.at, z: pos.z - Math.cos(bestYaw) * limit.at, speed: limit.there, why: limit.why! } : null;
       if (held) debug.reason += ` · ${input.brake > 0 ? 'braking' : 'slow'} for ${limit.why}`;
@@ -1185,6 +1246,24 @@ export class AiDriver {
       cap(along - A.followGap, Math.max(0, ov.x * dx + ov.z * dz) + A.passSpeed, 'car ahead');
     }
     return limit;
+  }
+
+  /**
+   * The ground's normal where the car, thrown on from `pos` at `velocity` under gravity alone,
+   * comes down (see AI.landStep); null if it doesn't within AI.landLook s.
+   */
+  private landing(pos: THREE.Vector3, velocity: THREE.Vector3): THREE.Vector3 | null {
+    const A = AI;
+    let { x, y, z } = pos;
+    let vy = velocity.y;
+    for (let t = 0; t < A.landLook; t += A.landStep) {
+      vy -= GRAVITY * A.landStep;
+      x += velocity.x * A.landStep;
+      y += vy * A.landStep;
+      z += velocity.z * A.landStep;
+      if (y - this.field.quickHeight(x, z) < A.landClear) return this.field.normal(x, z, this.landUp, A.landSpan / 2);
+    }
+    return null;
   }
 
   /**
