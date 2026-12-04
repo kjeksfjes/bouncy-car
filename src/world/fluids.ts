@@ -18,6 +18,9 @@ const FLUIDS = {
   spread: 6,
 };
 
+/** Stains draw after the ground's see-through layers (order 0), before the weather's (0.5 and up). */
+const STAINS_ORDER = 0.1;
+
 /** Feel values for drops falling from a leaking car. */
 const DROPS = {
   capacity: 96,
@@ -124,6 +127,9 @@ export class Fluids {
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
+    // After the tracks in sand (see GroundScars: see-through too, lying as flat on the ground, and
+    // drawn in no set order against these): a track pressed over a stain doesn't paint it out.
+    this.mesh.renderOrder = STAINS_ORDER;
     scene.add(this.mesh);
 
     // A low-poly bead, glossy so it catches the light.
