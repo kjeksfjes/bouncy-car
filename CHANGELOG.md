@@ -3,6 +3,43 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.14.0 – "Deep Snow and Horns" (2026-12-04)
+
+The snow is no longer the grassland painted white: it lies where wind,
+sun and shelter put it, it's deep enough to sink into, and the two snowy
+biomes get a lie of the land of their own. The cars get horns, too.
+
+- **Snow that lies like snow:** every spot has a depth, a softness and a
+  kind – powder where it's sheltered, wind-loaded drifts in lees and
+  hollows, thin scoured snow on crests, sun crust, ice, slush in the thaw.
+  (Dev: a snow inspection view, and the snow under the car in the readout.)
+- **Driving in snow:** the car sinks in by depth and softness, to its belly
+  in deep powder, riding up at speed. Deep snow holds it back, the front
+  tyres plough, slides brake themselves, bumps and landings are soaked up,
+  and hits on soft snow do as little as half the harm. Grip follows the
+  kind of snow, ice slipperiest.
+- **Snow tracks:** ruts with steep walls, berms of pushed-aside snow, a
+  packed floor darker and bluer the deeper they go, and the tread printed
+  in it (smeared away when sliding) – crumbly in powder, chunky in crust,
+  wet in slush. The body ploughs ruts and dents of its own.
+- **The snowy mountain:** the top 1.2 km is steeper, laid out as wide bowls
+  between sharp icy ridges, with cliff bands cut by ramp gaps and narrow
+  couloirs, cornices on the lee ridges and sastrugi in scoured snow. Loose
+  funnels of red and blue poles lead into the couloirs, one near the spawn
+  line on the first band; they bend away from anything and spring back.
+- **The snowy forest:** a gentler slope in benches and roll-overs, broader
+  valleys, winding half-pipe creeks through the trees, and fields of soft
+  snow pillows over buried boulders.
+- **Horns:** AI cars honk now and then as they pass – a honk-honk, a long
+  blast or honk-honk-hooonk, bent by Doppler. Hold H to honk your own
+  (a little deeper); nearby cars may answer, some in kind. The controls
+  legend moves to ?.
+- **Sand:** the body marks the sand wherever it touches – bands from slides
+  on the roof or side, dents from hits – and driving slowly raises less dust.
+- **Fixes:** the car's hitbox and hanging panels sink into sand and snow
+  with it, so rocks no longer rest above the boot; the suspension settles
+  faster in snow. (Dev: a view of the colliders near the car, 0.)
+
 ## v0.13.0 – "Into the Desert" (2026-11-28)
 
 Below the grassland the mountain dries out into a steppe and then an
