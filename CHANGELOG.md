@@ -3,6 +3,12 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.14.1 – "Unstuck in Deep Snow" (2026-12-04)
+
+- **Fix:** the car no longer gets stuck in deep snow. Its body box sank
+  into the ground with the drawn car and lifted it off its wheels; now
+  only the box's top comes down.
+
 ## v0.14.0 – "Deep Snow and Horns" (2026-12-04)
 
 The snow is no longer the grassland painted white: it lies where wind,
