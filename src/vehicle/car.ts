@@ -200,6 +200,9 @@ const _shift = new THREE.Vector3();
 
 /** Contacts closer than this (m) count as touching. */
 const CONTACT_TOUCH_DIST = 0.02;
+/** The lower body box's least half height (m), sunk as deep as it's tall (see Car.placeHull). */
+const MIN_HULL_HALF = 0.03;
+
 /**
  * Steps (0.25 s) a panel that broke onto its hinge keeps taking the crash's crush: a crash pushes
  * the body in over several steps, and the panel goes in with it. After that, an open panel
@@ -219,6 +222,8 @@ export class Car {
    */
   private readonly hullOffsets = new Map<number, THREE.Vector3>();
   private hullSink = 0;
+  /** The lower body box's half length now, its ends pulled in by the crush (see fitHullToCrush). */
+  private lowerHalfZ: number;
   private readonly wheels: Wheel[] = [];
   private readonly pending = new Map<number, PendingImpact>();
   private readonly panels: HingedPanels;
@@ -352,6 +357,7 @@ export class Car {
       this.groundTouchList.push(touch);
     }
     this.lowerHull = { center: hull.lower.center.clone(), half: hull.lower.half.clone() };
+    this.lowerHalfZ = hull.lower.half.z;
     this.cabinHull = { center: hull.cabin.center.clone(), half: hull.cabin.half.clone() };
     // Envelope of both boxes, used to aim dents inward.
     const envelope = new THREE.Box3();
@@ -1034,7 +1040,8 @@ export class Car {
     const front = center.z - half.z + this.crush.depth('front');
     const rear = center.z + half.z - this.crush.depth('rear');
     const offset = new THREE.Vector3(center.x, center.y, (front + rear) / 2);
-    this.lowerCollider.setHalfExtents({ x: half.x, y: half.y, z: (rear - front) / 2 });
+    // placeHull sets the box's size: its height follows the sink into sand or snow.
+    this.lowerHalfZ = (rear - front) / 2;
     this.hullOffsets.set(this.lowerCollider.handle, offset);
 
     // The cabin box's bottom stays put; its top comes down with the roof.
@@ -1048,16 +1055,25 @@ export class Car {
 
   /**
    * Sinks the body boxes with the drawn car (see sink), so what lies on the car or hits it meets
-   * the body where it's drawn. Only when the sink has moved by more than a millimetre, unless
-   * `always` (the boxes' own offsets just changed).
+   * the body where it's drawn. The cabin box moves down whole; the lower box only brings its top
+   * down, its underside staying where the suspension carries it: the ground the car is drawn sunk
+   * into is still there to the physics, and a box pushed into it would beach the car. Only when
+   * the sink has moved by more than a millimetre, unless `always` (the boxes' own offsets just changed).
    */
   private placeHull(always = false): void {
     if (!always && Math.abs(this.sink - this.hullSink) < 0.001) return;
     this.hullSink = this.sink;
     for (const [handle, base] of this.hullOffsets) {
+      const collider = this.colliders.get(handle)!;
       const offset = this.colliderOffsets.get(handle)!.copy(base);
-      offset.y -= this.sink;
-      this.colliders.get(handle)!.setTranslationWrtParent(offset);
+      if (collider === this.lowerCollider) {
+        // Keeps a sliver of box when the sink is as deep as the box is tall.
+        const fullHalf = this.lowerHull.half.y;
+        const halfY = Math.max(MIN_HULL_HALF, fullHalf - this.sink / 2);
+        collider.setHalfExtents({ x: this.lowerHull.half.x, y: halfY, z: this.lowerHalfZ });
+        offset.y += halfY - fullHalf;
+      } else offset.y -= this.sink;
+      collider.setTranslationWrtParent(offset);
     }
   }
 
