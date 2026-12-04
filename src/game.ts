@@ -273,6 +273,7 @@ export class Game {
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
+    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z);
   }
 
   start(): void {
@@ -343,6 +344,9 @@ export class Game {
     // ? (by the character, wherever it sits on the keyboard) shows and hides the controls.
     if (this.input.consume('char:?')) this.hud.toggleLegend();
     // While paused, only the camera and mute keys act; the rest are dropped, not queued.
+    // Dev: Shift+N lines the AI cars up beside you, now and at every start (it also presses N, so it goes first).
+    const grid = this.devMode && this.input.consume('shift:KeyN');
+    if (grid) this.input.consume('KeyN');
     const reset = this.input.consume('KeyR');
     const replace = this.input.consume('KeyN');
     const nextBiome = this.input.consume('KeyB');
@@ -360,6 +364,12 @@ export class Game {
     const drop = this.devMode && this.input.consume('shift:KeyF');
     const tip = this.devMode && this.input.consume('KeyF') && !drop;
     if (!this.paused) {
+      if (grid) {
+        const on = !this.devKept.grid;
+        this.keepDev({ grid: on });
+        if (on) this.lineUp();
+        this.hud.toast(on ? 'GRID START: AI CARS LINE UP BESIDE YOU' : 'GRID START: OFF');
+      }
       if (reset) this.resetCar(this.car);
       if (replace || this.autopilotWantsCar) this.replaceCar();
       this.autopilotWantsCar = false;
@@ -536,8 +546,11 @@ export class Game {
     }
 
     const controls = new Map<Car, CarInput>();
-    controls.set(this.car, this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed));
-    for (const a of this.traffic.cars) controls.set(a.car, this.drive(a.driver, a.car, gt));
+    const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed);
+    // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
+    if (this.traffic.holding && own.throttle > 0) this.traffic.go();
+    controls.set(this.car, this.traffic.holding ? { ...HOLD_STILL, steer: own.steer } : own);
+    for (const a of this.traffic.cars) controls.set(a.car, this.traffic.holding ? HOLD_STILL : this.drive(a.driver, a.car, gt));
 
     const cars = this.allCars;
     // Slow motion feeds physics less time: it still steps at PHYSICS_STEP (damage and the rest
@@ -831,8 +844,8 @@ export class Game {
 
   /** Dev: lights up the dev card's rows for what's on now. */
   private markDevCard(): void {
-    const { enginesOff, eagerHonks, colliders } = this.devKept;
-    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+    const { enginesOff, eagerHonks, colliders, grid } = this.devKept;
+    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
   }
 
   /** Dev: the settings as they were left last time (see DEV_STORE). */
@@ -1019,6 +1032,13 @@ export class Game {
     car.resetUpright(this.field, clearPose(this.obstacles, p.x, p.z, yaw) ?? fallback);
   }
 
+  /** Dev: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
+  private lineUp(): void {
+    const { x, z } = this.car.position;
+    this.car.resetUpright(this.field, { x, z, yaw: 0 });
+    this.traffic.lineUp(x, z);
+  }
+
   private replaceCar(): void {
     const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
@@ -1041,7 +1061,8 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 
 /**
  * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
- * honk (Shift+E), the collider view (0) and the terrain inspection view (I). Kept in the browser
+ * honk (Shift+E), the collider view (0), the terrain inspection view (I) and starting with the AI
+ * cars lined up beside you (Shift+N). Kept in the browser
  * under DEV_STORE, so a reload in dev mode comes back with them; leaving dev mode clears them.
  */
 interface DevSettings {
@@ -1049,8 +1070,12 @@ interface DevSettings {
   eagerHonks: boolean;
   colliders: boolean;
   inspect: InspectMode | null;
+  grid: boolean;
 }
-const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null };
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false };
+
+/** What a lined-up car does while it waits for the player's throttle. */
+const HOLD_STILL: CarInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, holdStill: true };
 const DEV_STORE = 'bouncy.dev';
 
 /** Dev mode's settings as kept last time, or all off when nothing is kept (see DevSettings). */

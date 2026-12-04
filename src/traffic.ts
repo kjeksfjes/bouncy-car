@@ -38,6 +38,12 @@ const TRAFFIC = {
   /** Underground by more than this (m) = fell through unloaded ground. */
   underground: 3,
   paints: ['#c8552b', '#6f8f3a', '#4f7fb0', '#e6dcc2', '#8b5a2b', '#a83232', '#3f6f6a'],
+  /**
+   * Dev: lined up across the slope beside the player (see lineUp), `gridGap` m apart, a spot moved
+   * on outward while a trunk or boulder stands within `gridClearance` m of it.
+   */
+  gridGap: 6,
+  gridClearance: 2.5,
 };
 
 export interface AiCar {
@@ -53,6 +59,8 @@ const _n = new THREE.Vector3();
 export class Traffic {
   private readonly active: AiCar[] = [];
   private timer = TRAFFIC.firstSpawnDelay;
+  /** Lined up and waiting for the player to set off (see lineUp, go). */
+  private waiting = false;
 
   constructor(
     private readonly field: TerrainField,
@@ -63,6 +71,38 @@ export class Traffic {
 
   get cars(): readonly AiCar[] {
     return this.active;
+  }
+
+  /** Whether the cars are lined up, holding still (the player's too) until the player sets off (see lineUp). */
+  get holding(): boolean {
+    return this.waiting;
+  }
+
+  /**
+   * Dev: replaces the traffic with a full line of cars across the slope beside (x, z), facing
+   * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`.
+   */
+  lineUp(x: number, z: number): void {
+    const T = TRAFFIC;
+    for (const { car } of this.active) car.dispose();
+    this.active.length = 0;
+    for (let i = 0; i < T.maxCars; i++) {
+      // Left, right, further left, further right.
+      const side = i % 2 === 0 ? -1 : 1;
+      let across = x + side * T.gridGap * (Math.floor(i / 2) + 1);
+      const taken = () => this.obstacles.blocking(across, z, T.gridClearance) || this.active.some((a) => Math.abs(a.car.position.x - across) < T.gridGap * 0.9);
+      // Out past the trees, but not for ever in a dense wood: there it stands among them.
+      for (let tries = 0; tries < 8 && taken(); tries++) across += side * T.gridGap;
+      _spot.set(across, this.field.height(across, z) + 1, z);
+      this.spawn(_spot.clone(), 0, 0);
+    }
+    this.waiting = true;
+    this.timer = T.spawnGapMin;
+  }
+
+  /** The lined-up cars set off. */
+  go(): void {
+    this.waiting = false;
   }
 
   /** Removes a car right away (e.g. its physics blew up). */
@@ -121,14 +161,16 @@ export class Traffic {
     return null;
   }
 
-  /** Places a car already rolling downhill at its cruise speed, as if mid-run. */
-  private spawn(at: THREE.Vector3): void {
+  /**
+   * Places a car facing `yaw` (by default roughly downhill), rolling that way at `rolling` × its
+   * cruise speed (by default already going, as if mid-run).
+   */
+  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8): void {
     const T = TRAFFIC;
-    const yaw = (Math.random() - 0.5) * 0.4;
     const cruise = T.cruiseMin + Math.random() * (T.cruiseMax - T.cruiseMin);
     const paint = T.paints[Math.floor(Math.random() * T.paints.length)];
     const car = this.createCar(at, yaw, paint);
-    const speed = cruise * 0.8;
+    const speed = cruise * rolling;
     car.body.setLinvel({ x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed }, true);
     this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, cruise) });
   }
