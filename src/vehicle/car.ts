@@ -213,6 +213,12 @@ export class Car {
   private readonly colliders = new Map<number, RAPIER.Collider>();
   /** Each collider's offset from the body origin (car-local); colliders are unrotated. */
   private readonly colliderOffsets = new Map<number, THREE.Vector3>();
+  /**
+   * The body boxes' offsets before the sink into sand or snow (see fitHullToCrush), and
+   * the sink they're at now (m): they sink with the drawn car (see placeHull).
+   */
+  private readonly hullOffsets = new Map<number, THREE.Vector3>();
+  private hullSink = 0;
   private readonly wheels: Wheel[] = [];
   private readonly pending = new Map<number, PendingImpact>();
   private readonly panels: HingedPanels;
@@ -280,6 +286,8 @@ export class Car {
 
   private readonly prevPos = new THREE.Vector3();
   private readonly currPos = new THREE.Vector3();
+  /** How far between the last two physics steps the car was last drawn (see syncVisual). */
+  private drawnAlpha = 1;
   private readonly prevQuat = new THREE.Quaternion();
   private readonly currQuat = new THREE.Quaternion();
 
@@ -335,6 +343,7 @@ export class Car {
       const collider = world.createCollider(desc, this.body);
       this.colliders.set(collider.handle, collider);
       this.colliderOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
+      this.hullOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
     }
     [this.lowerCollider, this.cabinCollider] = [...this.colliders.values()];
     for (const handle of this.colliders.keys()) {
@@ -611,6 +620,7 @@ export class Car {
     this.tyreLoad = loadSum / (cfg.mass * GRAVITY);
     if (grounded > 0) this.sampleTyreGround();
     this.settleIntoSand(grounded, dt);
+    this.placeHull();
 
     // --- Aerodynamic drag ∝ v².
     _imp.copy(_lin).multiplyScalar(-_lin.length() * cfg.aeroDrag * dt);
@@ -1025,16 +1035,30 @@ export class Car {
     const rear = center.z + half.z - this.crush.depth('rear');
     const offset = new THREE.Vector3(center.x, center.y, (front + rear) / 2);
     this.lowerCollider.setHalfExtents({ x: half.x, y: half.y, z: (rear - front) / 2 });
-    this.lowerCollider.setTranslationWrtParent(offset);
-    this.colliderOffsets.set(this.lowerCollider.handle, offset);
+    this.hullOffsets.set(this.lowerCollider.handle, offset);
 
     // The cabin box's bottom stays put; its top comes down with the roof.
     const cabin = this.cabinHull;
     const drop = Math.min(this.crush.roofDepth(), cabin.half.y * 1.5);
     const cabinOffset = new THREE.Vector3(cabin.center.x, cabin.center.y - drop / 2, cabin.center.z);
     this.cabinCollider.setHalfExtents({ x: cabin.half.x, y: cabin.half.y - drop / 2, z: cabin.half.z });
-    this.cabinCollider.setTranslationWrtParent(cabinOffset);
-    this.colliderOffsets.set(this.cabinCollider.handle, cabinOffset);
+    this.hullOffsets.set(this.cabinCollider.handle, cabinOffset);
+    this.placeHull(true);
+  }
+
+  /**
+   * Sinks the body boxes with the drawn car (see sink), so what lies on the car or hits it meets
+   * the body where it's drawn. Only when the sink has moved by more than a millimetre, unless
+   * `always` (the boxes' own offsets just changed).
+   */
+  private placeHull(always = false): void {
+    if (!always && Math.abs(this.sink - this.hullSink) < 0.001) return;
+    this.hullSink = this.sink;
+    for (const [handle, base] of this.hullOffsets) {
+      const offset = this.colliderOffsets.get(handle)!.copy(base);
+      offset.y -= this.sink;
+      this.colliders.get(handle)!.setTranslationWrtParent(offset);
+    }
   }
 
   /**
@@ -1282,6 +1306,7 @@ export class Car {
       w.grounded = false;
     }
     this.sink = this.prevSink = 0;
+    this.placeHull();
     this.captureTransform();
     this.prevPos.copy(this.currPos);
     this.prevQuat.copy(this.currQuat);
@@ -1290,6 +1315,7 @@ export class Car {
 
   /** Interpolates the visual between the last two physics states. */
   syncVisual(alpha: number, frameDt: number): void {
+    this.drawnAlpha = alpha;
     const lamp = this.braking ? BRAKE_LIGHT.on : BRAKE_LIGHT.off;
     this.model.brakeLight.emissive.copy(lamp.colour);
     this.model.brakeLight.emissiveIntensity = lamp.intensity;
@@ -1522,6 +1548,11 @@ export class Car {
 
   private localToWorld(local: THREE.Vector3): THREE.Vector3 {
     return local.clone().applyQuaternion(this.currQuat).add(this.currPos);
+  }
+
+  /** How far (m) the drawn car trails its physics body, between steps (see syncVisual), into `out`. */
+  drawnLag(out: THREE.Vector3): THREE.Vector3 {
+    return out.subVectors(this.prevPos, this.currPos).multiplyScalar(1 - this.drawnAlpha);
   }
 
   get position(): THREE.Vector3 {

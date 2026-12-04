@@ -6,6 +6,7 @@ import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
 import { Input } from './input';
 import { AiDebugView } from './render/aiDebug';
+import { ColliderView } from './render/colliderView';
 import { OrbitCamera } from './render/orbitCamera';
 import { HeliCamera } from './render/heliCamera';
 import { MapCamera } from './render/mapCamera';
@@ -108,6 +109,8 @@ const _gale = new THREE.Vector3();
 const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
 
+const _lag = new THREE.Vector3();
+
 export class Game {
   readonly stage: Stage;
   readonly world: RAPIER.World;
@@ -194,6 +197,8 @@ export class Game {
   private readonly ai: AiDriver;
   /** What the autopilot weighs, drawn on the ground while it drives (see AiDebugView). */
   private readonly aiDebug: AiDebugView;
+  /** Dev: the physics colliders near the car, as wireframe (0). */
+  private readonly colliderView: ColliderView;
   private autopilot = false;
   /** The autopilot has asked for a new car (see drive). */
   private autopilotWantsCar = false;
@@ -224,6 +229,7 @@ export class Game {
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
     this.ai = new AiDriver(this.field, obstacles);
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
+    this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint));
     // Both cameras orbit with the mouse; only the active one takes the input.
@@ -455,6 +461,8 @@ export class Game {
       if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
       else location.reload();
     }
+    // Dev: show the physics colliders near the car (0).
+    if (this.devMode && this.input.consume('Digit0')) this.hud.toast(this.colliderView.toggle() ? 'Colliders: shown' : 'Colliders: hidden');
     // Dev: go to a distance downhill and across (J), asked for in a small form.
     if (this.devMode && this.input.consume('KeyJ')) {
       const { x, z } = this.car.position;
@@ -590,6 +598,7 @@ export class Game {
     this.updateWarmth(dt);
     this.ai.debug = this.autopilot && this.showAiDebug ? (this.ai.debug ?? emptyAiDebug()) : null;
     this.aiDebug.update(this.ai.debug, this.ai.woodsPath, this.car.model.root, this.stage.camera, this.mapView);
+    this.colliderView.update(this.world, pos, this.car.drawnLag(_lag));
     // Traffic may have despawned cars just now; again use a fresh list.
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
