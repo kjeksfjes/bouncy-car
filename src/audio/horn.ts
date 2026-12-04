@@ -12,10 +12,10 @@
  * as [start, length] in s, a quick honk-honk, one long blast, or a honk-honk then a long one. No two
  * honks quite alike: each press's length is stretched by a factor in `vary.length`, each pause
  * between presses by one in `vary.gap`. Feel values, picked by ear from side-by-side renders
- * (deeper horns won over 410/515 Hz).
+ * (deeper horns won, twice over: over 410/515 Hz, then over 320–360 Hz).
  */
 export const HORN = {
-  low: [320, 360] as const,
+  low: [272, 306] as const,
   interval: 1.26,
   harmonics: 40,
   jitter: 0.02,

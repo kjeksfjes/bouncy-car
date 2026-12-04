@@ -138,6 +138,7 @@ export class Game {
   private inspectMode: InspectMode | null = null;
   /** Dev mode: the test shortcuts, their legend and where the car is (see DEV_WORD). */
   private devMode = DEV_FROM_URL;
+  private devKept = storedDev();
   /** Dev: the camera straight above (V), and the 2D map over the screen (Shift+V). */
   private mapView = false;
   private mapOverlay: MapOverlay | null = null;
@@ -234,6 +235,7 @@ export class Game {
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint));
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
+    if (this.devMode) this.restoreDev();
     this.orbit = new OrbitCamera(this.stage.camera, this.field, this.pointer);
     this.heli = new HeliCamera(this.stage.camera, this.field, this.pointer);
     const ground = (x: number, z: number) => this.terrain.surfaceHeight(x, z);
@@ -372,9 +374,18 @@ export class Game {
       }
     }
     if (this.input.consume('KeyM')) this.audio.toggleMute();
+    // Dev: Shift+E makes the AI cars honk at every pass and answer every honk, for trying the horns.
+    if (this.devMode && this.input.consume('shift:KeyE')) {
+      this.input.consume('KeyE');
+      const eagerHonks = this.audio.toggleEagerHonks();
+      this.keepDev({ eagerHonks });
+      this.hud.toast(eagerHonks ? 'HONKS: ALWAYS' : 'HONKS: NOW AND THEN');
+    }
     // Dev: E silences the engines, to hear the rest better (not the E in typing the dev word).
     if (this.devMode && this.input.consume('KeyE') && !this.input.startsTyping(DEV_WORD)) {
-      this.hud.toast(this.audio.toggleEngines() ? 'ENGINES OFF' : 'ENGINES ON');
+      const enginesOff = this.audio.toggleEngines();
+      this.keepDev({ enginesOff });
+      this.hud.toast(enginesOff ? 'ENGINES OFF' : 'ENGINES ON');
     }
     // Photo mode: 1, 2 and 3 set what the camera keeps to (see PhotoLock).
     const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : null;
@@ -463,7 +474,11 @@ export class Game {
       else location.reload();
     }
     // Dev: show the physics colliders near the car (0).
-    if (this.devMode && this.input.consume('Digit0')) this.hud.toast(this.colliderView.toggle() ? 'Colliders: shown' : 'Colliders: hidden');
+    if (this.devMode && this.input.consume('Digit0')) {
+      const colliders = this.colliderView.toggle();
+      this.keepDev({ colliders });
+      this.hud.toast(colliders ? 'Colliders: shown' : 'Colliders: hidden');
+    }
     // Dev: go to a distance downhill and across (J), asked for in a small form.
     if (this.devMode && this.input.consume('KeyJ')) {
       const { x, z } = this.car.position;
@@ -801,6 +816,34 @@ export class Game {
     this.terrain.inspect = null;
     this.hud.setInspect(null);
     this.audio.setEnginesOff(false);
+    this.audio.setEagerHonks(false);
+    if (this.devKept.colliders) this.colliderView.toggle();
+    this.keepDev(DEV_DEFAULTS);
+  }
+
+  /** Dev: a setting changed, kept in the browser so a reload comes back with it (see DEV_STORE). */
+  private keepDev(change: Partial<DevSettings>): void {
+    this.devKept = { ...this.devKept, ...change };
+    localStorage.setItem(DEV_STORE, JSON.stringify(this.devKept));
+    this.markDevCard();
+  }
+
+  /** Dev: lights up the dev card's rows for what's on now. */
+  private markDevCard(): void {
+    const { enginesOff, eagerHonks, colliders } = this.devKept;
+    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+  }
+
+  /** Dev: the settings as they were left last time (see DEV_STORE). */
+  private restoreDev(): void {
+    const kept = this.devKept;
+    this.audio.setEnginesOff(kept.enginesOff);
+    this.audio.setEagerHonks(kept.eagerHonks);
+    if (kept.colliders) this.colliderView.toggle();
+    this.inspectMode = kept.inspect;
+    this.terrain.inspect = kept.inspect;
+    this.hud.setInspect(kept.inspect && INSPECT_LEGENDS[kept.inspect]);
+    this.markDevCard();
   }
 
   /** Dev: the camera straight above the car, in clear air (see MapCamera), or back to the camera before. */
@@ -813,6 +856,7 @@ export class Game {
       this.map.end();
       (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
     }
+    this.markDevCard();
   }
 
   /** Dev: opens the 2D map round where the view is (the map view's middle, or the car), or closes it. */
@@ -822,11 +866,13 @@ export class Game {
       this.mapOverlay = null;
       // The legend goes back to the world's inspection view.
       this.hud.setInspect(this.inspectMode && INSPECT_LEGENDS[this.inspectMode]);
+      this.markDevCard();
       return;
     }
     const at = this.mapView ? this.map.centre : this.car.position;
     // It starts in the world's inspection view; I and Shift+I then change only the map's.
     this.mapOverlay = new MapOverlay(this.field, this.trees, this.rocks, { x: at.x, z: at.z }, this.inspectMode);
+    this.markDevCard();
   }
 
   /** Where the terrain is kept loaded: round the player's car, and less round the traffic. */
@@ -852,6 +898,7 @@ export class Game {
     else {
       this.inspectMode = mode;
       this.terrain.inspect = mode;
+      this.keepDev({ inspect: mode });
     }
     this.hud.setInspect(mode && INSPECT_LEGENDS[mode]);
   }
@@ -987,6 +1034,34 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
     glass: (...args) => targets.forEach((t) => t.glass?.(...args)),
     clank: (...args) => targets.forEach((t) => t.clank?.(...args)),
     land: (...args) => targets.forEach((t) => t.land?.(...args)),
+    bump: (...args) => targets.forEach((t) => t.bump?.(...args)),
+  };
+}
+
+/**
+ * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
+ * honk (Shift+E), the collider view (0) and the terrain inspection view (I). Kept in the browser
+ * under DEV_STORE, so a reload in dev mode comes back with them; leaving dev mode clears them.
+ */
+interface DevSettings {
+  enginesOff: boolean;
+  eagerHonks: boolean;
+  colliders: boolean;
+  inspect: InspectMode | null;
+}
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null };
+const DEV_STORE = 'bouncy.dev';
+
+/** Dev mode's settings as kept last time, or all off when nothing is kept (see DevSettings). */
+function storedDev(): DevSettings {
+  const kept = localStorage.getItem(DEV_STORE);
+  if (!kept) return { ...DEV_DEFAULTS };
+  const parsed = JSON.parse(kept) as Partial<DevSettings>;
+  return {
+    ...DEV_DEFAULTS,
+    ...parsed,
+    // A view kept by name may be gone from a later build.
+    inspect: INSPECT_MODES.find((mode) => mode === parsed.inspect) ?? null,
   };
 }
 

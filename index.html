@@ -116,6 +116,10 @@
       /* One of a few modes (photo mode's camera): the others dimmed, the one that's on lit up behind. */
       .legend .actions li[data-lock] { margin: 0 -6px; padding: 1px 6px; border-radius: 6px; color: rgb(255 255 255 / 0.6); }
       .legend .actions li[data-lock].active { color: #fff; background: rgb(255 255 255 / 0.14); }
+      /* A dev setting that stays on until switched off: lit up behind while it's on. */
+      .legend .actions li[data-dev] { margin: 0 -6px; padding: 1px 6px; border-radius: 6px; }
+      .legend .actions li[data-dev].sub { padding-left: 11px; }
+      .legend .actions li[data-dev].active { color: #fff; background: rgb(255 255 255 / 0.14); }
       /* A variant of the action above it (another key for more of the same), indented under it behind an elbow. */
       .legend .actions .sub { padding-left: 5px; color: rgb(255 255 255 / 0.6); }
       .legend .actions .sub kbd { color: rgb(255 255 255 / 0.65); background: rgb(255 255 255 / 0.06); border-color: rgb(255 255 255 / 0.11); }
@@ -252,17 +256,18 @@
           <h2>Dev</h2>
         </header>
         <ul class="actions">
-          <li>Next terrain inspection view<span class="how-to"><kbd>I</kbd></span></li>
+          <li data-dev="inspect">Next terrain inspection view<span class="how-to"><kbd>I</kbd></span></li>
           <li class="sub">The one before<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>I</kbd></span></li>
-          <li>Map view from above<span class="how-to"><kbd>V</kbd></span><span class="aside">drag pans, scroll zooms</span></li>
-          <li class="sub">2D map, 4 km across<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>V</kbd></span></li>
+          <li data-dev="mapView">Map view from above<span class="how-to"><kbd>V</kbd></span><span class="aside">drag pans, scroll zooms</span></li>
+          <li class="sub" data-dev="mapOverlay">2D map, 4 km across<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>V</kbd></span></li>
           <li>Rook flock ahead, to drive into<span class="how-to"><kbd>G</kbd></span></li>
           <li class="sub">Startled now<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>G</kbd></span></li>
-          <li>Engine sound off and on<span class="how-to"><kbd>E</kbd></span></li>
+          <li data-dev="enginesOff">Engine sound off and on<span class="how-to"><kbd>E</kbd></span></li>
+          <li class="sub" data-dev="eagerHonks">AI cars always honk and answer<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>E</kbd></span></li>
           <li>Blast the car over<span class="how-to"><kbd>F</kbd></span></li>
           <li class="sub">Drop it on its nose from 15 m<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>F</kbd></span></li>
           <li>Go to a distance and across<span class="how-to"><kbd>J</kbd></span></li>
-          <li>Physics colliders near the car<span class="how-to"><kbd>0</kbd></span></li>
+          <li data-dev="colliders">Physics colliders near the car<span class="how-to"><kbd>0</kbd></span></li>
           <li>Desert look: new or previous<span class="how-to"><kbd>K</kbd></span></li>
           <li>Desert descents: steep, gentle or mixed<span class="how-to"><kbd>O</kbd></span><span class="aside">starts over</span></li>
           <li>Sand grains: fine or coarse<span class="how-to"><kbd>Y</kbd></span></li>

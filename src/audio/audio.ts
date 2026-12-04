@@ -67,24 +67,24 @@ const MIX = {
   /** Thunder (it falls off with distance on its own: see THUNDER). */
   thunder: 1.8,
   /** An AI car's horn as it passes (see HONKS). */
-  horn: 0.5,
-  /** The player's own horn, while H is held (see OWN_HORN). */
+  horn: 1,
+  /** The player's own horn, while H is held. */
   ownHorn: 0.8,
 };
 
-/** The player's own horn: its pitch against its car's tones (see hornTones), a little deeper. Feel value. */
-const OWN_HORN = { pitch: 0.85 };
-
 /**
- * AI cars honk as they pass the player (see horn.ts). A car about to pass (coming within `within`
+ * AI cars honk as they pass the player or each other (see horn.ts). A car about to pass (coming within `within`
  * m at its closest, now under `near` m off) honks with `chance`, at most once every `gap` s, a
  * pattern picked by the weights in `patterns`, timed by `lead` (s before it's closest): a
  * honk-honk right as it passes, a long blast or a honk-honk-hooonk starting earlier, so it sounds
  * out across the pass. When the player honks, each AI car within `answer.near` m may answer
- * (`answer.chance`, the same `gap` apart): once the player's horn has been quiet `answer.settle` s
+ * (`answer.chance`, again `answer.gap` s after its last answer): once the player's horn has been quiet `answer.settle` s
  * (their honking done), after another `answer.delay` s, a pattern of its own, or with
  * `answer.mimic` the player's own presses back (the first `answer.presses`, none over
- * `answer.longest` s). Pitch shifts with
+ * `answer.longest` s). AI cars answer each other's honks the same way (the `gap` apart), but
+ * never an answer. An AI car in a bump with another car (their bodies knocking together, however
+ * gently: see CarEvents.bump) leans on its horn with `bump.chance`: one of the angry honks in
+ * `bump.honks` (each a list of presses, see Press) after `bump.delay` s, at most once every `bump.gap` s. Pitch shifts with
  * the cars' motion toward or away from the listener (Doppler, the speed of sound `sound` m/s),
  * `doppler` × as strong as real (1: true to life), within `bend` either way.
  */
@@ -95,7 +95,20 @@ const HONKS = {
   gap: 8,
   patterns: { double: 0.4, long: 0.35, doubleLong: 0.25 } as Record<HonkPattern, number>,
   lead: { double: 0.35, long: 0.9, doubleLong: 0.6 } as Record<HonkPattern, number>,
-  answer: { near: 45, chance: 0.5, mimic: 0.4, settle: 0.35, delay: [0.15, 0.7] as const, presses: 6, longest: 3 },
+  answer: { near: 45, chance: 0.8, gap: 2, mimic: 0.4, settle: 0.35, delay: [0.15, 0.7] as const, presses: 6, longest: 3 },
+  bump: {
+    chance: 0.7,
+    gap: 4,
+    delay: [0.15, 0.5] as const,
+    // A jab and a long blast; one long lean; a burst of jabs; two long blasts; three jabs and a long one.
+    honks: [
+      [[0, 0.3], [0.42, 2.2]],
+      [[0, 3]],
+      [[0, 0.12], [0.2, 0.12], [0.4, 0.12], [0.6, 0.12], [0.8, 0.5]],
+      [[0, 1.1], [1.3, 1.6]],
+      [[0, 0.18], [0.28, 0.18], [0.56, 0.18], [0.86, 1.9]],
+    ] as readonly (readonly Press[])[],
+  },
   sound: 343,
   doppler: 1,
   bend: [0.85, 1.18] as const,
@@ -247,6 +260,8 @@ class CarVoice {
   private readonly horn = hornTones();
   honk: Honk | null = null;
   nextHonk = 0;
+  /** When it may next honk at being bumped (context time: see HONKS.bump). */
+  nextBump = 0;
   /** Its horn while held down (the player's: see hold). */
   private held: HeldHorn | null = null;
   /** What its next honk will be (picked ahead, so it waits for the right moment: see HONKS). */
@@ -255,7 +270,9 @@ class CarVoice {
    * Its answer to the player's horn, if it's going to: in kind (`mimic`) or not, and once the
    * player's honking is done, when (context time) and with what.
    */
-  answer: { mimic: boolean; at: number | null; pattern: HonkPattern | readonly Press[] } | null = null;
+  answer: { mimic: boolean; at: number | null; pattern: HonkPattern | readonly Press[]; fresh: boolean } | null = null;
+  /** When it may next answer the player's horn (context time: see HONKS.answer.gap). */
+  nextAnswer = 0;
 
   constructor(
     private readonly ctx: AudioContext,
@@ -308,15 +325,9 @@ class CarVoice {
     this.honk = honk(this.ctx, this.panner, this.noise, this.horn, pattern, level);
   }
 
-  /**
-   * Its horn held down, from where it is: sounding while `on`, at `pitch` times its tones, `bend`
-   * bending it on top (see HeldHorn).
-   */
-  hold(on: boolean, level: number, pitch: number, bend: number): void {
-    if (on && !this.held) {
-      const tones = this.horn.map((tone) => tone * pitch);
-      this.held = holdHorn(this.ctx, this.panner, this.noise, tones, level);
-    }
+  /** Its horn held down, from where it is: sounding while `on`, `bend` its pitch (see HeldHorn). */
+  hold(on: boolean, level: number, bend: number): void {
+    if (on && !this.held) this.held = holdHorn(this.ctx, this.panner, this.noise, this.horn, level);
     else if (!on && this.held) {
       this.held.release();
       this.held = null;
@@ -473,6 +484,7 @@ export class GameAudio implements CarEvents {
   private muted = false;
   private paused = false;
   private enginesOff = false;
+  private eagerHonks = false;
   private snow = 0;
   private wind = 0;
 
@@ -482,6 +494,7 @@ export class GameAudio implements CarEvents {
       this.engine = new AudioEngine();
       this.engine.setMuted(this.muted || this.paused);
       this.engine.setEnginesOff(this.enginesOff);
+      this.engine.setEagerHonks(this.eagerHonks);
       this.engine.setSnow(this.snow);
       this.engine.setWind(this.wind);
     };
@@ -503,6 +516,17 @@ export class GameAudio implements CarEvents {
   setEnginesOff(off: boolean): void {
     this.enginesOff = off;
     this.engine?.setEnginesOff(off);
+  }
+
+  /** Dev: AI cars honk at every pass and answer every honk (see HONKS). Returns whether they do. */
+  toggleEagerHonks(): boolean {
+    this.setEagerHonks(!this.eagerHonks);
+    return this.eagerHonks;
+  }
+
+  setEagerHonks(eager: boolean): void {
+    this.eagerHonks = eager;
+    this.engine?.setEagerHonks(eager);
   }
 
   /** Slow motion (game time per real time, 1 = normal): sounds drop in pitch and stretch out. */
@@ -552,6 +576,10 @@ export class GameAudio implements CarEvents {
 
   land(car: Car, at: THREE.Vector3, strength: number): void {
     this.engine?.land(car, at, strength);
+  }
+
+  bump(car: Car): void {
+    this.engine?.bumped(car);
   }
 
   /** A rock knocked loose (a boulder, a varde's stones) at `at`, `size` m across its radius. */
@@ -659,6 +687,8 @@ class AudioEngine {
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
   private enginesOff = false;
+  /** Dev: AI cars honk at every pass and answer every honk, with no pause between (see HONKS). */
+  private eagerHonks = false;
   /** The player holding the horn down, and as of the last update (to catch a new press). */
   private horn = false;
   private hornBefore = false;
@@ -729,6 +759,10 @@ class AudioEngine {
     this.enginesOff = off;
   }
 
+  setEagerHonks(eager: boolean): void {
+    this.eagerHonks = eager;
+  }
+
   setHorn(held: boolean): void {
     this.horn = held;
   }
@@ -781,7 +815,7 @@ class AudioEngine {
 
     const player = cars[0];
     this.player = player;
-    this.voices.get(player)?.hold(this.horn, MIX.ownHorn, OWN_HORN.pitch, this.doppler(player) * this.pitch);
+    this.voices.get(player)?.hold(this.horn, MIX.ownHorn, this.doppler(player) * this.pitch);
     this.playerHonking(cars);
     this.honks(cars);
     const speed = player.velocity.length();
@@ -790,11 +824,13 @@ class AudioEngine {
     this.windFilter.frequency.setTargetAtTime((350 + speed * 25) * this.pitch, now, 0.1);
   }
 
-  /** AI cars honking as they pass the player, and their honks' pitch bent by their motion (see HONKS). */
+  /**
+   * AI cars honking as they pass another car (the player or each other), their answers and angry
+   * honks sounding when due, and their honks' pitch bent by their motion (see HONKS).
+   */
   private honks(cars: readonly Car[]): void {
     const H = HONKS;
     const now = this.ctx.currentTime;
-    const player = cars[0];
     for (let i = 1; i < cars.length; i++) {
       const car = cars[i];
       const voice = this.voices.get(car);
@@ -806,29 +842,35 @@ class AudioEngine {
       }
       if (voice.answer) {
         if (voice.answer.at === null || now < voice.answer.at) continue;
-        this.sound(car, voice, voice.answer.pattern);
+        const { pattern, fresh } = voice.answer;
         voice.answer = null;
+        this.sound(cars, car, voice, pattern, fresh);
         voice.nextHonk = now + H.gap;
+        voice.nextAnswer = voice.honk!.end + H.answer.gap;
         continue;
       }
       if (now < voice.nextHonk) continue;
-      // When it comes closest to the player, and how close, at the speeds they have now.
-      _rel.subVectors(car.position, player.position);
-      _relV.subVectors(car.velocity, player.velocity);
-      if (_rel.length() > H.near) continue;
-      const vv = _relV.lengthSq();
-      if (vv < 1) continue;
-      const t = -_rel.dot(_relV) / vv;
-      if (t < 0) continue;
-      const closest = _rel.addScaledVector(_relV, t).length();
-      if (closest > H.within) continue;
       const pattern = voice.nextPattern;
-      if (t > H.lead[pattern]) continue;
+      if (!cars.some((other) => other !== car && this.passing(car, other, H.lead[pattern]))) continue;
       voice.nextHonk = now + H.gap;
       voice.nextPattern = pickHonk();
-      if (Math.random() >= H.chance) continue;
-      this.sound(car, voice, pattern);
+      if (!this.eagerHonks && Math.random() >= H.chance) continue;
+      this.sound(cars, car, voice, pattern, true);
     }
+  }
+
+  /** Whether `car` is about to pass `other`: closest within `lead` s, and close enough (see HONKS). */
+  private passing(car: Car, other: Car, lead: number): boolean {
+    const H = HONKS;
+    // When it comes closest to the other, and how close, at the speeds they have now.
+    _rel.subVectors(car.position, other.position);
+    _relV.subVectors(car.velocity, other.velocity);
+    if (_rel.length() > H.near) return false;
+    const vv = _relV.lengthSq();
+    if (vv < 1) return false;
+    const t = -_rel.dot(_relV) / vv;
+    if (t < 0 || t > lead) return false;
+    return _rel.addScaledVector(_relV, t).length() <= H.within;
   }
 
   /**
@@ -842,7 +884,7 @@ class AudioEngine {
     if (this.horn && !this.hornBefore) {
       if (presses.length === 0) {
         this.hornStart = now;
-        this.answerers(cars);
+        this.playerAnswerers(cars);
       }
       presses.push([now - this.hornStart, 0]);
     }
@@ -854,30 +896,68 @@ class AudioEngine {
     const theirs: Press[] = presses.slice(0, A.presses).map(([start, len]) => [start, Math.min(len, A.longest)]);
     for (const voice of this.voices.values()) {
       if (!voice.answer || voice.answer.at !== null) continue;
-      voice.answer.at = now + A.delay[0] + Math.random() * (A.delay[1] - A.delay[0]);
+      voice.answer.at = now + between(A.delay);
       if (voice.answer.mimic) voice.answer.pattern = theirs;
     }
     this.hornPresses = [];
   }
 
-  /** AI cars near the player who'll answer the horn they've just started honking (see HONKS.answer). */
-  private answerers(cars: readonly Car[]): void {
+  /**
+   * AI cars near the player who'll answer the horn they've just started honking (see HONKS.answer):
+   * each may again `answer.gap` s after its last answer, so the player can keep a honking match going.
+   */
+  private playerAnswerers(cars: readonly Car[]): void {
     const A = HONKS.answer;
     const now = this.ctx.currentTime;
     for (let i = 1; i < cars.length; i++) {
       const voice = this.voices.get(cars[i]);
-      if (!voice || voice.honk || voice.answer || now < voice.nextHonk) continue;
+      if (!voice || voice.honk || voice.answer || (!this.eagerHonks && now < voice.nextAnswer)) continue;
       if (cars[i].position.distanceTo(cars[0].position) > A.near) continue;
-      voice.nextHonk = now + HONKS.gap;
-      if (Math.random() >= A.chance) continue;
-      voice.answer = { mimic: Math.random() < A.mimic, at: null, pattern: pickHonk() };
+      voice.nextAnswer = now + A.gap;
+      if (!this.eagerHonks && Math.random() >= A.chance) continue;
+      voice.answer = { mimic: Math.random() < A.mimic, at: null, pattern: pickHonk(), fresh: false };
     }
   }
 
-  /** `car` honks `pattern`, bent by its motion. */
-  private sound(car: Car, voice: CarVoice, pattern: HonkPattern | readonly Press[]): void {
+  /**
+   * AI cars near `source`, an AI car that has just started a honk of its own ending at `end`, who'll
+   * answer it (see HONKS.answer). Their answers are answered by no AI car: two of them would
+   * never stop.
+   */
+  private aiAnswerers(cars: readonly Car[], source: Car, pattern: HonkPattern | readonly Press[], end: number): void {
+    const A = HONKS.answer;
+    const now = this.ctx.currentTime;
+    for (let i = 1; i < cars.length; i++) {
+      const voice = this.voices.get(cars[i]);
+      if (cars[i] === source || !voice || voice.honk || voice.answer || (!this.eagerHonks && now < voice.nextHonk)) continue;
+      if (cars[i].position.distanceTo(source.position) > A.near) continue;
+      voice.nextHonk = now + HONKS.gap;
+      if (!this.eagerHonks && Math.random() >= A.chance) continue;
+      const mimic = Math.random() < A.mimic;
+      voice.answer = { mimic, at: end + A.settle + between(A.delay), pattern: mimic ? pattern : pickHonk(), fresh: false };
+    }
+  }
+
+  /** An AI car in a bump with another car (see CarEvents.bump) may lean on its horn (see HONKS.bump). */
+  bumped(car: Car): void {
+    const B = HONKS.bump;
+    const now = this.ctx.currentTime;
+    const voice = this.voices.get(car);
+    if (!voice || car === this.player) return;
+    if (voice.honk || voice.answer || now < voice.nextBump) return;
+    voice.nextBump = now + B.gap;
+    if (!this.eagerHonks && Math.random() >= B.chance) return;
+    voice.answer = { mimic: false, at: now + between(B.delay), pattern: B.honks[Math.floor(Math.random() * B.honks.length)], fresh: true };
+  }
+
+  /**
+   * `car` honks `pattern`, bent by its motion. A `fresh` honk (its own, no answer) may be answered
+   * by the AI cars near it.
+   */
+  private sound(cars: readonly Car[], car: Car, voice: CarVoice, pattern: HonkPattern | readonly Press[], fresh: boolean): void {
     voice.sound(pattern, MIX.horn);
     voice.honk!.bend(this.doppler(car) * this.pitch, this.ctx.currentTime);
+    if (fresh) this.aiAnswerers(cars, car, pattern, voice.honk!.end);
   }
 
   /** How much the listener hears `car`'s sounds shifted in pitch by its and their motion (see HONKS). */
@@ -1322,4 +1402,8 @@ function pick<T>(items: readonly T[], n: number): T[] {
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
   return pool.slice(0, n);
+}
+
+function between([lo, hi]: readonly [number, number]): number {
+  return lo + Math.random() * (hi - lo);
 }

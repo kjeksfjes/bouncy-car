@@ -147,6 +147,11 @@ export class Hud {
   }
 
   /** Lights up the photo camera's mode on its card (see PhotoLock). */
+  /** Lights up the dev card's rows for the settings that are on now (rows by `data-dev`). */
+  setDevActive(on: Record<string, boolean>): void {
+    for (const row of this.devLegend.querySelectorAll<HTMLElement>('[data-dev]')) row.classList.toggle('active', !!on[row.dataset.dev!]);
+  }
+
   setPhotoLock(lock: string): void {
     for (const row of this.legend.querySelectorAll<HTMLElement>('[data-lock]')) row.classList.toggle('active', row.dataset.lock === lock);
   }

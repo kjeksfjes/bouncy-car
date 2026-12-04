@@ -116,7 +116,12 @@ export interface CarEvents {
   clank(car: Car, at: THREE.Vector3, size: number): void;
   /** Touching down after a jump; strength = downward speed (m/s). */
   land(car: Car, at: THREE.Vector3, strength: number): void;
+  /** Its body knocking against `other`'s, at `dv` m/s (from BUMP_DV: far gentler than what dents, see impact). */
+  bump?(car: Car, other: Car, dv: number): void;
 }
+
+/** The gentlest knock between two cars that counts as a bump (m/s of Δv in one step). Feel value. */
+const BUMP_DV = 1;
 
 /**
  * The body grinding along something hard this step (for sparks). World space: the contact point,
@@ -316,6 +321,8 @@ export class Car {
         .setCanSleep(false)
         .setCcdEnabled(true),
     );
+    // So a car in a contact can tell it's another car's body (see CarEvents.bump).
+    this.body.userData = { car: this };
 
     this.panels = new HingedPanels(world, scene, debris, this.body, cfg.damage);
     this.panels.onTear = (piece) => this.events?.clank(this, piece.mesh.position.clone(), 1);
@@ -330,8 +337,8 @@ export class Car {
     this.coolantLeft = cfg.damage.coolantCapacity;
     this.oilLeft = cfg.damage.oilCapacity;
 
-    // Report contacts whose force corresponds to at least ~2 m/s of Δv in one step.
-    const forceThreshold = (cfg.mass * 2) / PHYSICS_STEP;
+    // Report contacts whose force corresponds to at least a bump's Δv in one step.
+    const forceThreshold = (cfg.mass * BUMP_DV) / PHYSICS_STEP;
     const hull = hullBoxes(cfg.blueprint);
     const boxes = [hull.lower, hull.cabin].map(({ center: c, half: h }) =>
       RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z).setTranslation(c.x, c.y, c.z),
@@ -743,6 +750,8 @@ export class Car {
     }
     const d = this.cfg.damage;
     for (const impact of this.pending.values()) {
+      const hit = (impact.other.parent()?.userData as { car?: Car } | undefined)?.car;
+      if (hit) this.events?.bump?.(this, hit, impact.dv);
       if (impact.dv < Math.min(d.toughness, d.roofToughness)) continue;
       const sum = new THREE.Vector3();
       const normal = new THREE.Vector3();
