@@ -4,6 +4,7 @@ import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
 import { glassBreak } from './glass';
+import { honk, hornTones, type Honk, type HonkPattern } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
@@ -65,6 +66,28 @@ const MIX = {
   caw: 0.38,
   /** Thunder (it falls off with distance on its own: see THUNDER). */
   thunder: 1.8,
+  /** An AI car's horn as it passes (see HONKS). */
+  horn: 0.5,
+};
+
+/**
+ * AI cars honk as they pass the player (see horn.ts). A car about to pass (coming within `within`
+ * m at its closest, now under `near` m off) honks with `chance`, at most once every `gap` s: a
+ * honk-honk (`double`, its share) right as it passes (closest within `lead.double` s), or else one
+ * long blast that starts `lead.long` s before, so it sounds out across the pass. Pitch shifts with
+ * the cars' motion toward or away from the listener (Doppler, the speed of sound `sound` m/s),
+ * `doppler` × as strong as real (1: true to life), within `bend` either way.
+ */
+const HONKS = {
+  within: 14,
+  near: 60,
+  chance: 1 / 3,
+  gap: 8,
+  double: 0.5,
+  lead: { double: 0.35, long: 0.9 } as Record<HonkPattern, number>,
+  sound: 343,
+  doppler: 1,
+  bend: [0.85, 1.18] as const,
 };
 
 /**
@@ -209,6 +232,12 @@ class CarVoice {
   private stallUntil = 0;
   private wasAlive = true;
   lastCrunch = 0;
+  /** Its horn's tones (see hornTones), the honk sounding now, and when it may honk next. */
+  private readonly horn = hornTones();
+  honk: Honk | null = null;
+  nextHonk = 0;
+  /** What its next honk will be (picked ahead, so it waits for the right moment: see HONKS). */
+  nextPattern: HonkPattern = pickHonk();
 
   constructor(
     private readonly ctx: AudioContext,
@@ -254,6 +283,11 @@ class CarVoice {
     this.squeal = new Squeal(ctx, noise, this.panner);
     this.grind = new GrindChain(ctx, profile, noise, this.panner);
     this.drag = new DragChain(ctx, noise, this.panner);
+  }
+
+  /** Sounds its horn (see horn.ts), from where it is. */
+  sound(pattern: HonkPattern, level: number): void {
+    this.honk = honk(this.ctx, this.panner, this.noise, this.horn, pattern, level);
   }
 
   /** How the snow hushes it now: its panner's roll-off and its dulling cutoff (Hz; see SNOW_HUSH). */
@@ -537,6 +571,9 @@ export class GameAudio implements CarEvents {
   }
 }
 
+const _rel = new THREE.Vector3();
+const _relV = new THREE.Vector3();
+
 class AudioEngine {
   private readonly ctx = new AudioContext();
   private readonly master: GainNode;
@@ -566,8 +603,10 @@ class AudioEngine {
   private snow = 0;
   private readonly snowDip: GainNode;
   private readonly snowShelf: BiquadFilterNode;
-  /** Where the listener is (the camera), for how far off a sound starts. */
+  /** Where the listener is (the camera), for how far off a sound starts, and how it moves (m/s, for Doppler). */
   private readonly ear = new THREE.Vector3();
+  private readonly earBefore = new THREE.Vector3();
+  private readonly earVelocity = new THREE.Vector3();
   /** When the latest rock clacks and thuds started (see ROCK_VOICES). */
   private rockTimes: number[] = [];
   private cactusTimes: number[] = [];
@@ -672,7 +711,9 @@ class AudioEngine {
   /** Call once per frame with every car that should be heard; the first is the player's. */
   update(dt: number, camera: THREE.Camera, cars: readonly Car[]): void {
     if (this.ctx.state !== 'running' || !this.engineReady) return;
+    this.earBefore.copy(this.ear);
     this.placeListener(camera);
+    if (dt > 0) this.earVelocity.subVectors(this.ear, this.earBefore).divideScalar(dt);
     this.follow();
 
     for (const [car, voice] of this.voices) {
@@ -690,10 +731,60 @@ class AudioEngine {
 
     const player = cars[0];
     this.player = player;
+    this.honks(cars);
     const speed = player.velocity.length();
     const now = this.ctx.currentTime;
     this.windGain.gain.setTargetAtTime(MIX.wind * Math.min(1, (speed / 45) ** 2), now, 0.1);
     this.windFilter.frequency.setTargetAtTime((350 + speed * 25) * this.pitch, now, 0.1);
+  }
+
+  /** AI cars honking as they pass the player, and their honks' pitch bent by their motion (see HONKS). */
+  private honks(cars: readonly Car[]): void {
+    const H = HONKS;
+    const now = this.ctx.currentTime;
+    const player = cars[0];
+    for (let i = 1; i < cars.length; i++) {
+      const car = cars[i];
+      const voice = this.voices.get(car);
+      if (!voice) continue;
+      if (voice.honk && now > voice.honk.end) voice.honk = null;
+      if (voice.honk) {
+        voice.honk.bend(this.doppler(car) * this.pitch, now);
+        continue;
+      }
+      if (now < voice.nextHonk) continue;
+      // When it comes closest to the player, and how close, at the speeds they have now.
+      _rel.subVectors(car.position, player.position);
+      _relV.subVectors(car.velocity, player.velocity);
+      if (_rel.length() > H.near) continue;
+      const vv = _relV.lengthSq();
+      if (vv < 1) continue;
+      const t = -_rel.dot(_relV) / vv;
+      if (t < 0) continue;
+      const closest = _rel.addScaledVector(_relV, t).length();
+      if (closest > H.within) continue;
+      const pattern = voice.nextPattern;
+      if (t > H.lead[pattern]) continue;
+      voice.nextHonk = now + H.gap;
+      voice.nextPattern = pickHonk();
+      if (Math.random() >= H.chance) continue;
+      voice.sound(pattern, MIX.horn);
+      voice.honk!.bend(this.doppler(car) * this.pitch, now);
+    }
+  }
+
+  /** How much the listener hears `car`'s sounds shifted in pitch by its and their motion (see HONKS). */
+  private doppler(car: Car): number {
+    const H = HONKS;
+    _rel.subVectors(car.position, this.ear);
+    const distance = _rel.length();
+    if (distance < 0.1) return 1;
+    _rel.divideScalar(distance);
+    // Speeds away from each other along the line between: the source's, and the listener's toward it.
+    const away = car.velocity.dot(_rel);
+    const toward = this.earVelocity.dot(_rel);
+    const real = (H.sound + toward) / (H.sound + away);
+    return THREE.MathUtils.clamp(real ** H.doppler, H.bend[0], H.bend[1]);
   }
 
   // --- Positional one-shots for car events.
@@ -1097,6 +1188,11 @@ function whiteNoise(ctx: AudioContext, seconds: number): AudioBuffer {
   const data = buffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   return buffer;
+}
+
+/** A honk's pattern, at random (see HONKS.double). */
+function pickHonk(): HonkPattern {
+  return Math.random() < HONKS.double ? 'double' : 'long';
 }
 
 function softClip(): Float32Array<ArrayBuffer> {
