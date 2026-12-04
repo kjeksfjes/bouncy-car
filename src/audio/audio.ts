@@ -7,6 +7,7 @@ import { glassBreak } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
+import { loadNoiseWorklet, noiseNode } from './noiseWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
 import { Squeal, TYRE_ROLL, TYRE_SLIDE, loadLoudness, slideWildness, wilder } from './tyres';
 
@@ -714,28 +715,37 @@ class AudioEngine {
     this.noise = whiteNoise(this.ctx, 2);
     this.profile = surfaceProfile(this.ctx);
 
+    // The rush of air and the storm run on and on: their noise never repeats (see noiseWorklet.ts),
+    // joining in once the worklet has loaded (silent until then).
+    const airs: AudioNode[] = [];
     this.windGain = new GainNode(this.ctx, { gain: 0 });
     this.windFilter = new BiquadFilterNode(this.ctx, { type: 'lowpass', frequency: 500, Q: 0.5 });
-    const wind = new AudioBufferSourceNode(this.ctx, { buffer: this.noise, loop: true });
-    wind.connect(this.windFilter).connect(this.windGain).connect(this.loops);
-    wind.start();
+    this.windFilter.connect(this.windGain).connect(this.loops);
+    airs.push(this.windFilter);
 
-    // The storm: two noise channels, each its own stretch of the noise, spread left and right.
+    // The storm: two noise channels, each its own noise, spread left and right.
     const S = STORM;
     this.storm = new GainNode(this.ctx, { gain: 0 });
     this.storm.connect(this.loops);
     for (const side of [-0.7, 0.7]) {
-      const source = new AudioBufferSourceNode(this.ctx, { buffer: this.noise, loop: true });
       const pan = new StereoPannerNode(this.ctx, { pan: side });
       const roar = new BiquadFilterNode(this.ctx, { type: 'bandpass', frequency: S.roar.at, Q: S.roar.q });
       const howl = new BiquadFilterNode(this.ctx, { type: 'bandpass', frequency: S.howl.at, Q: S.howl.q });
       // A band-pass peaks at 0 dB: make up roughly √Q.
-      source.connect(roar).connect(new GainNode(this.ctx, { gain: S.roar.level * Math.sqrt(S.roar.q) })).connect(pan);
-      source.connect(howl).connect(new GainNode(this.ctx, { gain: S.howl.level * Math.sqrt(S.howl.q) })).connect(pan);
+      roar.connect(new GainNode(this.ctx, { gain: S.roar.level * Math.sqrt(S.roar.q) })).connect(pan);
+      howl.connect(new GainNode(this.ctx, { gain: S.howl.level * Math.sqrt(S.howl.q) })).connect(pan);
       pan.connect(this.storm);
-      source.start(0, side < 0 ? 0.3 : 1.1);
+      // Both bands of a channel hear the same noise, as from one stretch of the noise before.
+      const channel = new GainNode(this.ctx);
+      channel.connect(roar);
+      channel.connect(howl);
+      airs.push(channel);
       this.stormBands.push({ roar, howl, seed: side * 13 });
     }
+    loadNoiseWorklet(this.ctx).then(
+      () => airs.forEach((to) => noiseNode(this.ctx).connect(to)),
+      (error) => console.error('Wind sound failed to load', error),
+    );
   }
 
   setWind(speed: number): void {
