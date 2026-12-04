@@ -8,7 +8,7 @@ import { DEFAULT_DESCENT_STYLE, Descents, type DescentStyle } from './descents';
 import { Dunes } from './dunes';
 import { DescentFeatures, type TerrainPreset } from './features';
 import { HeightCache } from './heightCache';
-import { Forest } from './forest';
+import { Forest, type CreekSpot } from './forest';
 import { Landform } from './landform';
 import { LandmarkLayout } from './landmarks';
 import { Mountain } from './mountain';
@@ -155,6 +155,7 @@ const _colourNormal = new THREE.Vector3();
 const _colourEnv = emptySample();
 /** The plain mountain slope's normal, horizontal part (it tilts downhill, −Z). */
 const _snowStand: Stand = { chance: 0, maturity: 0 };
+const _creekSpot: CreekSpot = { sink: 0, bed: 0 };
 const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
 const _plainLean = new THREE.Vector2();
 const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
@@ -208,7 +209,8 @@ export class TerrainField {
     readonly preset: TerrainPreset = 'classic',
     readonly descentStyle: DescentStyle = DEFAULT_DESCENT_STYLE,
   ) {
-    this.biome = new Biome(seed, SUN_DIR);
+    // The pillow fields' snow lies as powder (the woods are made below, before it's asked).
+    this.biome = new Biome(seed, SUN_DIR, (x, z) => this.woods.pillowGround(x, z));
     this.large = makeNoise(seed);
     this.mid = makeNoise(seed + 1);
     this.small = makeNoise(seed + 2);
@@ -430,8 +432,9 @@ export class TerrainField {
     const shift = T.suitabilityShift * treeSuitability(env, 'spruce') - this.biome.woodsShift(x, z, env);
     const patches = smoothstep(-0.25 - shift, 0.45 - shift, this.forest(x / T.patchScale, z / T.patchScale));
     const open = smoothstep(T.meadowFrom, T.meadowTo, this.meadow(x / T.meadowScale, z / T.meadowScale));
-    // Lanes keep a way open through every wood (see Biome.lane).
-    const keep = 1 - this.biome.lane(x, z);
+    // Lanes keep a way open through every wood (see Biome.lane), and no tree stands in a creek or
+    // among the pillows.
+    const keep = (1 - this.biome.lane(x, z)) * (1 - this.woods.creek(x, z, _creekSpot).bed) * (1 - this.woods.pillowGround(x, z));
     // Toward the desert the trees die out (see Biome.treesLeft).
     const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep * this.biome.treesLeft(z);
     // In the grassland the trees gather into woods and groups instead.

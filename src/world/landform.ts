@@ -1,5 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
-import type { Forest } from './forest';
+import type { CreekSpot, Forest } from './forest';
 import type { Mountain } from './mountain';
 import { hash2, makeNoise, smoothstep } from './noise';
 
@@ -309,7 +309,10 @@ export class Landform {
       }
     }
     spot.below = VALLEYS.depth - valleys;
-    const relief = valleys + spot.gully + knoll;
+    // The snowy forest's creeks cut in, and its pillows stand on the rest.
+    const creek = this.forest.creek(x, z, _creek);
+    const pillows = this.forest.pillows(x, z, creek.bed, this.sites.clear);
+    const relief = valleys + spot.gully + knoll - creek.sink + pillows;
     if (flat <= 0) return this.base(x, z) + relief;
     // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
     const keep = 1 - flat;
@@ -515,6 +518,7 @@ export class Landform {
   }
 }
 
+const _creek: CreekSpot = { sink: 0, bed: 0 };
 const _forestValleys = { depth: 1, flank: 1, floor: 1 };
 const _bowlSpot = { below: 0, flank: 0, fromLine: 0, depth: 0, ridgeGap: 0 };
 

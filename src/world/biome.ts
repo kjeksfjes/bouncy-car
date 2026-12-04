@@ -273,13 +273,14 @@ export const SNOW_KINDS = Object.keys(SNOW_PACK.softness) as SnowKind[];
 
 /**
  * How icy the snow is drawn on a face (0..1): packed and icy on steep faces and wind-scoured
- * crests (see SNOW_SURFACE), none in hollows, where drifts stay bright. Shared by the snow's
+ * crests (see SNOW_SURFACE), none in hollows, where drifts stay bright, nor on powder ground
+ * (`powder`, 0..1: see Biome.powderGround). Shared by the snow's
  * colour and how it lies (see Biome.snowPack), so what looks icy is icy.
  */
-function icyShare(normal: THREE.Vector3, env: EnvSample): number {
+function icyShare(normal: THREE.Vector3, env: EnvSample, powder: number): number {
   const S = SNOW_SURFACE;
   const ice = Math.max(smoothstep(S.iceFrom, S.iceTo, normal.y), S.scouredIce * Math.max(0, env.curvature));
-  return ice * (1 - Math.max(0, -env.curvature));
+  return ice * (1 - Math.max(0, -env.curvature)) * (1 - powder);
 }
 
 /**
@@ -571,9 +572,14 @@ export class Biome {
   private readonly sandTone: NoiseFunction2D;
   private readonly shifts: Shift[] = [];
 
+  /**
+   * @param powderGround where the snow lies as fresh powder, sheltered and never icy (0..1: see
+   *   Forest.pillowGround)
+   */
   constructor(
     seed: number,
     private readonly sun: THREE.Vector3,
+    private readonly powderGround: (x: number, z: number) => number,
   ) {
     this.patch = makeNoise(seed + 20);
     this.kind = makeNoise(seed + 22);
@@ -843,8 +849,9 @@ export class Biome {
     const S = SNOW_PACK;
     const d = this.distance(z);
     const out = _pack;
-    // Wind: how much reaches here, and how this face lies to it.
-    const windy = (1 - S.treeShelter * shelter) * (1 - S.floorShelter * env.floor);
+    // Wind: how much reaches here, and how this face lies to it. None on powder ground.
+    const powder = this.powderGround(x, z);
+    const windy = (1 - S.treeShelter * shelter) * (1 - S.floorShelter * env.floor) * (1 - powder);
     const along = (normal.x - baseLean.x) * SNOW_WIND.x + (normal.z - baseLean.y) * SNOW_WIND.y;
     const lee = smoothstep(S.lee[0], S.lee[1], along);
     const windward = smoothstep(S.lee[0], S.lee[1], -along);
@@ -854,7 +861,7 @@ export class Biome {
     const loaded = windy * Math.max(lee, hollow) * (1 - crest);
     const sunny = smoothstep(S.sun[0], S.sun[1], env.exposure - PLAIN_EXPOSURE);
     const shaded = smoothstep(S.sun[0], S.sun[1], PLAIN_EXPOSURE - env.exposure);
-    const ice = icyShare(normal, env);
+    const ice = icyShare(normal, env, powder);
     const steep = smoothstep(S.steep[0], S.steep[1], normal.y);
     const slush = smoothstep(BIOME.thawStart + S.slush[0], BIOME.thawStart + S.slush[1], d);
     // The kinds, as shares; slush takes over all of them through the thaw.
@@ -921,7 +928,7 @@ export class Biome {
     const snow = this.snowCover(x, z, normal, env);
     if (snow > 0) {
       out.copy(GROUND.snowShade).lerp(GROUND.snow, smoothstep(S.shadeFrom, S.shadeTo, normal.y));
-      out.lerp(GROUND.ice, icyShare(normal, env));
+      out.lerp(GROUND.ice, icyShare(normal, env, this.powderGround(x, z)));
     }
     if (snow < 1) {
       if (this.isRock(x, z, env)) {
