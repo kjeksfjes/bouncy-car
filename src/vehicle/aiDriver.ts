@@ -104,6 +104,14 @@ const AI = {
   crestRange: 25,
   crestFloor: 18,
   /**
+   * Steering for the flatter line: each heading it tries costs `costCrest` × the share of its
+   * cruise speed it would have to give up now for the crests that way (the crest check above, from
+   * its cruise speed and without crestFloor, so a worse drop costs more). Worked out every
+   * `crestEvery` s, as it samples the ground all along every heading.
+   */
+  costCrest: 2,
+  crestEvery: 0.1,
+  /**
    * Bends: turning off the way it's going (its velocity) onto the chosen heading, it should get
    * round within `bendRun` m, cornering at `bendGrip` m/s² (× the grip): v = sqrt(a · bendRun / angle).
    */
@@ -315,7 +323,8 @@ const AI = {
 
 /**
  * What the driver weighed, for the debug view: filled only while `AiDriver.debug` is set.
- * - `fan`: the headings it tried this frame (yaw) and how far each ran clear of trees, out to `look` m.
+ * - `fan`: the headings it tried this frame (yaw), how far each ran clear of trees, out to `look` m,
+ *   and whether crests that way would slow it (`bumpy`, see AI.costCrest).
  * - `chosen`: the heading it went for; `route`: the long-range route's.
  * - `squares`: the squares the woods planner last looked at (blocked by a trunk or not), and `plans`
  *   counts the plans, so a view knows when they've changed.
@@ -326,7 +335,7 @@ const AI = {
  *   there, and why; null when nothing does.
  */
 export interface AiDebug {
-  fan: { yaw: number; clear: number }[];
+  fan: { yaw: number; clear: number; bumpy: boolean }[];
   look: number;
   chosen: number;
   route: number;
@@ -462,8 +471,11 @@ export class AiDriver {
   private pathAt = 0;
   /** Seconds until it may back and turn to face its path again. */
   private turnWait = 0;
-  /** The ground's height along the chosen heading, kept to fill each frame (see speedLimit). */
+  /** The ground's height along a heading, kept to fill each time (see sampleAhead). */
   private readonly heights: number[] = [];
+  /** What crests cost each heading of the fan, by its place in it, and seconds until worked out again (see AI.costCrest). */
+  private readonly crestCosts: number[] = [];
+  private crestTimer = Math.random() * AI.crestEvery;
   /** How long it has been up on one side's wheels (s; see AI.tipAfter). */
   private tipped = 0;
   /** How long it has been reversing round (s), and from when (its own time) it may again (see AI.jTurnFrom). */
@@ -607,6 +619,15 @@ export class AiDriver {
     const candidates = forest ? AI.forestCandidates : AI.candidates;
     const spread = this.escape > 0 ? AI.escapeSpread : forest ? AI.forestSpread : AI.spread;
     const costTree = forest ? AI.costForestTree : AI.costTree;
+    // Faster where the tyres grip.
+    const grip = car.grip;
+    const gripScale = Math.pow(grip, AI.gripSpeed);
+    const cruise = this.cruiseSpeed * gripScale;
+    // Crests cost a heading out on open ground only, worked out a few times a second.
+    this.crestTimer -= dt;
+    const crests = !forest && !way;
+    const recrest = crests && this.crestTimer <= 0;
+    if (recrest) this.crestTimer = AI.crestEvery;
     let bestYaw = way ? way.yaw : this.routeYaw;
     let bestCost = Infinity;
     let bestTreeDist = Infinity;
@@ -619,11 +640,14 @@ export class AiDriver {
       const off = -spread + (2 * spread * i) / (candidates - 1);
       const yaw = wrapAngle(this.routeYaw + off);
       const treeDist = this.firstTree(pos, yaw, look, step, clearance);
-      debug?.fan.push({ yaw, clear: Math.min(treeDist, look) });
+      if (recrest) this.crestCosts[i] = this.crestCost(car, pos, yaw, cruise);
+      const crestCost = crests ? (this.crestCosts[i] ?? 0) : 0;
+      debug?.fan.push({ yaw, clear: Math.min(treeDist, look), bumpy: crestCost > 0 });
       const cost =
         Math.abs(off) * AI.costOffRoute +
         Math.abs(wrapAngle(yaw - carYaw)) * AI.costTurn +
         (treeDist < look ? ((look - treeDist) / look) * costTree : 0) +
+        crestCost +
         this.companyCost(yaw, company) +
         this.tabooCost(yaw);
       if (cost < bestCost) {
@@ -649,10 +673,7 @@ export class AiDriver {
     const error = wrapAngle(bestYaw - carYaw);
     const steer = THREE.MathUtils.clamp(error * AI.steerGain, -1, 1);
 
-    // Faster where the tyres grip, and slow in time for what lies ahead.
-    const grip = car.grip;
-    const gripScale = Math.pow(grip, AI.gripSpeed);
-    const cruise = this.cruiseSpeed * gripScale;
+    // Slow in time for what lies ahead.
     const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, others);
     let target = Math.min(cruise, limit.speed);
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
@@ -1183,21 +1204,10 @@ export class AiDriver {
    */
   private speedLimit(car: Car, pos: THREE.Vector3, yaw: number, cruise: number, treeDist: number, others: readonly Car[]): SpeedLimit {
     const A = AI;
-    const g = GRAVITY;
     const grip = car.grip;
-    const speed = Math.max(0, car.forwardSpeed);
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
-    const height = (d: number) => this.field.quickHeight(pos.x + dx * d, pos.z + dz * d);
-    // Braking downhill, the slope (over the first planBase m) takes some of it back.
-    const fall = (height(0) - height(A.planBase)) / A.planBase;
-    const a = Math.max(A.brakeMin, A.brakeDecel * grip - g * fall);
-    const reach = Math.min(A.planMax, (speed * speed) / (2 * a) + A.planBase);
-    const steps = Math.ceil(reach / A.planStep);
-    const crestSteps = Math.round(A.crestRange / A.planStep);
-    const heights = this.heights;
-    heights.length = 0;
-    for (let i = 0; i <= steps + crestSteps; i++) heights.push(height(i * A.planStep));
+    const { a, reach, steps } = this.sampleAhead(pos, yaw, Math.max(0, car.forwardSpeed), grip);
     const limit: SpeedLimit = { speed: Infinity, why: null, at: 0, there: Infinity };
     const cap = (d: number, v: number, why: SlowReason) => {
       const now = Math.sqrt(v * v + 2 * a * Math.max(0, d));
@@ -1208,17 +1218,7 @@ export class AiDriver {
       limit.there = v;
     };
 
-    // Crests: thrown off at each spot ahead, how fast it may be to come down within crestGap of the ground.
-    for (let i = 1; i <= steps; i++) {
-      const slope = (heights[i] - heights[Math.max(0, i - 2)]) / ((i - Math.max(0, i - 2)) * A.planStep);
-      let v2 = Infinity;
-      for (let j = 1; j <= crestSteps; j++) {
-        const s = j * A.planStep;
-        const over = heights[i] + slope * s - heights[i + j] - A.crestGap;
-        if (over > 0) v2 = Math.min(v2, (g * s * s) / (2 * over));
-      }
-      if (v2 < Infinity) cap(i * A.planStep, Math.max(A.crestFloor, Math.sqrt(v2)), 'crest');
-    }
+    this.forEachCrest(steps, A.crestFloor, (d, v) => cap(d, v, 'crest'));
 
     // The bend from the way it's going onto the chosen heading.
     const v = car.velocity;
@@ -1246,6 +1246,63 @@ export class AiDriver {
       cap(along - A.followGap, Math.max(0, ov.x * dx + ov.z * dz) + A.passSpeed, 'car ahead');
     }
     return limit;
+  }
+
+  /**
+   * Fills `heights` with the ground every AI.planStep m along `yaw` from `pos`, as far as it takes
+   * to stop from `speed` plus AI.planBase m (at most AI.planMax), and AI.crestRange m more for the
+   * crests out there. Returns how hard it can brake that way (a, m/s²), how far it looks (reach, m)
+   * and the steps to there.
+   */
+  private sampleAhead(pos: THREE.Vector3, yaw: number, speed: number, grip: number): { a: number; reach: number; steps: number } {
+    const A = AI;
+    const dx = -Math.sin(yaw);
+    const dz = -Math.cos(yaw);
+    const height = (d: number) => this.field.quickHeight(pos.x + dx * d, pos.z + dz * d);
+    // Braking downhill, the slope (over the first planBase m) takes some of it back.
+    const fall = (height(0) - height(A.planBase)) / A.planBase;
+    const a = Math.max(A.brakeMin, A.brakeDecel * grip - GRAVITY * fall);
+    const reach = Math.min(A.planMax, (speed * speed) / (2 * a) + A.planBase);
+    const steps = Math.ceil(reach / A.planStep);
+    const crestSteps = Math.round(A.crestRange / A.planStep);
+    const heights = this.heights;
+    heights.length = 0;
+    for (let i = 0; i <= steps + crestSteps; i++) heights.push(height(i * A.planStep));
+    return { a, reach, steps };
+  }
+
+  /**
+   * Each crest in the first `steps` of `heights` (see sampleAhead): thrown off there, the speed it
+   * may be going to come down within AI.crestGap of the ground (at least `floor`), and how far off
+   * it is (m).
+   */
+  private forEachCrest(steps: number, floor: number, visit: (d: number, v: number) => void): void {
+    const A = AI;
+    const heights = this.heights;
+    const crestSteps = Math.round(A.crestRange / A.planStep);
+    for (let i = 1; i <= steps; i++) {
+      const slope = (heights[i] - heights[Math.max(0, i - 2)]) / ((i - Math.max(0, i - 2)) * A.planStep);
+      let v2 = Infinity;
+      for (let j = 1; j <= crestSteps; j++) {
+        const s = j * A.planStep;
+        const over = heights[i] + slope * s - heights[i + j] - A.crestGap;
+        if (over > 0) v2 = Math.min(v2, (GRAVITY * s * s) / (2 * over));
+      }
+      if (v2 < Infinity) visit(i * A.planStep, Math.max(floor, Math.sqrt(v2)));
+    }
+  }
+
+  /**
+   * What the crests along `yaw` cost that heading (see AI.costCrest): the share of `cruise` it would
+   * have to give up now to come over them all within AI.crestGap, braking in time.
+   */
+  private crestCost(car: Car, pos: THREE.Vector3, yaw: number, cruise: number): number {
+    const { a, steps } = this.sampleAhead(pos, yaw, cruise, car.grip);
+    let allowed = cruise;
+    this.forEachCrest(steps, 0, (d, v) => {
+      allowed = Math.min(allowed, Math.sqrt(v * v + 2 * a * d));
+    });
+    return AI.costCrest * (1 - allowed / cruise);
   }
 
   /**

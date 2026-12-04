@@ -4,8 +4,9 @@ import type { PathPoint } from '../vehicle/woodsPath';
 
 /**
  * Looks of the autopilot's debug view (Shift+P), drawn as flat strips on the ground.
- * - The headings it tries each frame: a strip each, as far as it runs clear (`clear`, or `blocked`
- *   where a tree stops it), `fanWidth` m wide; the one it goes for in `chosen`.
+ * - The headings it tries each frame: a strip each, as far as it runs clear (`clear`, `limit` where
+ *   crests that way would slow it, or `blocked` where a tree stops it), `fanWidth` m wide; the one it
+ *   goes for in `chosen`.
  * - The long-range route: `route`, `routeLength` m out.
  * - The woods planner: the squares it looked at (open ones as faint `free` dots, `freeSize` m
  *   across; ones a trunk blocks as `wall` squares, `wallSize` m), the path (`path`, `pathWidth` m
@@ -129,7 +130,7 @@ export class AiDebugView {
       this.strip([{ x: end.x - r, z: end.z }, { x: end.x + r, z: end.z }], L.goalSize, L.path);
     } else {
       ray(debug.route, L.routeLength, L.routeWidth, L.route);
-      for (const { yaw, clear } of debug.fan) ray(yaw, clear, L.fanWidth, clear < debug.look ? L.blocked : L.clear);
+      for (const { yaw, clear, bumpy } of debug.fan) ray(yaw, clear, L.fanWidth, clear < debug.look ? L.blocked : bumpy ? L.limit : L.clear);
     }
     ray(debug.chosen, Math.min(debug.look, 12), L.chosenWidth, L.chosen);
     if (debug.cairn) this.ring(debug.cairn.x, debug.cairn.z, L.ring, 0.5, L.cairn);
