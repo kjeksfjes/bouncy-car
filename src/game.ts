@@ -71,6 +71,12 @@ const NOSE_DROP = { height: 15, pitch: (80 * Math.PI) / 180 };
 /** Avoid a spiral of death after a long stall (tab switch, breakpoint). */
 const MAX_STEPS_PER_FRAME = 5;
 /**
+ * Paused, the picture goes still (no redrawing) once the camera has stood and no key, click, wheel
+ * or resize has come for `after` s: by then what eases after a move (exposure from the sun's glare,
+ * the trees fading back in front of the car) has settled. Stood: moved under `move` m, turned under
+ * `turn` rad and zoomed under `zoom`° since, each about a tenth of a pixel on a laptop screen.
+ */
+const PAUSE_STILL = { after: 2, move: 0.001, turn: 1e-4, zoom: 0.005 };/**
  * Chunks built per frame while streaming; the first batch is built up front. One (about 4 ms) keeps
  * up at full speed (it needs two or three a second at 30 m/s); two in a frame made it a hitch.
  */
@@ -130,6 +136,13 @@ export class Game {
   private cameraMode: CameraMode = 'orbit';
   /** Esc pauses: the simulation stops, the camera keeps running. */
   private paused = false;
+  /**
+   * Paused: how long (s) the camera has stood with no input (see PAUSE_STILL), where it stood,
+   * and whether input came since the last frame.
+   */
+  private stillFor = 0;
+  private readonly stillAt = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 0, aspect: 0, zoom: 0 };
+  private stirred = false;
   /** Photo mode (while paused, from a right-drag, Shift+drag or Option+drag): a free camera and no UI. */
   private photoMode = false;
   /** T toggles slow motion; ' and Shift+' pick its speed from SLOW_SPEEDS. timeScale eases toward it. */
@@ -277,6 +290,10 @@ export class Game {
   }
 
   start(): void {
+    // Any of these may change the paused picture without moving the camera (see PAUSE_STILL).
+    for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'wheel', 'resize']) {
+      addEventListener(type, () => (this.stirred = true), { passive: true });
+    }
     requestAnimationFrame((t) => {
       this.lastTime = t;
       requestAnimationFrame(this.frame);
@@ -531,6 +548,8 @@ export class Game {
       } else {
         (this.cameraMode === 'orbit' ? this.orbit : this.heli).update(dt, this.car.model.root, this.car.velocity, true);
       }
+      // A still picture isn't drawn again: the canvas keeps showing the last one.
+      if (this.pauseStill(dt)) return;
       this.view.update(this.stage.camera, this.stage.viewDistance);
       this.stage.follow(this.car.position);
       // The camera moves round the frozen smoke: the snow in front of it changes.
@@ -782,8 +801,36 @@ export class Game {
 
   private togglePause(): void {
     this.paused = !this.paused;
+    this.stillFor = 0;
     this.hud.setPaused(this.paused);
     this.audio.setPaused(this.paused);
+  }
+
+  /**
+   * Paused: whether the picture has gone still (see PAUSE_STILL), counting `dt` s more since
+   * the camera last moved (position, turn or zoom) or input came.
+   */
+  private pauseStill(dt: number): boolean {
+    const camera = this.stage.camera;
+    const at = this.stillAt;
+    // Moved by under about a tenth of a pixel counts as still: an easing camera creeps on for long.
+    const S = PAUSE_STILL;
+    const turned = 2 * Math.acos(Math.min(1, Math.abs(camera.quaternion.dot(at.quaternion))));
+    // Zoom, not the whole projection: its near and far planes creep for a while (see GroundSection).
+    const zoomed = Math.abs(camera.fov - at.fov) > S.zoom || camera.aspect !== at.aspect || camera.zoom !== at.zoom;
+    const moved = camera.position.distanceTo(at.position) > S.move || turned > S.turn || zoomed;
+    if (moved || this.stirred) {
+      at.position.copy(camera.position);
+      at.quaternion.copy(camera.quaternion);
+      at.fov = camera.fov;
+      at.aspect = camera.aspect;
+      at.zoom = camera.zoom;
+      this.stirred = false;
+      this.stillFor = 0;
+      return false;
+    }
+    this.stillFor += dt;
+    return this.stillFor > PAUSE_STILL.after;
   }
 
   /**
