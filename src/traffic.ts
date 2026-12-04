@@ -37,7 +37,30 @@ const TRAFFIC = {
   cruiseMax: 31,
   /** Underground by more than this (m) = fell through unloaded ground. */
   underground: 3,
-  paints: ['#c8552b', '#6f8f3a', '#4f7fb0', '#e6dcc2', '#8b5a2b', '#a83232', '#3f6f6a'],
+  /**
+   * Paint, one picked at random from those not already on the road (any once all are). Kept clear
+   * of the player's mustard (COUPE_70S look.paint), so theirs stands out.
+   */
+  paints: [
+    '#c8552b', // rust orange
+    '#e07a1f', // bright orange
+    '#a83232', // red
+    '#6b1f2a', // burgundy
+    '#d98bb0', // pink
+    '#5b2a6e', // plum
+    '#1f3a6b', // navy
+    '#4f7fb0', // denim blue
+    '#7fb8d8', // sky blue
+    '#3f6f6a', // teal
+    '#1e5a32', // racing green
+    '#6f8f3a', // olive
+    '#9ccc3c', // lime
+    '#8b5a2b', // brown
+    '#e6dcc2', // cream
+    '#f2f2ee', // white
+    '#9aa0a6', // silver grey
+    '#1d1f22', // black
+  ],
   /**
    * Dev: lined up across the slope beside the player (see lineUp), `gridGap` m apart, a spot moved
    * on outward while a trunk or boulder stands within `gridClearance` m of it.
@@ -49,6 +72,7 @@ const TRAFFIC = {
 export interface AiCar {
   car: Car;
   driver: AiDriver;
+  paint: string;
 }
 
 type CarFactory = (position: THREE.Vector3, yaw: number, paint: string) => Car;
@@ -168,10 +192,12 @@ export class Traffic {
   private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8): void {
     const T = TRAFFIC;
     const cruise = T.cruiseMin + Math.random() * (T.cruiseMax - T.cruiseMin);
-    const paint = T.paints[Math.floor(Math.random() * T.paints.length)];
+    const free = T.paints.filter((p) => !this.active.some((a) => a.paint === p));
+    const choice = free.length ? free : T.paints;
+    const paint = choice[Math.floor(Math.random() * choice.length)];
     const car = this.createCar(at, yaw, paint);
     const speed = cruise * rolling;
     car.body.setLinvel({ x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed }, true);
-    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, cruise) });
+    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, cruise), paint });
   }
 }
