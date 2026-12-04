@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { terrainMeshes } from './hullHooks';
 import * as THREE from 'three';
 import { emptySample, faceEnvironment } from './environment';
 import { CHUNK_RES, CHUNK_SIZE, cellSplit, chunkData, gridCorners, type ChunkData, type FromWorker, type ToWorker } from './chunkData';
@@ -489,10 +490,12 @@ export class Terrain {
     this.scene.add(mesh);
 
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
-    this.world.createCollider(
+    const collider = this.world.createCollider(
       RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(0.6),
       body,
     );
+    // The first collider on the chunk's body: dispose takes it off the list by that.
+    terrainMeshes.add(collider.handle);
 
     const trees = this.props.populate(x0, z0, CHUNK_SIZE, env, body);
     const details = this.details.populate(x0, z0, CHUNK_SIZE, step, env, body);
@@ -515,6 +518,7 @@ export class Terrain {
     chunk.mesh.geometry.dispose();
     chunk.props.objects.forEach((o) => this.scene.remove(o));
     chunk.props.dispose();
+    terrainMeshes.delete(chunk.body.collider(0).handle);
     this.world.removeRigidBody(chunk.body);
   }
 }

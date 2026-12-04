@@ -20,6 +20,7 @@ import { Visibility } from './render/visibility';
 import { Traffic } from './traffic';
 import { AiDriver, emptyAiDebug } from './vehicle/aiDriver';
 import { Car, crashWarmUpObjects, type CarEvents, type CarInput } from './vehicle/car';
+import { HULL_HOOKS } from './world/hullHooks';
 import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
@@ -547,7 +548,7 @@ export class Game {
       const bodies = cars.map((car) => car.body);
       this.cacti.beforeStep(bodies);
       this.deadTrees.beforeStep(bodies);
-      this.world.step(this.events);
+      this.world.step(this.events, HULL_HOOKS);
       this.events.drainContactForceEvents((e) => {
         // A boulder knocked loose, a cactus broken or a dead tree snapped takes its share of the hit
         // (see Boulders, CactusBreaks, DeadTreeBreaks).

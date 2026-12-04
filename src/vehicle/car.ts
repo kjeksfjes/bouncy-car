@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { hullRoles } from '../world/hullHooks';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
 import type { Debris } from '../world/debris';
@@ -203,10 +204,12 @@ const _grindCentre = new THREE.Vector3();
 /** World-space move of the car by its crush (see advanceIntoCrush). */
 const _shift = new THREE.Vector3();
 
+/** How far the belly must be drawn down in sand or snow to plough it (m, see Car.ploughBelly). Feel value. */
+const BELLY_IN = 0.03;
+const _corner = new THREE.Vector3();
+
 /** Contacts closer than this (m) count as touching. */
 const CONTACT_TOUCH_DIST = 0.02;
-/** The lower body box's least half height (m), sunk as deep as it's tall (see Car.placeHull). */
-const MIN_HULL_HALF = 0.03;
 
 /**
  * Steps (0.25 s) a panel that broke onto its hinge keeps taking the crash's crush: a crash pushes
@@ -227,8 +230,6 @@ export class Car {
    */
   private readonly hullOffsets = new Map<number, THREE.Vector3>();
   private hullSink = 0;
-  /** The lower body box's half length now, its ends pulled in by the crush (see fitHullToCrush). */
-  private lowerHalfZ: number;
   private readonly wheels: Wheel[] = [];
   private readonly pending = new Map<number, PendingImpact>();
   private readonly panels: HingedPanels;
@@ -263,6 +264,13 @@ export class Car {
   /** The lower-body box and its uncrushed shape: its ends follow the crumple zones in. */
   private readonly lowerCollider: RAPIER.Collider;
   private readonly lowerHull: { center: THREE.Vector3; half: THREE.Vector3 };
+  /**
+   * The lower box a second time, for the terrain alone: where the suspension carries the body,
+   * while lowerCollider sinks with the drawn car into sand and snow and meets everything else
+   * (rocks, trees, debris, cars). The ground the car is drawn sunk into is still there to the
+   * physics, and a box pushed into it would beach the car (see hullHooks.ts).
+   */
+  private readonly groundCollider: RAPIER.Collider;
   /** The cabin box and its uncrushed shape: its top comes down with the roof. */
   private readonly cabinCollider: RAPIER.Collider;
   private readonly cabinHull: { center: THREE.Vector3; half: THREE.Vector3 };
@@ -340,7 +348,7 @@ export class Car {
     // Report contacts whose force corresponds to at least a bump's Δv in one step.
     const forceThreshold = (cfg.mass * BUMP_DV) / PHYSICS_STEP;
     const hull = hullBoxes(cfg.blueprint);
-    const boxes = [hull.lower, hull.cabin].map(({ center: c, half: h }) =>
+    const boxes = [hull.lower, hull.cabin, hull.lower].map(({ center: c, half: h }) =>
       RAPIER.ColliderDesc.cuboid(h.x, h.y, h.z).setTranslation(c.x, c.y, c.z),
     );
     for (const desc of boxes) {
@@ -357,14 +365,20 @@ export class Car {
       this.colliderOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
       this.hullOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
     }
-    [this.lowerCollider, this.cabinCollider] = [...this.colliders.values()];
+    [this.lowerCollider, this.cabinCollider, this.groundCollider] = [...this.colliders.values()];
+    for (const [collider, role] of [[this.lowerCollider, 'sunk'], [this.groundCollider, 'ground']] as const) {
+      collider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
+      hullRoles.set(collider.handle, role);
+    }
+    // The ground box never sinks.
+    this.hullOffsets.delete(this.groundCollider.handle);
     for (const handle of this.colliders.keys()) {
       const touch = { key: {}, points: Array.from({ length: MAX_GRIND_CONTACTS }, () => new THREE.Vector3()), count: 0 };
       this.groundTouchOf.set(handle, touch);
       this.groundTouchList.push(touch);
     }
+    this.groundTouchList.push(this.bellyTouch);
     this.lowerHull = { center: hull.lower.center.clone(), half: hull.lower.half.clone() };
-    this.lowerHalfZ = hull.lower.half.z;
     this.cabinHull = { center: hull.cabin.center.clone(), half: hull.cabin.half.clone() };
     // Envelope of both boxes, used to aim dents inward.
     const envelope = new THREE.Box3();
@@ -487,6 +501,9 @@ export class Car {
     const mEff = cfg.mass / 4;
     _down.copy(_up).negate();
     let grounded = 0;
+    // The belly's height over the ground (m), summed over the wheels on it (see ploughBelly).
+    const belly = this.lowerHull.center.y - this.lowerHull.half.y;
+    let clearance = 0;
     let slipSum = 0;
     let loadSum = 0;
 
@@ -531,6 +548,7 @@ export class Car {
       wheel.grounded = true;
       wheel.compression = compression;
       wheel.suspLen = suspLen;
+      clearance += hit.timeOfImpact - (wheel.anchor.y - belly);
 
       // Sand soaks up a landing: the spring comes back up more damped (less bounce). Snow soaks
       // up bumps too, deep snow most: less of their kick reaches the body.
@@ -633,6 +651,7 @@ export class Car {
     this.tyreLoad = loadSum / (cfg.mass * GRAVITY);
     if (grounded > 0) this.sampleTyreGround();
     this.settleIntoSand(grounded, dt);
+    this.bellyIn = grounded > 0 ? this.sink - clearance / grounded : 0;
     this.placeHull();
 
     // --- Aerodynamic drag ∝ v².
@@ -712,6 +731,7 @@ export class Car {
     this.scrapeSpeed = 0;
     let scrapeFound = false;
     for (const touch of this.groundTouchList) touch.count = 0;
+    this.ploughBelly();
     for (const own of this.colliders.values()) {
       this.world.contactPairsWith(own, (other) => {
         // All of the pair's touching points: the body grinds wherever it rests against `other`.
@@ -1049,9 +1069,9 @@ export class Car {
     const front = center.z - half.z + this.crush.depth('front');
     const rear = center.z + half.z - this.crush.depth('rear');
     const offset = new THREE.Vector3(center.x, center.y, (front + rear) / 2);
-    // placeHull sets the box's size: its height follows the sink into sand or snow.
-    this.lowerHalfZ = (rear - front) / 2;
+    for (const collider of [this.lowerCollider, this.groundCollider]) collider.setHalfExtents({ x: half.x, y: half.y, z: (rear - front) / 2 });
     this.hullOffsets.set(this.lowerCollider.handle, offset);
+    this.groundCollider.setTranslationWrtParent(this.colliderOffsets.get(this.groundCollider.handle)!.copy(offset));
 
     // The cabin box's bottom stays put; its top comes down with the roof.
     const cabin = this.cabinHull;
@@ -1063,26 +1083,17 @@ export class Car {
   }
 
   /**
-   * Sinks the body boxes with the drawn car (see sink), so what lies on the car or hits it meets
-   * the body where it's drawn. The cabin box moves down whole; the lower box only brings its top
-   * down, its underside staying where the suspension carries it: the ground the car is drawn sunk
-   * into is still there to the physics, and a box pushed into it would beach the car. Only when
-   * the sink has moved by more than a millimetre, unless `always` (the boxes' own offsets just changed).
+   * Sinks the lower and cabin boxes with the drawn car (see sink), so what lies on the car or hits
+   * it meets the body where it's drawn (the ground box stays: see groundCollider). Only when the
+   * sink has moved by more than a millimetre, unless `always` (the boxes' own offsets just changed).
    */
   private placeHull(always = false): void {
     if (!always && Math.abs(this.sink - this.hullSink) < 0.001) return;
     this.hullSink = this.sink;
     for (const [handle, base] of this.hullOffsets) {
-      const collider = this.colliders.get(handle)!;
       const offset = this.colliderOffsets.get(handle)!.copy(base);
-      if (collider === this.lowerCollider) {
-        // Keeps a sliver of box when the sink is as deep as the box is tall.
-        const fullHalf = this.lowerHull.half.y;
-        const halfY = Math.max(MIN_HULL_HALF, fullHalf - this.sink / 2);
-        collider.setHalfExtents({ x: this.lowerHull.half.x, y: halfY, z: this.lowerHalfZ });
-        offset.y += halfY - fullHalf;
-      } else offset.y -= this.sink;
-      collider.setTranslationWrtParent(offset);
+      offset.y -= this.sink;
+      this.colliders.get(handle)!.setTranslationWrtParent(offset);
     }
   }
 
@@ -1564,6 +1575,26 @@ export class Car {
     return this.groundTouchList;
   }
 
+  /**
+   * The belly drawn down in the sand or snow the car has sunk into counts as touching the ground
+   * (there's no contact to the physics: see groundCollider), so it ploughs its way like any part
+   * of the body dragging: the underside's four corners, while it's more than BELLY_IN m in.
+   */
+  private ploughBelly(): void {
+    if (this.bellyIn < BELLY_IN) return;
+    const { center, half } = this.lowerHull;
+    const touch = this.bellyTouch;
+    for (let i = 0; i < 4; i++) {
+      _corner.set(i % 2 ? half.x : -half.x, center.y - half.y - this.sink, center.z + (i < 2 ? half.z : -half.z));
+      touch.points[i].copy(_corner).applyQuaternion(this.currQuat).add(this.currPos);
+    }
+    touch.count = 4;
+  }
+
+  /** How far the belly is drawn down in the sand or snow (m; negative: clear of it), and its touch (see ploughBelly). */
+  private bellyIn = 0;
+  private readonly bellyTouch = { key: {}, points: Array.from({ length: 4 }, () => new THREE.Vector3()), count: 0 };
+
   private readonly groundTouchOf = new Map<number, GroundTouch & { points: THREE.Vector3[] }>();
   private readonly groundTouchList: (GroundTouch & { points: THREE.Vector3[] })[] = [];
 
@@ -1606,6 +1637,7 @@ export class Car {
     this.lights.dispose();
     this.smoke.dispose();
     for (const piece of this.model.pieces) this.disposeCrack(piece);
+    for (const handle of this.colliders.keys()) hullRoles.delete(handle);
     this.world.removeRigidBody(this.body);
     this.scene.remove(this.model.root);
     // Detached parts now belong to Debris; only dispose what is still on the car.
