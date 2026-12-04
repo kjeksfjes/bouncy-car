@@ -122,6 +122,10 @@ const BANDS = {
   width: [14, 26] as const,
   wall: 5,
   cut: [50, 80] as const,
+  /** A couloir counts as cut through the cliff (see couloirsBetween) under this much of a gap. */
+  throughCliff: 0.3,
+  /** The first band is sure of a couloir through cliff within this many cells either side of x = 0 (see firstCouloir). */
+  firstReach: 3,
 };
 
 /** Slots beyond this (≈ 3800–4500 km downhill) are treated as a bug, not terrain. */
@@ -150,6 +154,17 @@ interface Feature {
   band: { gapLength: number } | null;
 }
 
+/** A couloir through a cliff band (see DescentFeatures.couloirsBetween). */
+export interface Couloir {
+  /** Unique per couloir. */
+  key: number;
+  /** Its middle across, and its half width between the walls (m). */
+  x: number;
+  half: number;
+  /** The descent z of its head, where the chute starts down into the band. */
+  head: number;
+}
+
 /** A cliff band (see DescentFeatures.bandsBetween). */
 export interface CliffBand {
   /** The descent z its drop starts at, at x. */
@@ -173,6 +188,9 @@ export class DescentFeatures {
   private readonly cumulative: number[] = [0];
 
   private readonly slot: number;
+  /** See firstBand and firstCouloir: worked out when first asked. */
+  private firstBandSlot: number | null | undefined;
+  private firstCouloirCell: number | null | undefined;
 
   /** @param until no set pieces in slots reaching past this distance downhill (m) */
   constructor(
@@ -246,6 +264,86 @@ export class DescentFeatures {
   }
 
   /**
+   * The couloirs (see BANDS) cut through cliff (not into a gap's ramp: under `throughCliff` of a
+   * gap where they cut in) whose heads lie between descents zTop and zBottom (zTop > zBottom) and
+   * whose middles lie across x0..x1.
+   */
+  couloirsBetween(x0: number, x1: number, zTop: number, zBottom: number): Couloir[] {
+    const B = BANDS;
+    const out: Couloir[] = [];
+    const k0 = Math.max(0, Math.floor(-zTop / this.slot) - 1);
+    const k1 = Math.floor(-zBottom / this.slot) + 1;
+    for (let k = k0; k <= k1; k++) {
+      const f = this.feature(k);
+      if (!f?.band) continue;
+      // A head lies at most the deepest cut above the band's wiggling line.
+      if (f.z - FEATURES.waveAmp > zTop || f.z + FEATURES.waveAmp + B.cut[1] < zBottom) continue;
+      for (let i = Math.floor(x0 / B.couloirCell) - 1; i <= Math.floor(x1 / B.couloirCell) + 1; i++) {
+        const h = (n: number) => hash2(k * 31 + n, i, this.seed + 133);
+        if (!this.hasCouloir(k, i)) continue;
+        const x = this.couloirCentre(k, i);
+        if (x < x0 || x > x1 || this.gapAt(k, x) >= B.throughCliff) continue;
+        const head = f.z + FEATURES.waveAmp * this.wave(x / FEATURES.waveScale, k * 7.31) + B.cut[0] + h(3) * (B.cut[1] - B.cut[0]);
+        if (head > zTop || head < zBottom) continue;
+        out.push({ key: k * 100_003 + i, x, half: (B.width[0] + h(1) * (B.width[1] - B.width[0])) / 2, head });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Whether cliff band k has a couloir in cell i (see BANDS): by chance, and on the first band one
+   * is sure to cut through the cliff near the spawn line (see firstCouloir).
+   */
+  private hasCouloir(k: number, i: number): boolean {
+    if (hash2(k * 31, i, this.seed + 133) < BANDS.couloirChance) return true;
+    return k === this.firstBand() && this.firstCouloir(k) === i;
+  }
+
+  /** Where across (x) a couloir in cell i of cliff band k has its middle. */
+  private couloirCentre(k: number, i: number): number {
+    return (i + 0.5 + (hash2(k * 31 + 2, i, this.seed + 133) - 0.5) * 0.6) * BANDS.couloirCell;
+  }
+
+  /**
+   * The cell given a couloir on the first cliff band (k), so one cuts through the cliff near the
+   * spawn line: the cell through cliff nearest x = 0 (out to `firstReach` cells either side, of the
+   * two nearest the seed's pick first), unless it already rolled one; none if all are in a gap.
+   * Worked out once.
+   */
+  private firstCouloir(k: number): number | null {
+    if (this.firstCouloirCell !== undefined) return this.firstCouloirCell;
+    const B = BANDS;
+    const first = hash2(k, 7, this.seed + 134) < 0.5 ? -1 : 0;
+    this.firstCouloirCell = null;
+    for (let n = 0; n < B.firstReach; n++) {
+      // Out from x = 0, a cell either side: -1 and 0, then -2 and 1, ...
+      const near = first === -1 ? -1 - n : n;
+      const far = first === -1 ? n : -1 - n;
+      for (const i of [near, far]) {
+        if (this.gapAt(k, this.couloirCentre(k, i)) >= B.throughCliff) continue;
+        if (hash2(k * 31, i, this.seed + 133) >= B.couloirChance) this.firstCouloirCell = i;
+        return this.firstCouloirCell;
+      }
+    }
+    return null;
+  }
+
+  /** The slot of the first cliff band, if any. */
+  private firstBand(): number | null {
+    if (this.firstBandSlot === undefined) {
+      this.firstBandSlot = null;
+      for (let k = 0; k * this.slot < MOUNTAIN_ZONE.gone; k++) {
+        if (this.feature(k)?.band) {
+          this.firstBandSlot = k;
+          break;
+        }
+      }
+    }
+    return this.firstBandSlot;
+  }
+
+  /**
    * The couloir cutting into cliff band k at x, if any (see BANDS): how much of the way into it
    * across (0 outside .. 1 between its walls) and how far (m) it cuts up into the band there.
    */
@@ -257,9 +355,9 @@ export class DescentFeatures {
     const i0 = Math.floor(x / B.couloirCell);
     for (let i = i0 - 1; i <= i0 + 1; i++) {
       const h = (n: number) => hash2(k * 31 + n, i, this.seed + 133);
-      if (h(0) >= B.couloirChance) continue;
+      if (!this.hasCouloir(k, i)) continue;
       const half = (B.width[0] + h(1) * (B.width[1] - B.width[0])) / 2;
-      const centre = (i + 0.5 + (h(2) - 0.5) * 0.6) * B.couloirCell;
+      const centre = this.couloirCentre(k, i);
       // Cut deepest up its middle, the head rounded: a chute narrowing up into the band.
       const across = Math.abs(x - centre) / (half + B.wall);
       if (across >= 1) continue;

@@ -2,22 +2,14 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from './noise';
+import type { Couloir } from './features';
 import type { ChunkProps } from './props';
 import { Sways, type SwayInstance } from './sway';
 import type { TerrainField } from './terrainField';
 
 /**
- * Slalom poles: now and then, a slalom course set out on the snowy mountain, its gates
- * alternating red and blue as on a race course. Fun to run, or to plough through.
- *
- * Courses are rare (`course`): at most one per `cell` m across and `row` m down the slope (rows
- * from `start` m below the spawn), with `chance`, starting somewhere in its cell (`jitter` of it
- * either way across, anywhere in the first `room` of the row down). From there it runs `length` m
- * (between these, per course) down the ground's fall line, ending early before a cliff band (within
- * `clear` m above, below its line) or where the mountain's shape gives way (under `mountain` of
- * it); shorter than `shortest` m, it isn't set at all. Each course keeps its own rhythm: a gate
- * every `every` m (between these, per course, ± `wobble` m per gate), swinging `swing` m (between
- * these, per course) to alternate sides of the line; a gate is two poles `width` m apart.
+ * Marker poles: a loose funnel of gates, alternating red and blue as on a race course, leading
+ * down into each couloir through a cliff band (`couloir`). Fun to run, or to plough through.
  *
  * Each pole is `height` m tall and `radius` m thick, in its gate's colour with black bands near
  * the top. They don't stop anything: whatever moves (a car, a lost wheel, a loose panel) and
@@ -25,21 +17,26 @@ import type { TerrainField } from './terrainField';
  * fibreglass pole. Feel values.
  */
 const POLES = {
-  course: {
-    cell: 1000,
-    row: 600,
-    start: 150,
-    chance: 0.6,
-    jitter: 0.3,
-    room: 0.4,
-    length: [300, 480] as const,
-    shortest: 200,
-    clear: [15, 40] as const,
-    mountain: 0.7,
-    every: [24, 30] as const,
-    wobble: 2,
-    swing: [6, 9] as const,
-    width: 6,
+  /**
+   * Couloir funnels: at the head of each couloir through a cliff band (see
+   * DescentFeatures.couloirsBetween), `gates` gates (between these, per couloir) lead loosely down
+   * into it. The lowest stands `first` m above the head (negative: below it, at the chute's mouth,
+   * where it has cut a few metres in; at the head itself it has barely begun), the rest about every
+   * `every` m up the slope (between these, per couloir, ± `wobble` m per gate). A gate is two
+   * poles, its half width the couloir's plus `widen` m (from the lowest gate's to the highest's),
+   * so they funnel in; each gate sits off the couloir's middle by up to ± `sway` m, the funnel
+   * drifting up to `drift` m to one side at the top. Now and then (`single`) a gate is only one
+   * of its poles.
+   */
+  couloir: {
+    gates: [3, 4] as const,
+    first: [-22, -15] as const,
+    every: [15, 20] as const,
+    wobble: 3,
+    widen: [-1, 5] as const,
+    sway: 2.5,
+    drift: 6,
+    single: 0.2,
   },
   height: 2.2,
   radius: 0.05,
@@ -57,8 +54,8 @@ const POLES = {
   near: 8,
 };
 
-/** A pole of a course: where it stands (x, z) and its gate's colour (an index into POLES.colours). */
-type CoursePole = [number, number, number];
+/** A pole of a funnel: where it stands (x, z) and its gate's colour (an index into POLES.colours). */
+type FunnelPole = [number, number, number];
 
 /** A pole standing in a loaded chunk. */
 interface Pole extends SwayInstance {
@@ -82,8 +79,8 @@ export class MarkerPoles {
   private readonly standing = new Map<number, Pole>();
   private readonly sways = new Sways(POLES.sway, (key) => this.standing.get(key));
   private nextKey = 0;
-  /** Each course cell's poles (see course), by cell: pure, so safe to keep. */
-  private readonly courses = new Map<number, CoursePole[]>();
+  /** Each couloir's funnel (see funnel), by couloir: pure, so safe to keep. */
+  private readonly funnels = new Map<number, FunnelPole[]>();
 
   constructor(private readonly field: TerrainField) {}
 
@@ -159,88 +156,50 @@ export class MarkerPoles {
     this.sways.update(dt);
   }
 
-  /** The course poles standing in the chunk from (x0, z0), `size` m square (see POLES.course). */
-  private layout(x0: number, z0: number, size: number): CoursePole[] {
-    const C = POLES.course;
-    const spots: CoursePole[] = [];
-    // A course reaches at most a cell's jitter plus its length from its cell (and its swing).
-    const reach = C.length[1] + C.swing[1] + C.width;
-    const d0 = -(z0 + size) - reach;
-    const d1 = -z0 + reach;
-    for (let r = Math.max(0, Math.floor((d0 - C.start) / C.row)); r <= Math.floor((d1 - C.start) / C.row); r++) {
-      for (let c = Math.floor((x0 - reach) / C.cell); c <= Math.floor((x0 + size + reach) / C.cell); c++) {
-        for (const pole of this.course(r, c)) {
-          const [x, z] = pole;
-          if (x >= x0 && x < x0 + size && z >= z0 && z < z0 + size) spots.push(pole);
-        }
+  /** The poles standing in the chunk from (x0, z0), `size` m square: the couloirs' funnels (see POLES.couloir). */
+  private layout(x0: number, z0: number, size: number): FunnelPole[] {
+    const spots: FunnelPole[] = [];
+    // The couloirs' funnels: from the lowest gate's distance below a head up to the highest's
+    // above it, and their width across.
+    const F = POLES.couloir;
+    const up = F.first[1] + (F.gates[1] - 1) * (F.every[1] + F.wobble);
+    const down = -F.first[0];
+    // A couloir is at most 13 m from its middle to a wall (BANDS.width).
+    const wide = 13 + F.widen[1] + F.sway + F.drift;
+    for (const couloir of this.field.features.couloirsBetween(x0 - wide, x0 + size + wide, z0 + size + down, z0 - up)) {
+      for (const pole of this.funnel(couloir)) {
+        const [x, z] = pole;
+        if (x >= x0 && x < x0 + size && z >= z0 && z < z0 + size) spots.push(pole);
       }
     }
     return spots;
   }
 
-  /** The course in cell (row r, column c), if there is one (see POLES.course). Worked out once per cell. */
-  private course(r: number, c: number): CoursePole[] {
-    const C = POLES.course;
-    const key = r * 100_003 + c;
-    let poles = this.courses.get(key);
+  /** The funnel of gates leading down into a couloir (see POLES.couloir). Worked out once per couloir. */
+  private funnel(couloir: Couloir): FunnelPole[] {
+    const F = POLES.couloir;
+    let poles = this.funnels.get(couloir.key);
     if (poles) return poles;
     poles = [];
-    const h = (i: number) => hash2(r * 13 + i, c, this.field.seed + 511);
+    const h = (i: number) => hash2(couloir.key, i, this.field.seed + 514);
     const between = (range: readonly [number, number], i: number) => range[0] + h(i) * (range[1] - range[0]);
-    let x = (c + 0.5 + (h(1) * 2 - 1) * C.jitter) * C.cell;
-    let z = -(C.start + (r + h(2) * C.room) * C.row);
-    if (h(0) < C.chance && this.open(x, z)) {
-      const length = between(C.length, 3);
-      const every = between(C.every, 4);
-      const swing = between(C.swing, 5);
-      const gates: [number, number, number, number][] = [];
-      for (let travelled = 0, i = 0; travelled <= length; i++) {
-        // Downhill here, along the landform (moguls and such left out).
-        const e = 3;
-        let gx = this.field.landform(x + e, z) - this.field.landform(x - e, z);
-        let gz = this.field.landform(x, z + e) - this.field.landform(x, z - e);
-        const len = Math.hypot(gx, gz);
-        gx /= len;
-        gz /= len;
-        if (i > 0) {
-          const step = every + (hash2(key, i, this.field.seed + 512) * 2 - 1) * C.wobble;
-          x -= gx * step;
-          z -= gz * step;
-          travelled += step;
-        }
-        // It ends before a cliff band or the mountain's end.
-        if (!this.open(x, z)) break;
-        gates.push([x, z, gx, gz]);
-      }
-      if (gates.length * every >= C.shortest) {
-        let side = h(6) < 0.5 ? 1 : -1;
-        gates.forEach(([gx0, gz0, gx, gz], i) => {
-          // Across the fall line, to this gate's side.
-          for (const pole of [-1, 1]) {
-            const out = side * swing + (pole * C.width) / 2;
-            poles!.push([gx0 - gz * out, gz0 + gx * out, i % 2]);
-          }
-          side = -side;
-        });
-      }
+    const gates = Math.round(between(F.gates, 0));
+    const every = between(F.every, 1);
+    const drift = (h(2) * 2 - 1) * F.drift;
+    let z = couloir.head + between(F.first, 3);
+    for (let g = 0; g < gates; g++) {
+      // 0 at the lowest gate .. 1 at the highest.
+      const t = gates > 1 ? g / (gates - 1) : 0;
+      const middle = couloir.x + drift * t + (h(10 + g) * 2 - 1) * F.sway;
+      const half = couloir.half + F.widen[0] + (F.widen[1] - F.widen[0]) * t;
+      // Now and then only one of the gate's poles.
+      const single = h(20 + g) < F.single ? (h(30 + g) < 0.5 ? -1 : 1) : 0;
+      for (const side of [-1, 1]) if (single === 0 || single === side) poles.push([middle + side * half, z, g % 2]);
+      z += every + (h(40 + g) * 2 - 1) * F.wobble;
     }
-    if (this.courses.size > 2000) this.courses.clear();
-    this.courses.set(key, poles);
+    if (this.funnels.size > 2000) this.funnels.clear();
+    this.funnels.set(couloir.key, poles);
     return poles;
-  }
-
-  /** Whether a course may run at (x, z): on the mountain proper and clear of the cliff bands (see POLES.course). */
-  private open(x: number, z: number): boolean {
-    return this.field.mountain.share(z) >= POLES.course.mountain && !this.nearBand(x, z);
-  }
-
-  /** Whether (x, z) lies within POLES.course.clear m (above, below) of a cliff band's line. */
-  private nearBand(x: number, z: number): boolean {
-    const [above, below] = POLES.course.clear;
-    return this.field.features.bandsBetween(z + below, z - above).some((band) => {
-      const line = band.line(x);
-      return z < line + above && z > line - below;
-    });
   }
 }
 
