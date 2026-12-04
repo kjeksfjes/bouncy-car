@@ -85,6 +85,11 @@ export class Input {
     };
   }
 
+  /** The horn: sounding while H is held. */
+  get horn(): boolean {
+    return this.any('KeyH');
+  }
+
   get shift(): boolean {
     return this.any('ShiftLeft', 'ShiftRight');
   }

@@ -337,7 +337,8 @@ export class Game {
     }
     // Esc pauses and resumes, in photo mode too: the action plays on as seen from the photo camera.
     if (this.input.consume('Escape')) this.togglePause();
-    if (this.input.consume('KeyH')) this.hud.toggleLegend();
+    // ? (by the character, wherever it sits on the keyboard) shows and hides the controls.
+    if (this.input.consume('char:?')) this.hud.toggleLegend();
     // While paused, only the camera and mute keys act; the rest are dropped, not queued.
     const reset = this.input.consume('KeyR');
     const replace = this.input.consume('KeyN');
@@ -609,6 +610,7 @@ export class Game {
     this.juice.stormShade = this.stage.sunShade;
     this.juice.stormHaze = this.sandstorm.haze;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
+    this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     if (this.devMode) this.hud.setWhere(this.describeWhere());

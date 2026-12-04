@@ -37,7 +37,7 @@ export class Hud {
   private readonly goto = document.getElementById('goto') as HTMLFormElement;
   private devMode = DEV_FROM_URL;
   private photo = false;
-  /** H hides the card in front of you until pressed again, each on its own (see toggleLegend). */
+  /** ? hides the card in front of you until pressed again, each on its own (see toggleLegend). */
   private readonly hidden: Record<Card, boolean> = {
     play: readHidden(HIDDEN_KEY.play),
     dev: readHidden(HIDDEN_KEY.dev),

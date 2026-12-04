@@ -4,7 +4,7 @@ import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
 import { glassBreak } from './glass';
-import { honk, hornTones, type Honk, type HonkPattern } from './horn';
+import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
@@ -68,7 +68,12 @@ const MIX = {
   thunder: 1.8,
   /** An AI car's horn as it passes (see HONKS). */
   horn: 0.5,
+  /** The player's own horn, while H is held (see OWN_HORN). */
+  ownHorn: 0.8,
 };
+
+/** The player's own horn: its pitch against its car's tones (see hornTones), a little deeper. Feel value. */
+const OWN_HORN = { pitch: 0.85 };
 
 /**
  * AI cars honk as they pass the player (see horn.ts). A car about to pass (coming within `within`
@@ -236,6 +241,8 @@ class CarVoice {
   private readonly horn = hornTones();
   honk: Honk | null = null;
   nextHonk = 0;
+  /** Its horn while held down (the player's: see hold). */
+  private held: HeldHorn | null = null;
   /** What its next honk will be (picked ahead, so it waits for the right moment: see HONKS). */
   nextPattern: HonkPattern = pickHonk();
 
@@ -288,6 +295,22 @@ class CarVoice {
   /** Sounds its horn (see horn.ts), from where it is. */
   sound(pattern: HonkPattern, level: number): void {
     this.honk = honk(this.ctx, this.panner, this.noise, this.horn, pattern, level);
+  }
+
+  /**
+   * Its horn held down, from where it is: sounding while `on`, at `pitch` times its tones, `bend`
+   * bending it on top (see HeldHorn).
+   */
+  hold(on: boolean, level: number, pitch: number, bend: number): void {
+    if (on && !this.held) {
+      const tones = this.horn.map((tone) => tone * pitch);
+      this.held = holdHorn(this.ctx, this.panner, this.noise, tones, level);
+    }
+    else if (!on && this.held) {
+      this.held.release();
+      this.held = null;
+    }
+    this.held?.bend(bend, this.ctx.currentTime);
   }
 
   /** How the snow hushes it now: its panner's roll-off and its dulling cutoff (Hz; see SNOW_HUSH). */
@@ -489,6 +512,11 @@ export class GameAudio implements CarEvents {
     this.engine?.setWind(speed);
   }
 
+  /** The player's horn: sounding while `held`. */
+  setHorn(held: boolean): void {
+    this.engine?.setHorn(held);
+  }
+
   /** Silences everything while the game is paused (the mute setting is kept apart). */
   setPaused(paused: boolean): void {
     this.paused = paused;
@@ -620,6 +648,8 @@ class AudioEngine {
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
   private enginesOff = false;
+  /** The player holding the horn down. */
+  private horn = false;
 
   constructor() {
     loadEngineWorklet(this.ctx).then(
@@ -683,6 +713,10 @@ class AudioEngine {
     this.enginesOff = off;
   }
 
+  setHorn(held: boolean): void {
+    this.horn = held;
+  }
+
   setSnow(amount: number): void {
     const H = SNOW_HUSH;
     const now = this.ctx.currentTime;
@@ -731,6 +765,7 @@ class AudioEngine {
 
     const player = cars[0];
     this.player = player;
+    this.voices.get(player)?.hold(this.horn, MIX.ownHorn, OWN_HORN.pitch, this.doppler(player) * this.pitch);
     this.honks(cars);
     const speed = player.velocity.length();
     const now = this.ctx.currentTime;

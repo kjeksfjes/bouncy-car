@@ -76,6 +76,44 @@ export function honk(
   const now = ctx.currentTime;
   const presses = H.patterns[pattern];
   const end = now + Math.max(...presses.map(([t, len]) => t + len)) + H.release * 4;
+  const horn = hornGraph(ctx, out, noise, tones);
+  for (const [t, len] of presses) {
+    horn.press(now + t, level);
+    horn.envelope.gain.setValueAtTime(level, now + t + len);
+    horn.envelope.gain.linearRampToValueAtTime(0, now + t + len + H.release);
+  }
+  horn.stop(end);
+  return { end, bend: horn.bend };
+}
+
+/** A horn held down (see holdHorn): sounding until let go. */
+export interface HeldHorn {
+  /** Lets go of it: it dies away over HORN.release s and is done. */
+  release(): void;
+  bend(factor: number, when: number): void;
+}
+
+/** Starts horns of these `tones` (Hz) sounding into `out`, `level` loud, until let go (see HeldHorn). */
+export function holdHorn(ctx: BaseAudioContext, out: AudioNode, noise: AudioBuffer, tones: readonly number[], level: number): HeldHorn {
+  const H = HORN;
+  const horn = hornGraph(ctx, out, noise, tones);
+  horn.press(ctx.currentTime, level);
+  return {
+    release() {
+      const now = ctx.currentTime;
+      horn.envelope.gain.cancelScheduledValues(now);
+      horn.envelope.gain.setValueAtTime(horn.envelope.gain.value, now);
+      horn.envelope.gain.linearRampToValueAtTime(0, now + H.release);
+      horn.stop(now + H.release * 4);
+    },
+    bend: horn.bend,
+  };
+}
+
+/** The horns' sound (see HORN), silent until pressed: their oscillators, the envelope over them. */
+function hornGraph(ctx: BaseAudioContext, out: AudioNode, noise: AudioBuffer, tones: readonly number[]) {
+  const H = HORN;
+  const now = ctx.currentTime;
 
   // The horn's resonances, rung by the slaps.
   const body = new GainNode(ctx, { gain: 1 });
@@ -104,33 +142,33 @@ export function honk(
   const oscillators = tones.map((tone) => {
     const osc = new OscillatorNode(ctx, { periodicWave: wave, frequency: tone });
     wander.connect(new GainNode(ctx, { gain: tone * H.jitter })).connect(osc.frequency);
-    for (const [t] of presses) {
-      // Each press starts flat and comes up to pitch.
-      osc.frequency.setValueAtTime(tone * (1 - H.scoop), now + t);
-      osc.frequency.setTargetAtTime(tone, now + t, H.scoopTime / 3);
-    }
     // Two horns together are each a little quieter.
     osc.connect(new GainNode(ctx, { gain: H.into / Math.sqrt(tones.length) })).connect(body);
     osc.start(now);
-    osc.stop(end);
     return osc;
   });
   jitter.start(now, Math.random() * noise.duration);
-  jitter.stop(end);
-
-  for (const [t, len] of presses) {
-    envelope.gain.setValueAtTime(0, now + t);
-    envelope.gain.linearRampToValueAtTime(level, now + t + H.attack);
-    envelope.gain.setValueAtTime(level, now + t + len);
-    envelope.gain.linearRampToValueAtTime(0, now + t + len + H.release);
-  }
   oscillators[0].onended = () => {
     body.disconnect();
     sum.disconnect();
+    envelope.disconnect();
   };
 
   return {
-    end,
+    envelope,
+    /** A press at `at`: up to `level` over HORN.attack, its pitch coming up from flat. */
+    press(at: number, level: number) {
+      envelope.gain.setValueAtTime(0, at);
+      envelope.gain.linearRampToValueAtTime(level, at + H.attack);
+      oscillators.forEach((osc, i) => {
+        osc.frequency.setValueAtTime(tones[i] * (1 - H.scoop), at);
+        osc.frequency.setTargetAtTime(tones[i], at, H.scoopTime / 3);
+      });
+    },
+    stop(at: number) {
+      for (const osc of oscillators) osc.stop(at);
+      jitter.stop(at);
+    },
     bend(factor: number, when: number) {
       const cents = 1200 * Math.log2(factor);
       for (const osc of oscillators) osc.detune.setTargetAtTime(cents, when, 0.03);
