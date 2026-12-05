@@ -3,39 +3,42 @@
  * each slap rings the horn's own resonances (the diaphragm, the trumpet's flare). So the source
  * is a train of sharp pulses (every harmonic as strong: `harmonics` of them), never quite even
  * (`jitter`: the pitch wanders by this share, noise below `jitterHz`), through a bank of
- * resonances (`formants`: [Hz, Q, gain]), light saturation (`drive`, `clip`) and a high-pass at
- * `lowCut` (a small horn makes no bass).
+ * resonances (`formants`: [Hz, Q, gain]), saturation (`drive`, `clip`: it's what makes it sound
+ * like metal) and a high-pass at `lowCut` (a horn makes no bass).
  *
- * A car carries two horns a major third apart (`interval`), its low one at `low` Hz (between
- * these, per car). Each press comes up over `attack` s from `scoop` flat (the diaphragm getting
- * going) to pitch over `scoopTime` s, and dies over `release` s. Patterns (`patterns`): presses
- * as [start, length] in s, a quick honk-honk, one long blast, or a honk-honk then a long one. No two
- * honks quite alike: each press's length is stretched by a factor in `vary.length`, each pause
- * between presses by one in `vary.gap`. Feel values, picked by ear from side-by-side renders
- * (deeper horns won, twice over: over 410/515 Hz, then over 320–360 Hz).
+ * A car carries two horns a major third apart (`interval`), its low one at `own` Hz on the
+ * player's car and at `low` Hz on the others (between these, per car). Each press comes up over
+ * `attack` s, at pitch at once (a `scoop` up from flat over `scoopTime` s sounds like a toy), and
+ * dies over `release` s. Patterns (`patterns`): presses as [start, length] in s, a quick
+ * honk-honk, one long blast, or a honk-honk then a long one. No two honks quite alike: each
+ * press's length is stretched by a factor in `vary.length`, each pause between presses by one in
+ * `vary.gap`. Feel values, picked by ear from side-by-side renders (deeper horns won, three times
+ * over: over 410/515 Hz, then over 320–360 Hz, then 250 Hz over 289; and then the warm
+ * resonances over brighter, harsher and more nasal ones).
  */
 export const HORN = {
-  low: [272, 306] as const,
+  own: 250,
+  low: [232, 270] as const,
   interval: 1.26,
   harmonics: 40,
-  jitter: 0.02,
+  jitter: 0.004,
   jitterHz: 60,
   formants: [
-    [520, 1.4, 1],
-    [1150, 3, 0.55],
-    [2600, 4, 0.9],
-    [3900, 6, 0.35],
+    [380, 1.2, 1],
+    [1000, 2.5, 0.65],
+    [2200, 3, 0.6],
+    [3200, 4, 0.3],
   ] as const,
   /** How hard the slaps ring the resonances (into the saturation), and the saturation's drive. */
-  into: 0.35,
-  drive: 1.6,
-  clip: 1.8,
-  lowCut: 250,
+  into: 0.5,
+  drive: 4,
+  clip: 3,
+  lowCut: 200,
   /** Brings the horn up to about full scale at `level` 1 (by a render: the bank's output is quiet). */
-  makeUp: 2,
+  makeUp: 0.63,
   attack: 0.008,
-  release: 0.045,
-  scoop: 0.05,
+  release: 0.03,
+  scoop: 0,
   scoopTime: 0.036,
   patterns: {
     double: [
@@ -57,10 +60,10 @@ export type HonkPattern = 'double' | 'long' | 'doubleLong';
 /** A press of the horn: [start, length] in s. */
 export type Press = readonly [number, number];
 
-/** A car's own horns (see HORN): their pitches (Hz). */
-export function hornTones(): number[] {
+/** A car's horns (see HORN): their pitches (Hz), the player's car's if `own`. */
+export function hornTones(own = false): number[] {
   const H = HORN;
-  const low = H.low[0] + Math.random() * (H.low[1] - H.low[0]);
+  const low = own ? H.own : between(H.low);
   return [low, low * H.interval];
 }
 

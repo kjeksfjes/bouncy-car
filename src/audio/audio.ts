@@ -261,7 +261,7 @@ class CarVoice {
   private wasAlive = true;
   lastCrunch = 0;
   /** Its horn's tones (see hornTones), the honk sounding now, and when it may honk next. */
-  private readonly horn = hornTones();
+  private readonly horn: number[];
   honk: Honk | null = null;
   nextHonk = 0;
   /** When it may next honk at being bumped (context time: see HONKS.bump). */
@@ -284,7 +284,9 @@ class CarVoice {
     private readonly noise: AudioBuffer,
     profile: AudioBuffer,
     private readonly level: number,
+    own: boolean,
   ) {
+    this.horn = hornTones(own);
     this.panner = new PannerNode(ctx, PANNER);
     this.dull = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: SLOW_OPEN, Q: 0.5 });
     this.panner.connect(this.dull).connect(out);
@@ -826,7 +828,7 @@ class AudioEngine {
     }
     cars.forEach((car, i) => {
       let voice = this.voices.get(car);
-      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine)));
+      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine, i === 0)));
       voice.update(dt, car, this.pitch, !this.enginesOff);
       voice.hush(this.rolloff(), this.dullAt(car.position.distanceTo(this.ear)));
     });
