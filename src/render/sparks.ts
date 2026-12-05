@@ -45,11 +45,13 @@ const HEAT = [
  * least), and seen through haze as if `seeThrough` × as far (a glow carries further than lit
  * things do). `heat`: the stretch of the cooling (0 white-hot … 1 dull red) it goes through over its
  * life. `flicker`: how much of its brightness comes and goes. `air`: carried on the air instead of
- * flung (see SparkAir).
+ * flung (see SparkAir). `fadeOut`: from and to how far off (m) they fade out altogether, so a crowd
+ * of them far off doesn't show (by default never).
  */
 export interface SparkLook {
   scale?: number;
   seeThrough?: number;
+  fadeOut?: readonly [number, number];
   heat?: readonly [number, number];
   flicker?: number;
   air?: SparkAir;
@@ -96,6 +98,7 @@ const VERTEX = /* glsl */ `
   // Along the quad (0 at the tail end, 1 at the head end), and the share of it each rounded end takes.
   varying float vAlong;
   varying float vEnd;
+  varying float vDistance;
   #include <fog_pars_vertex>
   void main() {
     vec4 h = modelViewMatrix * vec4( head, 1.0 );
@@ -117,6 +120,7 @@ const VERTEX = /* glsl */ `
     vAlong = corner.x;
     // As drawn: across the view, not toward it (a streak pointing at the camera is short on screen).
     vEnd = w / ( distance( h.xy, t.xy ) + 2.0 * w );
+    vDistance = length( mvPosition.xyz );
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
     #ifdef USE_FOG
@@ -136,12 +140,26 @@ const CAPSULE = /* glsl */ `
     return past * past + vSide * vSide;
   }`;
 
+/**
+ * Haze between dims a glowing spark toward nothing rather than colouring it the haze's colour
+ * (which would leave far ones as specks of pale dust), and it fades out between `fadeOut` m.
+ */
+const SEEN = /* glsl */ `
+  vec3 hot = gl_FragColor.rgb;
+  #include <fog_fragment>
+  #ifdef USE_FOG
+  gl_FragColor = vec4( hot, gl_FragColor.a * ( 1.0 - fogFactor ) );
+  #endif
+  gl_FragColor.a *= 1.0 - smoothstep( fadeOut.x, fadeOut.y, vDistance );`;
+
 const FRAGMENT = /* glsl */ `
+  uniform vec2 fadeOut;
   varying vec3 vTint;
   varying float vAlpha;
   varying float vSide;
   varying float vAlong;
   varying float vEnd;
+  varying float vDistance;
   #include <fog_pars_fragment>
   ${CAPSULE}
   void main() {
@@ -150,7 +168,7 @@ const FRAGMENT = /* glsl */ `
     gl_FragColor = vec4( vTint, a );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    #include <fog_fragment>
+    ${SEEN}
   }`;
 
 /**
@@ -159,11 +177,13 @@ const FRAGMENT = /* glsl */ `
  */
 const GLOW_FRAGMENT = /* glsl */ `
   uniform float strength;
+  uniform vec2 fadeOut;
   varying vec3 vTint;
   varying float vAlpha;
   varying float vSide;
   varying float vAlong;
   varying float vEnd;
+  varying float vDistance;
   #include <fog_pars_fragment>
   ${CAPSULE}
   void main() {
@@ -173,7 +193,7 @@ const GLOW_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4( vTint * vec3( 1.0, 0.65, 0.3 ), a );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
-    #include <fog_fragment>
+    ${SEEN}
   }`;
 
 /**
@@ -209,6 +229,8 @@ export class Sparks {
   ) {
     const scale = look.scale ?? 1;
     const seeThrough = look.seeThrough ?? 1;
+    const [fadeFrom, fadeTo] = look.fadeOut ?? [1e9, 2e9];
+    const fadeOut = new THREE.Vector2(fadeFrom, fadeTo);
     const n = capacity;
     this.position = new Float32Array(n * 3);
     this.velocity = new Float32Array(n * 3);
@@ -239,7 +261,7 @@ export class Sparks {
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { halfHeight: { value: 400 }, width: { value: SPARK.width * scale }, minPixels: { value: SPARK.minPixels * scale }, seeThrough: { value: seeThrough } },
+        { halfHeight: { value: 400 }, width: { value: SPARK.width * scale }, minPixels: { value: SPARK.minPixels * scale }, seeThrough: { value: seeThrough }, fadeOut: { value: fadeOut } },
       ]),
       fog: true,
       transparent: true,
@@ -255,7 +277,7 @@ export class Sparks {
       fragmentShader: GLOW_FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { halfHeight: { value: 400 }, width: { value: G.width * scale }, minPixels: { value: G.minPixels * scale }, strength: { value: G.strength }, seeThrough: { value: seeThrough } },
+        { halfHeight: { value: 400 }, width: { value: G.width * scale }, minPixels: { value: G.minPixels * scale }, strength: { value: G.strength }, seeThrough: { value: seeThrough }, fadeOut: { value: fadeOut } },
       ]),
       fog: true,
       transparent: true,

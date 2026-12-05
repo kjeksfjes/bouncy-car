@@ -8,7 +8,7 @@ import { Sparks } from './sparks';
 /**
  * A lightning strike close by sets the ground alight in scattered patches for a while (see
  * StrikeFire): low, ragged flames hugging the sand, as burning scrub does, not a bonfire. Feel
- * values, sized to read through a sandstorm's haze 30–110 m off.
+ * values, sized to read through a sandstorm's haze from close by out to 100 m or so.
  *
  * - `patches` patches (min..max): one on the strike, the rest strewn up to `spread` m from it (more
  *   of them nearer). Each a strip `length` m long (min..max), `breadth` m across (min..max), at a
@@ -42,7 +42,11 @@ import { Sparks } from './sparks';
  *   channel `above` to `below` m over the ground, thrown out and up (never down) at
  *   `speed` m/s (min..max), then blown off on the wind as the drifting embers are (`drag`, `swirl`,
  *   `flutter`, `flutterRate`, `rise`), glowing `life` s (min..max). Bigger and hotter than the rest (`scale`, `heat`, a little
- *   `flicker`) and seen further through the haze (`seeThrough`), so each one shows.
+ *   `flicker`) and seen further through the haze (`seeThrough`), so each one shows close by; they
+ *   fade out between `fadeOut` m off (see SparkLook), so from afar only the dust's flash shows and
+ *   they come out of it as they blow nearer. A strike aimed at the car (see meetPoint, and Game's
+ *   FAR_STRIKE) is upwind of it, so its sparks reach it within `aim.within` s (min..max); they glow
+ *   until `aim.linger` s (min..max) after.
  */
 const FIRE = {
   patches: [6, 11] as const,
@@ -104,11 +108,11 @@ const FIRE = {
     scale: 1.6,
   },
   bolt: {
-    count: 300,
+    count: 150,
     above: 2,
-    below: 30,
+    below: 18,
     speed: [3, 10] as const,
-    life: [3, 6] as const,
+    life: [5, 8] as const,
     drag: [1.2, 2.5] as const,
     swirl: 2,
     flutter: 2.5,
@@ -118,6 +122,8 @@ const FIRE = {
     flicker: 0.25,
     scale: 3.5,
     seeThrough: 0.35,
+    fadeOut: [60, 120] as const,
+    aim: { within: [3, 14] as const, linger: [2, 4] as const },
   },
 };
 
@@ -481,6 +487,7 @@ interface Fire {
 
 const _p = new THREE.Vector3();
 const _v = new THREE.Vector3();
+const _wind = new THREE.Vector3();
 const _smokeTint = new THREE.Color();
 
 /** Fires lightning lights where it strikes the ground close by: flames, black smoke and sparks (see FIRE). */
@@ -537,6 +544,7 @@ export class StrikeFire {
     this.barrage = new Sparks(scene, field, 400, {
       scale: B.scale,
       seeThrough: B.seeThrough,
+      fadeOut: B.fadeOut,
       heat: B.heat,
       flicker: B.flicker,
       air: { wind: smokeWind, drag: B.drag, swirl: B.swirl, rise: B.rise, flutter: B.flutter, flutterRate: B.flutterRate },
@@ -546,10 +554,11 @@ export class StrikeFire {
   /**
    * Lightning struck the ground at `at`, down `channel` (its main channel in the world, top to
    * ground): a barrage of sparks round its lower part, and patches of ground catch fire round
-   * there, with a burst of sparks.
+   * there, with a burst of sparks. `meetIn`: aimed at the car (see meetPoint), the s until its
+   * barrage gets there, which then glows until a little after (`aim.linger`).
    */
-  start(at: THREE.Vector3, channel: readonly THREE.Vector3[]): void {
-    this.throwBarrage(at, channel);
+  start(at: THREE.Vector3, channel: readonly THREE.Vector3[], meetIn?: number): void {
+    this.throwBarrage(at, channel, meetIn);
     const S = FIRE.sparks;
     const patches: Patch[] = [];
     const count = Math.floor(between([FIRE.patches[0], FIRE.patches[1] + 1]));
@@ -603,9 +612,36 @@ export class StrikeFire {
     }
   }
 
-  /** The barrage of sparks round the bolt's lower part (see FIRE.bolt). */
-  private throwBarrage(at: THREE.Vector3, channel: readonly THREE.Vector3[]): void {
+  /**
+   * Where lightning should strike (into `out`) for the wind to bring its barrage to a car now
+   * at `at`, going `velocity` (m/s): `distance` m off, unless the car and the wind would take
+   * longer than `aim.within` s to close that (min..max), then nearer. Where the car will be by
+   * then, back upwind by as far as the wind (`meanWind`: its average over the next `seconds`)
+   * carries them meanwhile, less the moment they take to catch its speed. Gives back how long until
+   * they meet, for `start`.
+   */
+  meetPoint(
+    at: THREE.Vector3,
+    velocity: THREE.Vector3,
+    distance: number,
+    meanWind: (seconds: number, out: THREE.Vector3) => THREE.Vector3,
+    out: THREE.Vector3,
+  ): number {
     const B = FIRE.bolt;
+    const A = B.aim;
+    // The car and the sparks close on each other at its speed less the wind's (flat).
+    const closing = Math.hypot(velocity.x - smokeWind.x, velocity.z - smokeWind.z);
+    const t = THREE.MathUtils.clamp(distance / Math.max(closing, 1), A.within[0], A.within[1]);
+    const lag = 2 / (B.drag[0] + B.drag[1]);
+    meanWind(t, _wind);
+    out.copy(at).addScaledVector(velocity, t).addScaledVector(_wind, -(t - lag)).setY(at.y);
+    return t;
+  }
+
+  /** The barrage of sparks round the bolt's lower part (see FIRE.bolt; `meetIn`: see start). */
+  private throwBarrage(at: THREE.Vector3, channel: readonly THREE.Vector3[], meetIn?: number): void {
+    const B = FIRE.bolt;
+    const life = (): number => (meetIn === undefined ? between(B.life) : meetIn + between(B.aim.linger));
     const low = channel.filter((p) => p.y - at.y >= B.above && p.y - at.y <= B.below);
     if (low.length === 0) return;
     for (let i = 0; i < B.count; i++) {
@@ -614,7 +650,7 @@ export class StrikeFire {
       const up = Math.random();
       const flat = Math.sqrt(1 - up * up);
       _v.set(Math.cos(a) * flat, up, Math.sin(a) * flat).multiplyScalar(between(B.speed));
-      this.barrage.emit({ position: _p, velocity: _v, life: between(B.life) });
+      this.barrage.emit({ position: _p, velocity: _v, life: life() });
     }
   }
 

@@ -109,7 +109,34 @@ const WEATHER = {
  * `wall` as strong (most stay in the cloud).
  */
 const THUNDER_FROM = { inside: [500, 3000] as const, bright: [0.35, 1] as const, inCloud: [600, 1600] as const, wall: 0.8 };
+/**
+ * Lightning striking the ground inside a sandstorm (see StormLightning.near; the kinds are laid
+ * out in BRIEF.md, "Storm lightning") is one of: `far` of them far off (see FAR_STRIKE); `miss` of
+ * them a near miss (see NEAR_MISS); the rest close by ahead, seen whole (see NearStrike).
+ */
+const STRIKES = { far: 2 / 3, miss: 1 / 8 };
+/**
+ * A strike far off: `distance` m (min..max), lighting things up only as a flash far off does (see
+ * StormLightning.farOff), its flames and the like mostly lost in the haze. `meets` of them are aimed:
+ * upwind of the car, so the wind brings their sparks to it (see StrikeFire.meetPoint); the rest
+ * strike ahead, within `bearing` rad of the way the camera looks, their sparks blowing wherever
+ * the wind takes them.
+ */
+const FAR_STRIKE = { meets: 0.5, distance: [150, 280] as const, bearing: 0.5 };
+/**
+ * A near miss: lightning striking `distance` m from the car (min..max), `angle` rad (min..max) to
+ * either side of the way the camera looks at it, so beside it or ahead. Its flash whites
+ * everything out (see StormLightning.closeCall), sand blasts the car (see Juice.strike), and the
+ * camera's shaken (`shake`, trauma) and jolted (`kick`). Feel values.
+ */
+const NEAR_MISS = { distance: [3, 8] as const, angle: [0.3, 1.7] as const, shake: 0.6, kick: 0.3 };
 const _thunderWay = new THREE.Vector3();
+const _strikeWay = new THREE.Vector3();
+
+/** A random number in [lo, hi). */
+function between([lo, hi]: readonly [number, number]): number {
+  return lo + Math.random() * (hi - lo);
+}
 const _thunderRight = new THREE.Vector3();
 const _breeze = new THREE.Vector3();
 const _gale = new THREE.Vector3();
@@ -200,6 +227,15 @@ export class Game {
   private readonly nearStrike: NearStrike;
   /** The fires its strikes close by light on the ground. */
   private readonly strikeFire: StrikeFire;
+  /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
+  private aimedMeet: number | undefined;
+  /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
+  private nearRolled = 0;
+  /**
+   * Dev: a strike asked for this frame, so not rolled for (see STRIKES): close by (Z), a near
+   * miss (Shift+Z) or far off with its sparks aimed at the car (<).
+   */
+  private devStrike: 'near' | 'miss' | 'meets' | undefined;
   /** The latest flash whose thunder is on its way (see StormLightning.flash). */
   private heardFlash = 0;
   private readonly grit: Snowfall;
@@ -476,11 +512,20 @@ export class Game {
     if (this.devMode && this.input.consume('KeyQ')) {
       if (!this.devils.spawnAhead(this.stage.camera)) this.hud.toast('No desert sand for a dust devil');
     }
-    // Dev: lightning now (Z): a strike close by inside a sandstorm, else in its wall.
-    if (this.devMode && this.input.consume('KeyZ')) {
-      const storm = this.sandstorm;
-      const struck = this.lightning.strikeNow(storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
-      if (!struck) this.hud.toast('No sandstorm to strike from');
+    // Dev: lightning now (Z): a strike close by inside a sandstorm, seen whole, else in its wall;
+    // with Shift a near miss (Shift+Z also presses Z, so it goes first); with < (by the character:
+    // the key beside Z on Nordic keyboards) one aimed for the wind to bring its sparks to the car
+    // from well off (see STRIKES).
+    if (this.devMode) {
+      const miss = this.input.consume('shift:KeyZ');
+      const aimed = this.input.consume('char:<');
+      const near = this.input.consume('KeyZ');
+      if (miss || aimed || near) {
+        const storm = this.sandstorm;
+        this.devStrike = miss ? 'miss' : aimed ? 'meets' : 'near';
+        const struck = this.lightning.strikeNow(storm.active ? storm.haze : 0, storm.active ? this.stormWall.shows : 0, this.stormWall.along);
+        if (!struck) this.hud.toast('No sandstorm to strike from');
+      }
     }
     // Dev: cover the car in dust (U) or wipe it off (Shift+U, which also presses U, so it goes first).
     if (this.devMode) {
@@ -643,11 +688,26 @@ export class Game {
     // Dust devils in the desert, none once a sandstorm's gloom is about.
     this.devils.update(gt, this.stage.camera, THREE.MathUtils.smoothstep(this.dryness, 0.9, 1) * (1 - THREE.MathUtils.smoothstep(storm.tint, 0.02, 0.15)), this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.stormWall.setGlow(this.lightning.wall);
+    // A new strike to the ground: which kind (see STRIKES); a dev one as asked.
+    let missed = false;
+    if (this.lightning.near.strike !== this.nearRolled) {
+      this.nearRolled = this.lightning.near.strike;
+      const roll = Math.random();
+      const kind = this.devStrike ?? (roll < STRIKES.far ? 'far' : roll < STRIKES.far + STRIKES.miss ? 'miss' : 'near');
+      if (kind === 'far' || kind === 'meets') this.farStrike(kind === 'meets' || Math.random() < FAR_STRIKE.meets);
+      if (kind === 'miss') missed = this.nearMiss();
+    }
+    this.devStrike = undefined;
     const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
     if (hit) {
-      this.juice.strike(hit);
-      this.strikeFire.start(hit, this.nearStrike.channel);
+      this.juice.strike(hit, missed ? this.car.position : undefined);
+      this.strikeFire.start(hit, this.nearStrike.channel, this.aimedMeet);
+      if (missed) {
+        this.orbit.addTrauma(NEAR_MISS.shake);
+        this.orbit.kick(NEAR_MISS.kick);
+      }
     }
+    this.aimedMeet = undefined;
     if (this.lightning.flash.count !== this.heardFlash) {
       this.heardFlash = this.lightning.flash.count;
       this.thunder(hit);
@@ -721,6 +781,43 @@ export class Game {
   private snowAmount(): number {
     if (SNOW_FIXED !== null) return SNOW_FIXED;
     return WEATHER.strength * this.field.biome.snowing(this.stage.camera.position.z);
+  }
+
+  /**
+   * Makes this frame's strike to the ground one far off (see FAR_STRIKE), lighting things up only
+   * as a flash far off does. If it `meets` the car, upwind of it, so the storm's wind brings its
+   * sparks to it (see StrikeFire.meetPoint); else ahead.
+   */
+  private farStrike(meets: boolean): void {
+    const F = FAR_STRIKE;
+    const storm = this.sandstorm;
+    const distance = between(F.distance);
+    const at = new THREE.Vector3();
+    if (meets) {
+      this.aimedMeet = this.strikeFire.meetPoint(this.car.position, this.car.velocity, distance, (s, out) => storm.meanWind(s, out).multiplyScalar(storm.level), at);
+    } else {
+      const way = this.stage.camera.getWorldDirection(_strikeWay).setY(0);
+      // Looking straight down (the heli camera can): downhill instead.
+      if (way.lengthSq() < 1e-6) way.set(0, 0, -1);
+      way.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, (Math.random() * 2 - 1) * F.bearing);
+      at.copy(this.stage.camera.position).addScaledVector(way, distance);
+    }
+    this.nearStrike.aim = at;
+    this.lightning.farOff();
+  }
+
+  /**
+   * Makes this frame's strike to the ground a near miss (see NEAR_MISS): placed right by the car,
+   * whiting everything out. True if it is (not with no car's way to see it from).
+   */
+  private nearMiss(): boolean {
+    const M = NEAR_MISS;
+    const way = _strikeWay.subVectors(this.car.position, this.stage.camera.position).setY(0);
+    if (way.lengthSq() < 1e-6) return false;
+    way.normalize().applyAxisAngle(THREE.Object3D.DEFAULT_UP, (Math.random() < 0.5 ? -1 : 1) * between(M.angle));
+    this.nearStrike.aim = this.car.position.clone().addScaledVector(way, between(M.distance));
+    this.lightning.closeCall();
+    return true;
   }
 
   /** The wind now: slowly turning (see WEATHER). */

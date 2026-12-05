@@ -13,7 +13,8 @@ import * as THREE from 'three';
  * dust all round: the sky, the haze and the land (see Stage.setFlash), `bright` (min..max) of full,
  * as strikes near and far. Now and then (`near.chance` of them, never within `near.gap` s of the
  * last) one strikes the ground close by: `near.bright` (min..max) as bright, `near.distance` m off
- * (min..max), within `near.bearing` rad of the way the camera looks (see NearStrike).
+ * (min..max), within `near.bearing` rad of the way the camera looks (see NearStrike); one that
+ * all but hits the car (see closeCall) `near.miss` (min..max) as bright.
  *
  * While its wall rolls in (as much of it as shows), a flash is in the wall (`wallEvery` s apart
  * on average) up to `along` m to either side of its middle, where the camera is (see
@@ -27,7 +28,7 @@ import * as THREE from 'three';
  * comes out of. Feel values.
  */
 const LIGHTNING = {
-  every: 9,
+  every: 6,
   wallEvery: 6.5,
   least: 0.7,
   strokes: [2, 4] as const,
@@ -43,7 +44,7 @@ const LIGHTNING = {
   radius: [70, 170] as const,
   aside: 0.3,
   bolts: 0.18,
-  near: { chance: 0.4, gap: 12, bright: [1.6, 2.2] as const, distance: [30, 110] as const, bearing: 0.5 },
+  near: { chance: 0.5, gap: 8, bright: [1.6, 2.2] as const, distance: [15, 110] as const, bearing: 0.5, miss: [3, 3.8] as const },
 };
 
 /** How many patches of the wall's dust a flash lights (see LIGHTNING.patches), for the wall's shader. */
@@ -178,6 +179,35 @@ export class StormLightning {
     if (!inside && wallShows <= 0.01) return false;
     this.strike(inside, wallAlong, inside);
     return true;
+  }
+
+  /**
+   * The strike close by just made is well off after all (aimed at the car from afar, see
+   * StrikeFire.meetPoint): it lights the dust all round, and its bolt, only as brightly as a flash
+   * far off does (`bright`, not `near.bright`).
+   */
+  farOff(): void {
+    this.rebright(LIGHTNING.bright);
+  }
+
+  /**
+   * The strike close by just made all but hits the camera's car (see Game.nearMiss): it whites
+   * everything out, `near.miss` (min..max) as bright.
+   */
+  closeCall(): void {
+    this.rebright(LIGHTNING.near.miss);
+  }
+
+  /** The current flash at a new brightness, `range` (min..max) of full. */
+  private rebright(range: readonly [number, number]): void {
+    const bright = between(range);
+    const scale = bright / this.flash.bright;
+    for (const s of this.strokes) s.peak *= scale;
+    this.flash.bright = bright;
+    // Its first stroke has already lit this frame.
+    this.inside *= scale;
+    this.near.amount *= scale;
+    this.near.first *= scale;
   }
 
   /** A flash in the dust all round (`all`, a strike close by with `near`) or in the wall. */

@@ -201,8 +201,23 @@ export class Sandstorm {
 
   /** The storm's wind now (m/s), blowing away from where it comes from, gusting and wandering; scale it by `level`. */
   wind(): THREE.Vector3 {
+    return this.windAt(this.clock, this.windNow);
+  }
+
+  /**
+   * Its wind on average over the next `seconds` (as `wind`, unscaled by `level`), for aiming
+   * something it carries that long.
+   */
+  meanWind(seconds: number, out: THREE.Vector3): THREE.Vector3 {
+    const samples = 16;
+    out.set(0, 0, 0);
+    for (let i = 0; i < samples; i++) out.add(this.windAt(this.clock + ((i + 0.5) / samples) * seconds, _windSample));
+    return out.divideScalar(samples);
+  }
+
+  /** Its wind at `t` on its clock (see wind). */
+  private windAt(t: number, out: THREE.Vector3): THREE.Vector3 {
     const S = SANDSTORM;
-    const t = this.clock;
     const wave = (i: number, phase: number) => Math.sin((t / S.periods[i]) * 2 * Math.PI + phase);
     const gust = 1 + S.gustiness * (0.5 * wave(0, 0) + 0.3 * wave(1, 1.7) + 0.2 * wave(2, 0.4));
     const turn = S.veer * Math.sin(t / 19);
@@ -210,6 +225,8 @@ export class Sandstorm {
     const s = Math.sin(turn);
     const x = -this.from.x;
     const z = -this.from.z;
-    return this.windNow.set(x * c - z * s, 0, x * s + z * c).multiplyScalar(S.wind * gust);
+    return out.set(x * c - z * s, 0, x * s + z * c).multiplyScalar(S.wind * gust);
   }
 }
+
+const _windSample = new THREE.Vector3();

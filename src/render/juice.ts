@@ -284,6 +284,8 @@ const JUICE = {
     alpha: 0.55,
     sand: 30,
     fling: 6,
+    /** At a car right by (see strike's `toward`): `count` more grains blasted at it, `speed` m/s (min..max), `up` m/s up, within `spread` rad of its way. */
+    blast: { count: 70, speed: [7, 14] as const, up: [1, 4] as const, spread: 0.35 },
   },
   dustShake: {
     from: 2,
@@ -1534,8 +1536,11 @@ export class Juice implements CarEvents {
     }
   }
 
-  /** Lightning striking the ground at `at`: a burst of sand and its dust there (see JUICE.strikeBurst). */
-  strike(at: THREE.Vector3): void {
+  /**
+   * Lightning striking the ground at `at`: a burst of sand and its dust there (see
+   * JUICE.strikeBurst); with a car right by at `toward`, sand blasted at it too.
+   */
+  strike(at: THREE.Vector3, toward?: THREE.Vector3): void {
     const S = JUICE.strikeBurst;
     if (this.groundAt(at).sand < 0.5) return;
     this.sandTint(at);
@@ -1548,6 +1553,15 @@ export class Juice implements CarEvents {
       const a = Math.random() * Math.PI * 2;
       const out = S.fling * (0.3 + 0.7 * Math.random());
       _v.set(Math.cos(a) * out, S.fling * (0.5 + Math.random()), Math.sin(a) * out);
+      this.emitSand(at, _v, 1);
+    }
+    if (!toward) return;
+    const B = S.blast;
+    const way = Math.atan2(toward.x - at.x, toward.z - at.z);
+    for (let i = 0; i < B.count; i++) {
+      const a = way + (Math.random() * 2 - 1) * B.spread;
+      const speed = between(B.speed);
+      _v.set(Math.sin(a) * speed, between(B.up), Math.cos(a) * speed);
       this.emitSand(at, _v, 1);
     }
   }

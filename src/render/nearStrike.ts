@@ -30,6 +30,8 @@ export class NearStrike {
   top = 0;
   /** The latest bolt's main channel in the world, top to ground. */
   channel: THREE.Vector3[] = [];
+  /** Dev: where a strike this frame comes down instead (its height is ignored); cleared each update. */
+  aim: THREE.Vector3 | null = null;
 
   /** @param heightAt the ground's height at (x, z) */
   constructor(
@@ -43,7 +45,7 @@ export class NearStrike {
 
   /**
    * Lights the bolt for the strike now (a new one makes a new bolt, `near.distance` m off the way
-   * `camera` looks, turned `near.bearing` to its right). Gives back where a new one meets the
+   * `camera` looks, turned `near.bearing` to its right; or at `aim`). Gives back where a new one meets the
    * ground, else null.
    */
   update(near: NearGlow, camera: THREE.Camera): THREE.Vector3 | null {
@@ -54,7 +56,7 @@ export class NearStrike {
       _ahead.setY(0).normalize();
       _right.set(-_ahead.z, 0, _ahead.x);
       const way = _ahead.clone().multiplyScalar(Math.cos(near.bearing)).addScaledVector(_right, Math.sin(near.bearing));
-      const at = camera.position.clone().addScaledVector(way, near.distance);
+      const at = this.aim ? this.aim.clone() : camera.position.clone().addScaledVector(way, near.distance);
       at.y = this.heightAt(at.x, at.z);
       // On a plane facing the camera through the strike: across it (to the right) and up.
       const place = (across: number, up: number, out: THREE.Vector3) => out.set(at.x + _right.x * across, at.y + up, at.z + _right.z * across);
@@ -64,6 +66,7 @@ export class NearStrike {
       hit = place(end[0], 0, new THREE.Vector3());
       hit.y = this.heightAt(hit.x, hit.z);
     }
+    this.aim = null;
     this.bolt.setLight(near.amount, near.first);
     return hit;
   }
