@@ -295,7 +295,7 @@ export class Game {
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
-    this.carLabels = new CarLabels(document.getElementById('hud')!, this.field);
+    this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
@@ -361,7 +361,7 @@ export class Game {
 
   private updateCarLabels(dt: number): void {
     const canvas = this.stage.renderer.domElement;
-    this.carLabels.update(dt, this.traffic.cars, this.car.position, this.stage.camera, canvas.clientWidth, canvas.clientHeight);
+    this.carLabels.update(dt, this.traffic.cars, this.car.position, this.stage.camera, canvas.clientHeight, !this.photoMode && !this.mapView);
   }
 
   private newCar(position: THREE.Vector3, yaw: number, paint?: string): Car {
