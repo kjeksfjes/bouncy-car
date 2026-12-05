@@ -175,7 +175,7 @@ export class LightningBolt {
    * many times its stretches are split (more for a bolt seen close, see BOLT.depth); `secondGround`
    * how many of its forks reach the ground as a second channel (see BOLT.toGround). Gives back
    * where on the plane (across, up) it's deep in the dust (the dust round it there lights up with
-   * it) and where it meets the ground.
+   * it), where it meets the ground, and its main channel, top to ground.
    */
   build(
     start: number,
@@ -188,7 +188,7 @@ export class LightningBolt {
       depth = BOLT.depth,
       secondGround = BOLT.toGround,
     }: { wander?: readonly [number, number]; toGround?: boolean; depth?: number; secondGround?: number } = {},
-  ): { deep: [number, number]; end: [number, number] } {
+  ): { deep: [number, number]; end: [number, number]; main: readonly P2[] } {
     const B = BOLT;
     const h = top - ground;
     // Off sideways first (a long run under the cloud), then down, ending further along.
@@ -261,7 +261,7 @@ export class LightningBolt {
     // Partway down the stretch it comes out of the dust over.
     const deep = main.find((p) => p[1] < top - h * B.emerge * 0.5) ?? main[0];
     const end = main[main.length - 1];
-    return { deep: [deep[0], deep[1]], end: [end[0], end[1]] };
+    return { deep: [deep[0], deep[1]], end: [end[0], end[1]], main };
   }
 
   /** How wide it's drawn (px): its core and its glow (see BOLT.core, BOLT.glow). */

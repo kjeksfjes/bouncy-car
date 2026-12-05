@@ -34,9 +34,15 @@ import { Sparks } from './sparks';
  * - Drifting embers, light enough for the storm's wind to carry off downwind (see SparkAir), so
  *   one may come flying past: `burst` from the strike, then `rate` a second per patch at full
  *   strength, thrown up at `speed` m/s (min..max), glowing `life` s (min..max). The air takes them
- *   to its speed at `drag` (1/s, min..max) and swirls them by up to `swirl` m/s; they rise on their own
- *   heat at `rise[0]` m/s, settling at `rise[1]` by their end. They cool through `heat` (see
+ *   to its speed at `drag` (1/s, min..max) and swirls them by up to `swirl` m/s; they flutter by
+ *   up to `flutter` m/s, `flutterRate` times a second (min..max); they rise on their own
+ *   heat at `rise[0]` m/s, settling at `rise[1]` by their end (see SparkAir). They cool through `heat` (see
  *   SparkLook), flickering by `flicker`, `scale` × as wide as a scrape's sparks.
+ * - A barrage of sparks round the bolt's lower part as it strikes: `count` of them, from its
+ *   channel `above` to `below` m over the ground, thrown out and up (never down) at
+ *   `speed` m/s (min..max), then blown off on the wind as the drifting embers are (`drag`, `swirl`,
+ *   `flutter`, `flutterRate`, `rise`), glowing `life` s (min..max). Bigger and hotter than the rest (`scale`, `heat`, a little
+ *   `flicker`) and seen further through the haze (`seeThrough`), so each one shows.
  */
 const FIRE = {
   patches: [6, 11] as const,
@@ -90,10 +96,28 @@ const FIRE = {
     life: [8, 16] as const,
     drag: [0.8, 2] as const,
     swirl: 1.5,
+    flutter: 1.2,
+    flutterRate: [0.2, 0.6] as const,
     rise: [1.2, -0.3] as const,
     heat: [0.4, 0.85] as const,
     flicker: 0.6,
     scale: 1.6,
+  },
+  bolt: {
+    count: 300,
+    above: 2,
+    below: 30,
+    speed: [3, 10] as const,
+    life: [3, 6] as const,
+    drag: [1.2, 2.5] as const,
+    swirl: 2,
+    flutter: 2.5,
+    flutterRate: [0.25, 0.7] as const,
+    rise: [0.6, -0.3] as const,
+    heat: [0, 0.6] as const,
+    flicker: 0.25,
+    scale: 3.5,
+    seeThrough: 0.35,
   },
 };
 
@@ -468,6 +492,8 @@ export class StrikeFire {
   private readonly sparks: Sparks;
   /** Embers the wind carries off (see FIRE.drift). */
   private readonly drift: Sparks;
+  /** The barrage round the bolt (see FIRE.bolt). */
+  private readonly barrage: Sparks;
   private readonly scorch: Scorch;
   /** The flames' clock (s). */
   private time = 0;
@@ -505,12 +531,25 @@ export class StrikeFire {
       seeThrough: FIRE.flames.seeThrough,
       heat: D.heat,
       flicker: D.flicker,
-      air: { wind: smokeWind, drag: D.drag, swirl: D.swirl, rise: D.rise },
+      air: { wind: smokeWind, drag: D.drag, swirl: D.swirl, rise: D.rise, flutter: D.flutter, flutterRate: D.flutterRate },
+    });
+    const B = FIRE.bolt;
+    this.barrage = new Sparks(scene, field, 400, {
+      scale: B.scale,
+      seeThrough: B.seeThrough,
+      heat: B.heat,
+      flicker: B.flicker,
+      air: { wind: smokeWind, drag: B.drag, swirl: B.swirl, rise: B.rise, flutter: B.flutter, flutterRate: B.flutterRate },
     });
   }
 
-  /** Lightning struck the ground at `at`: patches of it catch fire round there, with a burst of sparks. */
-  start(at: THREE.Vector3): void {
+  /**
+   * Lightning struck the ground at `at`, down `channel` (its main channel in the world, top to
+   * ground): a barrage of sparks round its lower part, and patches of ground catch fire round
+   * there, with a burst of sparks.
+   */
+  start(at: THREE.Vector3, channel: readonly THREE.Vector3[]): void {
+    this.throwBarrage(at, channel);
     const S = FIRE.sparks;
     const patches: Patch[] = [];
     const count = Math.floor(between([FIRE.patches[0], FIRE.patches[1] + 1]));
@@ -564,6 +603,21 @@ export class StrikeFire {
     }
   }
 
+  /** The barrage of sparks round the bolt's lower part (see FIRE.bolt). */
+  private throwBarrage(at: THREE.Vector3, channel: readonly THREE.Vector3[]): void {
+    const B = FIRE.bolt;
+    const low = channel.filter((p) => p.y - at.y >= B.above && p.y - at.y <= B.below);
+    if (low.length === 0) return;
+    for (let i = 0; i < B.count; i++) {
+      _p.copy(low[Math.floor(Math.random() * low.length)]);
+      const a = Math.random() * Math.PI * 2;
+      const up = Math.random();
+      const flat = Math.sqrt(1 - up * up);
+      _v.set(Math.cos(a) * flat, up, Math.sin(a) * flat).multiplyScalar(between(B.speed));
+      this.barrage.emit({ position: _p, velocity: _v, life: between(B.life) });
+    }
+  }
+
   /** A drifting ember from `at`, thrown up and a little out (see FIRE.drift). */
   private emitDrift(at: THREE.Vector3): void {
     const D = FIRE.drift;
@@ -600,6 +654,7 @@ export class StrikeFire {
     this.smoke.update(dt, halfHeight, undefined, cameraAt);
     this.sparks.update(dt, halfHeight);
     this.drift.update(dt, halfHeight);
+    this.barrage.update(dt, halfHeight);
   }
 
   /** Emits this frame's flames, glow, smoke and embers for `patch`, `age` s after it caught. */

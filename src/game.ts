@@ -646,7 +646,7 @@ export class Game {
     const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
     if (hit) {
       this.juice.strike(hit);
-      this.strikeFire.start(hit);
+      this.strikeFire.start(hit, this.nearStrike.channel);
     }
     if (this.lightning.flash.count !== this.heardFlash) {
       this.heardFlash = this.lightning.flash.count;

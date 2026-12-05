@@ -59,7 +59,10 @@ export interface SparkLook {
  * Sparks light enough for the air to carry (embers): no falling under their weight, the air takes
  * them to its own speed instead, at `drag` (1/s, min..max), plus eddies swirling them about by up
  * to `swirl` m/s each way, and rising on their own heat at `rise[0]` m/s at birth, `rise[1]` by
- * their end (negative: settling).
+ * their end (negative: settling). The wind follows the ground's rise and fall (as it is ahead
+ * of them, `AIR_AHEAD` s downwind), so it carries them over a rise rather than into it. On top
+ * of that they flutter: jittering up and down and side to side at up to `flutter` m/s,
+ * `flutterRate` times a second (min..max, each its own), unevenly.
  */
 export interface SparkAir {
   /** The air's velocity (m/s), read every frame. */
@@ -67,6 +70,8 @@ export interface SparkAir {
   drag: readonly [number, number];
   swirl: number;
   rise: readonly [number, number];
+  flutter: number;
+  flutterRate: readonly [number, number];
 }
 
 export interface SparkEmission {
@@ -292,20 +297,36 @@ export class Sparks {
       const v = this.velocity;
       const t = this.age[i] / this.life[i];
       const air = this.air;
+      // Its flutter (m/s, see SparkAir.flutter), on top of its velocity.
+      let fx = 0;
+      let fy = 0;
+      let fz = 0;
       if (air) {
         // Taken toward the air's speed: the wind, its eddies, and rising on its own heat.
         const a = this.age[i];
         const ph = this.phase[i];
         const take = Math.min(1, this.drag[i] * dt);
+        // The wind rises and falls with the ground: up a slope ahead, down one.
+        const here = this.field.quickHeight(p[o], p[o + 2]);
+        const ahead = this.field.quickHeight(p[o] + air.wind.x * AIR_AHEAD, p[o + 2] + air.wind.z * AIR_AHEAD);
         _air.set(
           air.wind.x + air.swirl * Math.sin(a * 1.3 + ph),
-          air.wind.y + air.swirl * 0.5 * Math.sin(a * 0.9 + ph * 1.7) + air.rise[0] + (air.rise[1] - air.rise[0]) * t,
+          air.wind.y + (ahead - here) / AIR_AHEAD + air.swirl * 0.5 * Math.sin(a * 0.9 + ph * 1.7) + air.rise[0] + (air.rise[1] - air.rise[0]) * t,
           air.wind.z + air.swirl * Math.sin(a * 1.1 + ph * 2.3),
         );
         v[o] += (_air.x - v[o]) * take;
         v[o + 1] += (_air.y - v[o + 1]) * take;
         v[o + 2] += (_air.z - v[o + 2]) * take;
-        for (let k = 0; k < 3; k++) p[o + k] += v[o + k] * dt;
+        // Its own rate (from its phase), each way out of step, two waves so it's uneven.
+        const [lo, hi] = air.flutterRate;
+        const w = 2 * Math.PI * (lo + (hi - lo) * ((ph * 0.618) % 1));
+        const f = air.flutter;
+        fx = f * (0.7 * Math.sin(a * w + ph) + 0.3 * Math.sin(a * w * 1.6 + ph * 1.9));
+        fy = f * (0.7 * Math.sin(a * w * 1.2 + ph * 2.7) + 0.3 * Math.sin(a * w * 1.7 + ph * 0.7));
+        fz = f * (0.7 * Math.sin(a * w * 0.9 + ph * 3.1) + 0.3 * Math.sin(a * w * 1.5 + ph * 1.3));
+        p[o] += (v[o] + fx) * dt;
+        p[o + 1] += (v[o + 1] + fy) * dt;
+        p[o + 2] += (v[o + 2] + fz) * dt;
       } else {
         v[o + 1] -= g;
         const keep = Math.max(0, 1 - this.drag[i] * dt);
@@ -322,13 +343,18 @@ export class Sparks {
         v[o + 2] *= S.skid;
         this.age[i] += S.bounceCost;
       }
-      // The streak trails back along the velocity.
-      const speed = Math.hypot(v[o], v[o + 1], v[o + 2]);
+      // The streak trails back along the way it's moving.
+      const mx = v[o] + fx;
+      const my = v[o + 1] + fy;
+      const mz = v[o + 2] + fz;
+      const speed = Math.hypot(mx, my, mz);
       const back = speed > 0 ? Math.min(S.streak, S.maxLength / speed) : 0;
-      for (let k = 0; k < 3; k++) {
-        this.head[o + k] = p[o + k];
-        this.tail[o + k] = p[o + k] - v[o + k] * back;
-      }
+      this.head[o] = p[o];
+      this.head[o + 1] = p[o + 1];
+      this.head[o + 2] = p[o + 2];
+      this.tail[o] = p[o] - mx * back;
+      this.tail[o + 1] = p[o + 1] - my * back;
+      this.tail[o + 2] = p[o + 2] - mz * back;
       heatColour(this.heat[0] + (this.heat[1] - this.heat[0]) * t).toArray(this.tint, o);
       // Flickering: two unrelated waves, so it comes and goes unevenly.
       const a = this.age[i];
@@ -356,6 +382,8 @@ export class Sparks {
   }
 }
 
+/** How far ahead (s at the wind's speed) the wind carrying sparks follows the ground (see SparkAir). */
+const AIR_AHEAD = 0.5;
 const _air = new THREE.Vector3();
 const _heat = new THREE.Color();
 
