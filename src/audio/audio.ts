@@ -85,7 +85,9 @@ const MIX = {
  * `answer.longest` s). AI cars answer each other's honks the same way (the `gap` apart), but
  * never an answer. An AI car in a bump with another car (their bodies knocking together, however
  * gently: see CarEvents.bump) leans on its horn with `bump.chance`: one of the angry honks in
- * `bump.honks` (each a list of presses, see Press) after `bump.delay` s, at most once every `bump.gap` s. Pitch shifts with
+ * `bump.honks` (each a list of presses, see Press) after `bump.delay` s, at most once every `bump.gap` s. One blocked by
+ * another car (see AiDriver.blocked) keeps at it: one of those honks, then again `blocked.pause` s
+ * after it ends, for as long as it's blocked. Pitch shifts with
  * the cars' motion toward or away from the listener (Doppler, the speed of sound `sound` m/s),
  * `doppler` × as strong as real (1: true to life), within `bend` either way.
  */
@@ -110,6 +112,7 @@ const HONKS = {
       [[0, 0.18], [0.28, 0.18], [0.56, 0.18], [0.86, 1.9]],
     ] as readonly (readonly Press[])[],
   },
+  blocked: { pause: [1.5, 4] as const },
   sound: 343,
   doppler: 1,
   bend: [0.85, 1.18] as const,
@@ -583,6 +586,11 @@ export class GameAudio implements CarEvents {
     this.engine?.bumped(car);
   }
 
+  /** An AI car blocked by another (see AiDriver.blocked): it leans on its horn now and then. */
+  blocked(car: Car): void {
+    this.engine?.blocked(car);
+  }
+
   /** A rock knocked loose (a boulder, a varde's stones) at `at`, `size` m across its radius. */
   rockKnock(at: THREE.Vector3, size: number): void {
     this.engine?.rockKnock(at, size);
@@ -958,6 +966,20 @@ class AudioEngine {
     voice.nextBump = now + B.gap;
     if (!this.eagerHonks && Math.random() >= B.chance) return;
     voice.answer = { mimic: false, at: now + between(B.delay), pattern: B.honks[Math.floor(Math.random() * B.honks.length)], fresh: true };
+  }
+
+  /** An AI car blocked by another car (see AiDriver.blocked) honks, and again a while after (see HONKS.blocked). */
+  blocked(car: Car): void {
+    const B = HONKS.bump;
+    const now = this.ctx.currentTime;
+    const voice = this.voices.get(car);
+    if (!voice || car === this.player) return;
+    if (voice.honk || voice.answer || now < voice.nextBump) return;
+    const presses = B.honks[Math.floor(Math.random() * B.honks.length)];
+    const [start, length] = presses[presses.length - 1];
+    const at = now + between(B.delay);
+    voice.answer = { mimic: false, at, pattern: presses, fresh: true };
+    voice.nextBump = at + start + length + between(HONKS.blocked.pause);
   }
 
   /**

@@ -569,7 +569,11 @@ export class Game {
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) this.traffic.go();
     controls.set(this.car, this.traffic.holding ? { ...HOLD_STILL, steer: own.steer } : own);
-    for (const a of this.traffic.cars) controls.set(a.car, this.traffic.holding ? HOLD_STILL : this.drive(a.driver, a.car, gt));
+    for (const a of this.traffic.cars) {
+      controls.set(a.car, this.traffic.holding ? HOLD_STILL : this.drive(a.driver, a.car, gt));
+      // A car in its way: it leans on the horn.
+      if (!this.traffic.holding && a.driver.blocked) this.audio.blocked(a.car);
+    }
 
     const cars = this.allCars;
     // Slow motion feeds physics less time: it still steps at PHYSICS_STEP (damage and the rest

@@ -153,6 +153,15 @@ const AI = {
   jTurnForward: 2,
   jTurnMax: 5,
   jTurnWait: 3,
+  /**
+   * Blocked: another car's middle within `blockAhead` m in front of its own (and `blockWidth` m to
+   * either side), while it can't go faster than `blockSpeed` m/s either way, for `blockAfter` s.
+   * The other drivers hear about it (see AiDriver.blocked: it leans on the horn).
+   */
+  blockAhead: 6,
+  blockWidth: 2,
+  blockSpeed: 2,
+  blockAfter: 1,
   /** Steering gain: steer input per radian of heading error. */
   steerGain: 2.2,
   /**
@@ -483,6 +492,8 @@ export class AiDriver {
   private jTurnAgain = 0;
   /** The ground's normal where it'll come down (see landing). */
   private readonly landUp = new THREE.Vector3();
+  /** How long another car has stood in its way (s; see AI.blockAhead). */
+  private blockedFor = 0;
 
   /** @param cruiseSpeed preferred speed on snow in m/s; varies per car so traffic spreads out */
   constructor(
@@ -502,6 +513,19 @@ export class AiDriver {
     return this.forest ? this.path : null;
   }
 
+  /** Whether another car has stood in its way for a while (see AI.blockAhead): a driver would honk. */
+  get blocked(): boolean {
+    return this.blockedFor > AI.blockAfter;
+  }
+
+  /** Whether a car whose middle is at `at` stands right in front of this one, at `pos` (see AI.blockAhead). */
+  private inFront(pos: THREE.Vector3, at: THREE.Vector3): boolean {
+    const dx = at.x - pos.x;
+    const dz = at.z - pos.z;
+    const along = dx * _fwd.x + dz * _fwd.z;
+    return along > 0 && along < AI.blockAhead && Math.abs(dx * _fwd.z - dz * _fwd.x) < AI.blockWidth;
+  }
+
   /** @param others the other cars (the player's included) */
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
     this.time += dt;
@@ -515,6 +539,8 @@ export class AiDriver {
     const pos = car.position;
     const speed = car.forwardSpeed;
     const idle: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+    const inTheWay = car.engineAlive && Math.abs(speed) < AI.blockSpeed && others.some((other) => this.inFront(pos, other.position));
+    this.blockedFor = inTheWay ? this.blockedFor + dt : 0;
 
     // Engine dead and come to rest: ask for a new car (one rolling on downhill isn't still, so it keeps going).
     const moving = car.velocity.length();
