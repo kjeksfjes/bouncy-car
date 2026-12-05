@@ -12,6 +12,8 @@
         --ok: #4caf7a;
         --warn: #e0a526;
         --bad: #d9443b;
+        /* The player's row on the position board; the name plates' shadow too. */
+        --player: 69 89 122;
       }
       * { box-sizing: border-box; }
       html, body { margin: 0; height: 100%; overflow: hidden; background: #d6e2ee; }
@@ -40,12 +42,12 @@
       #status { margin-top: 6px; font-size: 12px; min-height: 1em; }
       #where { margin-top: 4px; font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; user-select: text; }
       #autopilot {
-        position: absolute; top: 16px; right: 16px; padding: 6px 12px; border-radius: 8px;
+        position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 8px;
         background: #2b7de9; color: #fff; font-weight: 800; letter-spacing: 0.08em; display: none;
       }
       #autopilot.visible { display: block; }
       #slow {
-        position: absolute; top: 56px; right: 16px; padding: 6px 12px; border-radius: 8px;
+        position: absolute; top: 56px; left: 16px; padding: 6px 12px; border-radius: 8px;
         background: #6b3fd6; color: #fff; font-weight: 800; letter-spacing: 0.08em; display: none;
       }
       #slow.visible { display: block; }
@@ -55,14 +57,26 @@
         opacity: 0; transition: opacity 0.3s;
       }
       #toast.visible { opacity: 1; }
-      /* The AI cars' names over them (placed and faded by CarLabels). */
+      /* The AI cars' names over them (placed and faded by CarLabels): a bar of the car's paint, then its name. */
       #car-labels { position: absolute; inset: 0; overflow: hidden; }
       .car-label {
-        position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px;
-        border-radius: 8px; background: rgb(14 18 24 / 0.55); color: #fff; white-space: nowrap; opacity: 0;
-        font: 600 13px/1.25 Barlow, system-ui, sans-serif; letter-spacing: 0.02em; will-change: transform, opacity;
+        position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 7px; height: 23px; padding: 0 11px 0 4px;
+        background: rgb(255 255 255 / 0.35); color: #fff; white-space: nowrap; opacity: 0;
+        font: 500 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; text-shadow: 0 0 4px rgb(var(--player) / 0.6), 0 1px 2px rgb(var(--player) / 0.4);
+        will-change: transform, opacity;
       }
-      .car-label span { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.6); }
+      .car-label span { align-self: center; width: 5px; height: 16px; }
+      /* The race order (see PositionBoard): the furthest down the mountain first, the player's row dark. */
+      #positions { position: absolute; top: 32px; right: 34px; width: 200px; color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
+      #positions h2 {
+        margin: 0 0 5px; padding-bottom: 4px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
+        font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
+      }
+      #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+      #positions li { display: flex; align-items: center; height: 27px; padding-left: 9px; background: rgb(255 255 255 / 0.45); white-space: nowrap; overflow: hidden; }
+      #positions li.player { background: rgb(var(--player)); color: #fff; }
+      #positions b { width: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
+      #positions i { width: 5px; height: 20px; margin: 0 6px 0 0; flex: none; }
       /* Dev: the autopilot's reasons as a ticker by the car (placed and filled by AiDebugView). */
       #ai-reason { position: absolute; left: 0; top: 0; pointer-events: none; display: none; }
       #ai-reason.visible { display: block; }

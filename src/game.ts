@@ -47,6 +47,7 @@ import { smokeWind } from './render/smoke';
 import { StrikeFire } from './render/strikeFire';
 import { StormSparks } from './render/stormSparks';
 import { CarLabels } from './render/carLabels';
+import { PositionBoard, type Racer } from './positionBoard';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -233,6 +234,8 @@ export class Game {
   private readonly stormSparks: StormSparks;
   /** The AI cars' names over them, while they're near. */
   private readonly carLabels: CarLabels;
+  /** The race order of the cars about now. */
+  private readonly positions: PositionBoard;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -293,6 +296,7 @@ export class Game {
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
     this.carLabels = new CarLabels(document.getElementById('hud')!, this.field);
+    this.positions = new PositionBoard(document.getElementById('hud')!);
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
     if (this.devMode) this.restoreDev();
@@ -346,6 +350,13 @@ export class Game {
       this.lastTime = t;
       requestAnimationFrame(this.frame);
     });
+  }
+
+  /** The player's car and the named AI cars, for the position board. */
+  private racers(): Racer[] {
+    const racers: Racer[] = [{ name: 'Player', paint: COUPE_70S.look.paint, player: true, down: -this.car.position.z }];
+    for (const { car, name, paint } of this.traffic.cars) if (name) racers.push({ name, paint, player: false, down: -car.position.z });
+    return racers;
   }
 
   private updateCarLabels(dt: number): void {
@@ -749,6 +760,7 @@ export class Game {
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     this.updateCarLabels(dt);
+    this.positions.update(this.racers());
     if (this.devMode) this.hud.setWhere(this.describeWhere());
     // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
     // so the first crash doesn't stall on it.

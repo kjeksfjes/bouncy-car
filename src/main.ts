@@ -3,6 +3,11 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import '@fontsource/barlow/latin-500.css';
 import '@fontsource/barlow/latin-600.css';
 import '@fontsource/barlow/latin-700.css';
+import '@fontsource/barlow-semi-condensed/latin-400.css';
+import '@fontsource/barlow-semi-condensed/latin-500.css';
+// The car names come from a list with accented letters too.
+import '@fontsource/barlow-semi-condensed/latin-ext-400.css';
+import '@fontsource/barlow-semi-condensed/latin-ext-500.css';
 import { DEV_FROM_URL } from './constants';
 import { Game } from './game';
 
