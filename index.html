@@ -76,13 +76,6 @@
         background: rgb(14 18 24 / 0.68); color: #fff; font: 600 14px/1.25 Barlow, system-ui, sans-serif; letter-spacing: 0.02em;
         transition: transform 0.25s ease-out, opacity 0.25s ease-out;
       }
-      #paused {
-        position: absolute; top: 72px; left: 50%; transform: translateX(-50%); padding: 10px 18px; border-radius: 10px;
-        background: rgba(20, 24, 30, 0.72); color: #fff; text-align: center; display: none;
-      }
-      #paused strong { display: block; font-size: 20px; letter-spacing: 0.12em; }
-      #paused small { opacity: 0.8; }
-      #paused.visible { display: block; }
       #inspect {
         position: absolute; left: 16px; bottom: 16px; padding: 10px 12px; border-radius: 10px;
         background: var(--panel); font-size: 12px; display: none; z-index: 1;
@@ -91,65 +84,76 @@
       #inspect strong { display: block; margin-bottom: 6px; font-size: 13px; }
       #inspect .row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
       #inspect .swatch { width: 14px; height: 10px; border-radius: 2px; }
-      /* Controls cards (photo mode's while paused, the dev shortcuts): small glass cards, out of the way. */
+      /*
+       * Controls cards (driving, photo mode's while paused, the dev shortcuts), kin to the position
+       * board: square, dark ink on light glass, Barlow Semi Condensed, an uppercase heading over a
+       * rule; slate (the player's row there) marks what's on, a slate bar what's worth knowing. More
+       * opaque than the board and blurred behind, as there's more to read in them.
+       */
       .legend {
-        --line: rgb(255 255 255 / 0.16);
-        position: absolute; left: 16px; bottom: 16px; padding: 12px 14px 10px; border-radius: 12px;
-        background: rgb(14 18 24 / 0.58); backdrop-filter: blur(10px) saturate(1.2); -webkit-backdrop-filter: blur(10px) saturate(1.2);
-        border: 1px solid var(--line); color: rgb(255 255 255 / 0.92);
-        font: 500 13px/1.25 Barlow, system-ui, sans-serif; letter-spacing: 0.01em;
+        --soft: rgb(29 39 51 / 0.62);
+        --faint: rgb(29 39 51 / 0.46);
+        --line: rgb(29 39 51 / 0.14);
+        --cap: rgb(29 39 51 / 0.3);
+        position: absolute; left: 16px; bottom: 16px; padding: 12px 14px 10px;
+        background: rgb(255 255 255 / 0.62); backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3);
+        color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif;
         opacity: 0; transform: translateY(6px); transition: opacity 0.25s, transform 0.25s; display: block;
       }
       .legend.visible { opacity: 1; transform: none; }
-      .legend header { display: flex; align-items: center; gap: 7px; margin-bottom: 2px; }
-      .legend header svg { width: 15px; height: 15px; opacity: 0.85; }
-      .legend h2 { margin: 0; font: 700 12px/1 Barlow, system-ui, sans-serif; letter-spacing: 0.16em; text-transform: uppercase; }
-      .legend .how { margin: 0 0 14px; font-size: 12px; color: rgb(255 255 255 / 0.6); }
+      .legend header { display: flex; align-items: center; gap: 6px; padding-bottom: 4px; border-bottom: 1px solid rgb(29 39 51 / 0.85); }
+      .legend header svg { width: 13px; height: 13px; stroke-width: 2.2; }
+      .legend h2 { margin: 0; font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
+      .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
-      .legend header + .actions { margin-top: 14px; }
+      .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
       .legend kbd {
-        display: inline-block; min-width: 20px; padding: 1px 5px; border-radius: 5px; text-align: center;
-        font: 600 11px/16px Barlow, system-ui, sans-serif; color: #fff;
-        background: rgb(255 255 255 / 0.1); border: 1px solid var(--line); border-bottom-width: 2px;
+        display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
+        font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
+        background: rgb(255 255 255 / 0.75); border: 1px solid var(--cap); border-bottom-width: 2px;
       }
-      .legend footer { margin-top: 9px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 12px; color: rgb(255 255 255 / 0.6); }
+      .legend footer { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
       .legend footer kbd { margin: 0 5px; }
       .legend footer kbd:first-child { margin-left: 0; }
       #dev-legend { left: auto; right: 16px; bottom: auto; top: 50%; transform: translateY(calc(-50% + 6px)); }
       #dev-legend.visible { transform: translateY(-50%); }
-      .legend hr { margin: 10px 0; border: 0; border-top: 1px solid var(--line); }
+      /* Paused (not in photo mode): a small card top middle. */
+      #paused { left: 50%; bottom: auto; top: 72px; transform: translate(-50%, 6px); }
+      #paused.visible { transform: translate(-50%, 0); }
+      .legend hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
       /*
-       * The driving and photo cards: each action, then how to do it (the keys, or the mouse move, or
-       * either), then a tip in fainter type.
+       * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
+       * mouse move, or either) lined up on the right, so the keys read down a column.
        */
-      .legend .actions { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
-      .legend .actions li { display: flex; align-items: center; gap: 10px; min-height: 21px; }
-      .legend .how-to { display: flex; align-items: center; gap: 4px; color: rgb(255 255 255 / 0.6); white-space: nowrap; }
-      .legend .how-to .or { margin: 0 3px; font-size: 12px; color: rgb(255 255 255 / 0.45); }
-      .legend .aside { display: flex; align-items: center; gap: 4px; font-size: 12px; color: rgb(255 255 255 / 0.45); white-space: nowrap; }
-      /* One of a few modes (photo mode's camera): the others dimmed, the one that's on lit up behind. */
-      .legend .actions li[data-lock] { margin: 0 -6px; padding: 1px 6px; border-radius: 6px; color: rgb(255 255 255 / 0.6); }
-      .legend .actions li[data-lock].active { color: #fff; background: rgb(255 255 255 / 0.14); }
-      /* A dev setting that stays on until switched off: lit up behind while it's on. */
-      .legend .actions li[data-dev] { margin: 0 -6px; padding: 1px 6px; border-radius: 6px; }
+      .legend .actions { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      .legend .actions li { display: flex; align-items: center; gap: 8px; min-height: 22px; white-space: nowrap; }
+      .legend .how-to { order: 2; display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 16px; color: var(--soft); }
+      .legend .how-to .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
+      .legend .aside { order: 1; font-size: 13px; color: var(--faint); }
+      /* One of a few modes (photo mode's camera), or a dev setting that stays on until switched off: in slate while it's on. */
+      .legend .actions li[data-lock], .legend .actions li[data-dev] { margin: 0 -6px; padding: 0 6px; }
       .legend .actions li[data-dev].sub { padding-left: 11px; }
-      .legend .actions li[data-dev].active { color: #fff; background: rgb(255 255 255 / 0.14); }
+      .legend .actions li[data-lock] { color: var(--soft); }
+      .legend .actions li.active { background: rgb(var(--player)); color: #fff; }
+      .legend .actions li.active :is(.how-to, .aside, .or) { color: rgb(255 255 255 / 0.75); }
+      .legend .actions li.active kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.45); }
+      .legend .actions li.active::before { border-color: rgb(255 255 255 / 0.5); }
       /* A variant of the action above it (another key for more of the same), indented under it behind an elbow. */
-      .legend .actions .sub { padding-left: 5px; color: rgb(255 255 255 / 0.6); }
-      .legend .actions .sub kbd { color: rgb(255 255 255 / 0.65); background: rgb(255 255 255 / 0.06); border-color: rgb(255 255 255 / 0.11); }
+      .legend .actions .sub { padding-left: 5px; color: var(--soft); }
+      .legend .actions .sub kbd { color: var(--soft); background: rgb(255 255 255 / 0.5); border-color: rgb(29 39 51 / 0.2); }
       .legend .actions .sub::before {
         content: ''; flex: none; width: 8px; height: 9px; margin-right: -3px; transform: translateY(-4px);
-        border-left: 1.5px solid rgb(255 255 255 / 0.35); border-bottom: 1.5px solid rgb(255 255 255 / 0.35); border-bottom-left-radius: 2px;
+        border-left: 1.5px solid rgb(29 39 51 / 0.3); border-bottom: 1.5px solid rgb(29 39 51 / 0.3);
       }
-      /* A key worth knowing about, set apart in its card. */
+      /* A key worth knowing about, set apart in its card behind a slate bar (as a car's paint on the board). */
       .legend .feature {
-        display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; border-radius: 8px;
-        background: rgb(255 255 255 / 0.12); border: 1px solid var(--line);
+        display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 7px 10px;
+        background: rgb(255 255 255 / 0.6); border-left: 5px solid rgb(var(--player));
       }
-      .legend .feature > kbd { font-size: 13px; padding: 3px 8px; }
-      .legend .feature strong { display: block; font-weight: 700; color: #fff; }
-      .legend .feature small { display: block; margin-top: 2px; font-size: 12px; color: rgb(255 255 255 / 0.65); }
-      .legend .feature small kbd { min-width: 0; padding: 0 4px; font-size: 10px; line-height: 14px; }
+      .legend .feature > kbd { font-size: 13px; padding: 2px 8px; }
+      .legend .feature strong { display: block; font-weight: 500; }
+      .legend .feature small { display: block; margin-top: 2px; font-size: 13px; color: var(--soft); }
+      .legend .feature small kbd { min-width: 0; padding: 0 4px; font-size: 11px; line-height: 14px; }
       /* A few keys worth knowing about, a row each, their names lined up. */
       .legend .feature.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; }
       .legend .feature.keys > kbd { justify-self: center; }
@@ -158,8 +162,8 @@
       #goto[hidden] { display: none; }
       #goto label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
       #goto input {
-        width: 90px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line); background: rgb(255 255 255 / 0.12);
-        color: #fff; font: 600 13px/1.2 Barlow, system-ui, sans-serif; text-align: right;
+        width: 90px; padding: 3px 6px; border: 1px solid var(--cap); background: rgb(255 255 255 / 0.75);
+        color: var(--ink); font: 500 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif; text-align: right;
       }
       /* Dev 2D map: a square over the middle of the screen. */
       #map2d {
@@ -238,7 +242,19 @@
       <div id="toast"></div>
       <div id="ai-reason"></div>
       <div id="inspect"></div>
-      <div id="paused"><strong>PAUSED</strong><small>Esc to resume · drag to orbit, scroll to zoom · C camera</small></div>
+      <div id="paused" class="legend" aria-label="Paused">
+        <header>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>
+          <h2>Paused</h2>
+        </header>
+        <ul class="actions">
+          <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
+          <li>Orbit round the car<span class="how-to">Drag</span></li>
+          <li>Zoom<span class="how-to">Scroll</span></li>
+          <li>Camera<span class="how-to"><kbd>C</kbd></span></li>
+          <li>Photo mode<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Drag</span></li>
+        </ul>
+      </div>
       <div id="legend" class="legend" aria-label="Photo mode controls">
         <header>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
