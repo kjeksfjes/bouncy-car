@@ -41,12 +41,32 @@ const HEAT = [
 ];
 
 /**
- * How a set of sparks looks beside the defaults: `scale` × as wide (and as many pixels at least),
- * and seen through haze as if `seeThrough` × as far (a glow carries further than lit things do).
+ * How a set of sparks looks and flies beside the defaults: `scale` × as wide (and as many pixels at
+ * least), and seen through haze as if `seeThrough` × as far (a glow carries further than lit
+ * things do). `heat`: the stretch of the cooling (0 white-hot … 1 dull red) it goes through over its
+ * life. `flicker`: how much of its brightness comes and goes. `air`: carried on the air instead of
+ * flung (see SparkAir).
  */
 export interface SparkLook {
   scale?: number;
   seeThrough?: number;
+  heat?: readonly [number, number];
+  flicker?: number;
+  air?: SparkAir;
+}
+
+/**
+ * Sparks light enough for the air to carry (embers): no falling under their weight, the air takes
+ * them to its own speed instead, at `drag` (1/s, min..max), plus eddies swirling them about by up
+ * to `swirl` m/s each way, and rising on their own heat at `rise[0]` m/s at birth, `rise[1]` by
+ * their end (negative: settling).
+ */
+export interface SparkAir {
+  /** The air's velocity (m/s), read every frame. */
+  wind: THREE.Vector3;
+  drag: readonly [number, number];
+  swirl: number;
+  rise: readonly [number, number];
 }
 
 export interface SparkEmission {
@@ -162,6 +182,11 @@ export class Sparks {
   private readonly age: Float32Array;
   private readonly life: Float32Array;
   private readonly drag: Float32Array;
+  /** Its own offset into the eddies and the flicker. */
+  private readonly phase: Float32Array;
+  private readonly heat: readonly [number, number];
+  private readonly flicker: number;
+  private readonly air: SparkAir | undefined;
   private readonly head: Float32Array;
   private readonly tail: Float32Array;
   private readonly tint: Float32Array;
@@ -185,6 +210,10 @@ export class Sparks {
     this.age = new Float32Array(n);
     this.life = new Float32Array(n);
     this.drag = new Float32Array(n);
+    this.phase = new Float32Array(n);
+    this.heat = look.heat ?? [0, 1];
+    this.flicker = look.flicker ?? 0;
+    this.air = look.air;
     this.head = new Float32Array(n * 3);
     this.tail = new Float32Array(n * 3);
     this.tint = new Float32Array(n * 3);
@@ -240,8 +269,9 @@ export class Sparks {
     e.velocity.toArray(this.velocity, i * 3);
     this.age[i] = 0;
     this.life[i] = e.life;
-    const [lo, hi] = Math.random() < SPARK.flecks ? SPARK.fleckDrag : SPARK.drag;
+    const [lo, hi] = this.air ? this.air.drag : Math.random() < SPARK.flecks ? SPARK.fleckDrag : SPARK.drag;
     this.drag[i] = lo + (hi - lo) * Math.random();
+    this.phase[i] = Math.random() * 100;
   }
 
   /** @param halfHeight half the drawing-buffer height in pixels (for the minimum width) */
@@ -260,11 +290,29 @@ export class Sparks {
       const o = i * 3;
       const p = this.position;
       const v = this.velocity;
-      v[o + 1] -= g;
-      const keep = Math.max(0, 1 - this.drag[i] * dt);
-      for (let k = 0; k < 3; k++) {
-        v[o + k] *= keep;
-        p[o + k] += v[o + k] * dt;
+      const t = this.age[i] / this.life[i];
+      const air = this.air;
+      if (air) {
+        // Taken toward the air's speed: the wind, its eddies, and rising on its own heat.
+        const a = this.age[i];
+        const ph = this.phase[i];
+        const take = Math.min(1, this.drag[i] * dt);
+        _air.set(
+          air.wind.x + air.swirl * Math.sin(a * 1.3 + ph),
+          air.wind.y + air.swirl * 0.5 * Math.sin(a * 0.9 + ph * 1.7) + air.rise[0] + (air.rise[1] - air.rise[0]) * t,
+          air.wind.z + air.swirl * Math.sin(a * 1.1 + ph * 2.3),
+        );
+        v[o] += (_air.x - v[o]) * take;
+        v[o + 1] += (_air.y - v[o + 1]) * take;
+        v[o + 2] += (_air.z - v[o + 2]) * take;
+        for (let k = 0; k < 3; k++) p[o + k] += v[o + k] * dt;
+      } else {
+        v[o + 1] -= g;
+        const keep = Math.max(0, 1 - this.drag[i] * dt);
+        for (let k = 0; k < 3; k++) {
+          v[o + k] *= keep;
+          p[o + k] += v[o + k] * dt;
+        }
       }
       const ground = this.field.quickHeight(p[o], p[o + 2]) + 0.02;
       if (p[o + 1] < ground) {
@@ -281,9 +329,12 @@ export class Sparks {
         this.head[o + k] = p[o + k];
         this.tail[o + k] = p[o + k] - v[o + k] * back;
       }
-      const t = this.age[i] / this.life[i];
-      heatColour(t).toArray(this.tint, o);
-      this.alpha[i] = Math.min(1, (1 - t) * 3);
+      heatColour(this.heat[0] + (this.heat[1] - this.heat[0]) * t).toArray(this.tint, o);
+      // Flickering: two unrelated waves, so it comes and goes unevenly.
+      const a = this.age[i];
+      const ph = this.phase[i];
+      const flicker = 1 - this.flicker * (0.5 + 0.5 * Math.sin(a * 11 + ph) * Math.sin(a * 7.3 + ph * 3));
+      this.alpha[i] = Math.min(1, (1 - t) * 3) * flicker;
       i++;
     }
     this.geometry.instanceCount = this.count;
@@ -301,9 +352,11 @@ export class Sparks {
     this.age[i] = this.age[last];
     this.life[i] = this.life[last];
     this.drag[i] = this.drag[last];
+    this.phase[i] = this.phase[last];
   }
 }
 
+const _air = new THREE.Vector3();
 const _heat = new THREE.Color();
 
 /** The spark's colour at `t` (0..1) of its life: quickly off white-hot, slowly through orange to red. */

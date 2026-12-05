@@ -31,6 +31,12 @@ import { Sparks } from './sparks';
  * - Sparks: a burst of `burst` at the strike, flung `speed` m/s (min..max), living `life` s
  *   (min..max); then `embers` a second per patch at full strength, `emberSpeed` m/s up. `scale` ×
  *   as wide as a scrape's sparks, seen through haze as the flames are.
+ * - Drifting embers, light enough for the storm's wind to carry off downwind (see SparkAir), so
+ *   one may come flying past: `burst` from the strike, then `rate` a second per patch at full
+ *   strength, thrown up at `speed` m/s (min..max), glowing `life` s (min..max). The air takes them
+ *   to its speed at `drag` (1/s, min..max) and swirls them by up to `swirl` m/s; they rise on their own
+ *   heat at `rise[0]` m/s, settling at `rise[1]` by their end. They cool through `heat` (see
+ *   SparkLook), flickering by `flicker`, `scale` × as wide as a scrape's sparks.
  */
 const FIRE = {
   patches: [6, 11] as const,
@@ -76,6 +82,18 @@ const FIRE = {
     embers: 1.5,
     emberSpeed: [1.5, 4] as const,
     scale: 2.5,
+  },
+  drift: {
+    burst: 40,
+    rate: 2,
+    speed: [2, 6] as const,
+    life: [8, 16] as const,
+    drag: [0.8, 2] as const,
+    swirl: 1.5,
+    rise: [1.2, -0.3] as const,
+    heat: [0.4, 0.85] as const,
+    flicker: 0.6,
+    scale: 1.6,
   },
 };
 
@@ -427,6 +445,7 @@ interface Patch {
   glow: number;
   smoke: number;
   embers: number;
+  drift: number;
 }
 
 interface Fire {
@@ -447,6 +466,8 @@ export class StrikeFire {
   private readonly glow: Glow;
   private readonly smoke: Particles;
   private readonly sparks: Sparks;
+  /** Embers the wind carries off (see FIRE.drift). */
+  private readonly drift: Sparks;
   private readonly scorch: Scorch;
   /** The flames' clock (s). */
   private time = 0;
@@ -478,6 +499,14 @@ export class StrikeFire {
       renderOrder: 11.6,
     });
     this.sparks = new Sparks(scene, field, 600, { scale: FIRE.sparks.scale, seeThrough: FIRE.flames.seeThrough });
+    const D = FIRE.drift;
+    this.drift = new Sparks(scene, field, 500, {
+      scale: D.scale,
+      seeThrough: FIRE.flames.seeThrough,
+      heat: D.heat,
+      flicker: D.flicker,
+      air: { wind: smokeWind, drag: D.drag, swirl: D.swirl, rise: D.rise },
+    });
   }
 
   /** Lightning struck the ground at `at`: patches of it catch fire round there, with a burst of sparks. */
@@ -506,6 +535,7 @@ export class StrikeFire {
         glow: 0,
         smoke: 0,
         embers: 0,
+        drift: 0,
       });
     }
     // One charred area over it all: as far out as the furthest patch reaches, a little oval.
@@ -528,6 +558,19 @@ export class StrikeFire {
       _p.copy(at).setY(at.y + 0.3);
       this.sparks.emit({ position: _p, velocity: _v, life: between(S.life) });
     }
+    for (let i = 0; i < FIRE.drift.burst; i++) {
+      _p.copy(at).setY(at.y + 0.3);
+      this.emitDrift(_p);
+    }
+  }
+
+  /** A drifting ember from `at`, thrown up and a little out (see FIRE.drift). */
+  private emitDrift(at: THREE.Vector3): void {
+    const D = FIRE.drift;
+    const a = Math.random() * Math.PI * 2;
+    const speed = between(D.speed);
+    _v.set(Math.cos(a) * speed * 0.4, speed, Math.sin(a) * speed * 0.4);
+    this.drift.emit({ position: at, velocity: _v, life: between(D.life) });
   }
 
   /**
@@ -556,6 +599,7 @@ export class StrikeFire {
     this.glow.update(dt);
     this.smoke.update(dt, halfHeight, undefined, cameraAt);
     this.sparks.update(dt, halfHeight);
+    this.drift.update(dt, halfHeight);
   }
 
   /** Emits this frame's flames, glow, smoke and embers for `patch`, `age` s after it caught. */
@@ -602,6 +646,13 @@ export class StrikeFire {
       this.spot(patch, _p);
       _v.set((Math.random() - 0.5) * 2, between(FIRE.sparks.emberSpeed), (Math.random() - 0.5) * 2).addScaledVector(smokeWind, 0.3);
       this.sparks.emit({ position: _p, velocity: _v, life: between(FIRE.sparks.life) });
+    }
+    patch.drift += FIRE.drift.rate * strength * dt;
+    while (patch.drift >= 1) {
+      patch.drift--;
+      this.spot(patch, _p);
+      _p.y += 0.3;
+      this.emitDrift(_p);
     }
   }
 
