@@ -45,6 +45,7 @@ import { StormLightning } from './render/stormLightning';
 import { NearStrike } from './render/nearStrike';
 import { smokeWind } from './render/smoke';
 import { StrikeFire } from './render/strikeFire';
+import { StormSparks } from './render/stormSparks';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -227,6 +228,8 @@ export class Game {
   private readonly nearStrike: NearStrike;
   /** The fires its strikes close by light on the ground. */
   private readonly strikeFire: StrikeFire;
+  /** Stray sparks drifting by on its wind, now and then. */
+  private readonly stormSparks: StormSparks;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -306,6 +309,7 @@ export class Game {
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
     this.strikeFire = new StrikeFire(this.stage.scene, this.field, ground);
+    this.stormSparks = new StormSparks(this.stage.scene, this.field);
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -730,6 +734,7 @@ export class Game {
     this.juice.stormHaze = this.sandstorm.haze;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.strikeFire.update(gt, this.stage.camera.position, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
+    this.stormSparks.update(gt, this.stage.camera, storm.active ? storm.haze : 0, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);

@@ -46,12 +46,14 @@ const HEAT = [
  * things do). `heat`: the stretch of the cooling (0 white-hot … 1 dull red) it goes through over its
  * life. `flicker`: how much of its brightness comes and goes. `air`: carried on the air instead of
  * flung (see SparkAir). `fadeOut`: from and to how far off (m) they fade out altogether, so a crowd
- * of them far off doesn't show (by default never).
+ * of them far off doesn't show (by default never). `fadeIn`: how long (s) each takes to come up
+ * to full brightness, for ones that appear out of nowhere (by default at once).
  */
 export interface SparkLook {
   scale?: number;
   seeThrough?: number;
   fadeOut?: readonly [number, number];
+  fadeIn?: number;
   heat?: readonly [number, number];
   flicker?: number;
   air?: SparkAir;
@@ -211,6 +213,7 @@ export class Sparks {
   private readonly phase: Float32Array;
   private readonly heat: readonly [number, number];
   private readonly flicker: number;
+  private readonly fadeIn: number;
   private readonly air: SparkAir | undefined;
   private readonly head: Float32Array;
   private readonly tail: Float32Array;
@@ -240,6 +243,7 @@ export class Sparks {
     this.phase = new Float32Array(n);
     this.heat = look.heat ?? [0, 1];
     this.flicker = look.flicker ?? 0;
+    this.fadeIn = look.fadeIn ?? 0;
     this.air = look.air;
     this.head = new Float32Array(n * 3);
     this.tail = new Float32Array(n * 3);
@@ -299,6 +303,11 @@ export class Sparks {
     const [lo, hi] = this.air ? this.air.drag : Math.random() < SPARK.flecks ? SPARK.fleckDrag : SPARK.drag;
     this.drag[i] = lo + (hi - lo) * Math.random();
     this.phase[i] = Math.random() * 100;
+  }
+
+  /** How many are alive now. */
+  get alive(): number {
+    return this.count;
   }
 
   /** @param halfHeight half the drawing-buffer height in pixels (for the minimum width) */
@@ -382,7 +391,8 @@ export class Sparks {
       const a = this.age[i];
       const ph = this.phase[i];
       const flicker = 1 - this.flicker * (0.5 + 0.5 * Math.sin(a * 11 + ph) * Math.sin(a * 7.3 + ph * 3));
-      this.alpha[i] = Math.min(1, (1 - t) * 3) * flicker;
+      const up = this.fadeIn > 0 ? Math.min(1, a / this.fadeIn) : 1;
+      this.alpha[i] = Math.min(1, (1 - t) * 3) * flicker * up;
       i++;
     }
     this.geometry.instanceCount = this.count;
