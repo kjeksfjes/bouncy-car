@@ -241,6 +241,16 @@ export class Car {
   private hullSink = 0;
   private readonly wheels: Wheel[] = [];
   private readonly pending = new Map<number, PendingImpact>();
+  /**
+   * The hardest hit (Δv, m/s) from each collider we're still touching, by its handle (see
+   * afterStep). A hard hit leaves the bodies overlapping, and while Rapier pushes them apart it
+   * reports that push as a force as big as a crash, step after step; so while they keep touching,
+   * only a harder hit counts, and only by how much harder. The ground is left out: landings and
+   * roof hits are tuned to each step counting.
+   */
+  private readonly hardest = new Map<number, number>();
+  /** Handles of the colliders touching ours this step (see afterStep). */
+  private readonly touching = new Set<number>();
   private readonly panels: HingedPanels;
   private readonly smoke: Smoke;
   /** Car-local point on top of the engine, where steam and smoke come out. */
@@ -766,6 +776,7 @@ export class Car {
     this.scrapeSpeed = 0;
     let scrapeFound = false;
     for (const touch of this.groundTouchList) touch.count = 0;
+    this.touching.clear();
     this.ploughBelly();
     for (const own of this.colliders.values()) {
       this.world.contactPairsWith(own, (other) => {
@@ -779,6 +790,7 @@ export class Car {
         });
         if (count === 0) return;
         this.bodyTouching = true;
+        this.touching.add(other.handle);
         if (surfaceOf(other) === 'ground') {
           const touch = this.groundTouchOf.get(own.handle)!;
           for (let c = 0; c < count && touch.count < MAX_GRIND_CONTACTS; c++) {
@@ -808,6 +820,11 @@ export class Car {
       const hit = (impact.other.parent()?.userData as { car?: Car } | undefined)?.car;
       if (hit) this.events?.bump?.(this, hit, impact.dv);
       if (impact.dv < Math.min(d.toughness, d.roofToughness)) continue;
+      // Still pressed against what it hit (see hardest): only what goes past the hardest hit so far counts.
+      const ground = surfaceOf(impact.other) === 'ground';
+      const before = ground ? 0 : (this.hardest.get(impact.other.handle) ?? 0);
+      if (!ground) this.hardest.set(impact.other.handle, Math.max(before, impact.dv));
+      if (impact.dv <= before) continue;
       const sum = new THREE.Vector3();
       const normal = new THREE.Vector3();
       let count = 0;
@@ -826,16 +843,18 @@ export class Car {
       const landing = surfaceOf(impact.other) === 'ground' && (count > 0 ? normal.y < -LANDING_UPRIGHT : upright);
       // Sand and snow give way (see groundGive): judged at the hit, or under the car when it bounced off.
       const give = this.groundGive(surfaceOf(impact.other), count > 0 ? _hitAt.copy(sum).divideScalar(count) : _hitAt.set(0, 0, 0)).give;
-      this.loseIntegrity(Math.max(0, impact.dv - d.toughness) * d.integrityPerDv * give, landing);
+      this.loseIntegrity(Math.max(0, impact.dv - Math.max(d.toughness, before)) * d.integrityPerDv * give, landing);
 
       // The pair can separate within the step (bounce); then there's no point to dent.
       if (count === 0) continue;
       // The roof is the body's weak spot: a landing on it is spread over several steps, each
       // under the chassis's toughness, so hits from above on the cabin use a lower threshold.
-      const threshold = impact.own === this.cabinCollider && normal.y > 0.5 ? d.roofToughness : d.toughness;
+      const threshold = Math.max(before, impact.own === this.cabinCollider && normal.y > 0.5 ? d.roofToughness : d.toughness);
       if (impact.dv < threshold) continue;
       this.applyImpact(sum.divideScalar(count), normal, impact.dv - threshold, impact.dv, surfaceOf(impact.other), landing);
     }
+    // Apart (no touching points, and Rapier no longer pushing them apart): the next hit counts in full.
+    for (const handle of this.hardest.keys()) if (!this.touching.has(handle) && !this.pending.has(handle)) this.hardest.delete(handle);
     this.pending.clear();
   }
 
