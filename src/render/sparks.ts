@@ -40,6 +40,15 @@ const HEAT = [
   new THREE.Color(0.7, 0.12, 0.02),
 ];
 
+/**
+ * How a set of sparks looks beside the defaults: `scale` × as wide (and as many pixels at least),
+ * and seen through haze as if `seeThrough` × as far (a glow carries further than lit things do).
+ */
+export interface SparkLook {
+  scale?: number;
+  seeThrough?: number;
+}
+
 export interface SparkEmission {
   position: THREE.Vector3;
   velocity: THREE.Vector3;
@@ -55,6 +64,7 @@ const VERTEX = /* glsl */ `
   uniform float halfHeight;
   uniform float width;
   uniform float minPixels;
+  uniform float seeThrough;
   varying vec3 vTint;
   varying float vAlpha;
   varying float vSide;
@@ -84,6 +94,11 @@ const VERTEX = /* glsl */ `
     vEnd = w / ( distance( h.xy, t.xy ) + 2.0 * w );
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
+    #ifdef USE_FOG
+    // Glowing: seen further through haze than lit things (see SparkLook.seeThrough).
+    vFogDepth *= seeThrough;
+    vFogPosition *= seeThrough;
+    #endif
   }`;
 
 /**
@@ -160,7 +175,10 @@ export class Sparks {
     scene: THREE.Scene,
     private readonly field: TerrainField,
     private readonly capacity: number,
+    look: SparkLook = {},
   ) {
+    const scale = look.scale ?? 1;
+    const seeThrough = look.seeThrough ?? 1;
     const n = capacity;
     this.position = new Float32Array(n * 3);
     this.velocity = new Float32Array(n * 3);
@@ -187,7 +205,7 @@ export class Sparks {
       fragmentShader: FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { halfHeight: { value: 400 }, width: { value: SPARK.width }, minPixels: { value: SPARK.minPixels } },
+        { halfHeight: { value: 400 }, width: { value: SPARK.width * scale }, minPixels: { value: SPARK.minPixels * scale }, seeThrough: { value: seeThrough } },
       ]),
       fog: true,
       transparent: true,
@@ -203,7 +221,7 @@ export class Sparks {
       fragmentShader: GLOW_FRAGMENT,
       uniforms: THREE.UniformsUtils.merge([
         THREE.UniformsLib.fog,
-        { halfHeight: { value: 400 }, width: { value: G.width }, minPixels: { value: G.minPixels }, strength: { value: G.strength } },
+        { halfHeight: { value: 400 }, width: { value: G.width * scale }, minPixels: { value: G.minPixels * scale }, strength: { value: G.strength }, seeThrough: { value: seeThrough } },
       ]),
       fog: true,
       transparent: true,

@@ -44,6 +44,7 @@ import { updateSandStreamers } from './render/sandStreamers';
 import { StormLightning } from './render/stormLightning';
 import { NearStrike } from './render/nearStrike';
 import { smokeWind } from './render/smoke';
+import { StrikeFire } from './render/strikeFire';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -197,6 +198,8 @@ export class Game {
   private readonly lightning = new StormLightning();
   /** Its strikes close by, inside it (see NearStrike). */
   private readonly nearStrike: NearStrike;
+  /** The fires its strikes close by light on the ground. */
+  private readonly strikeFire: StrikeFire;
   /** The latest flash whose thunder is on its way (see StormLightning.flash). */
   private heardFlash = 0;
   private readonly grit: Snowfall;
@@ -266,6 +269,7 @@ export class Game {
     this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
+    this.strikeFire = new StrikeFire(this.stage.scene, this.field, ground);
     this.juice = new Juice(
       this.stage.scene, this.field, this.orbit, this.stage.camera,
       (car) => car === this.car,
@@ -640,7 +644,10 @@ export class Game {
     this.devils.update(gt, this.stage.camera, THREE.MathUtils.smoothstep(this.dryness, 0.9, 1) * (1 - THREE.MathUtils.smoothstep(storm.tint, 0.02, 0.15)), this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.stormWall.setGlow(this.lightning.wall);
     const hit = this.nearStrike.update(this.lightning.near, this.stage.camera);
-    if (hit) this.juice.strike(hit);
+    if (hit) {
+      this.juice.strike(hit);
+      this.strikeFire.start(hit);
+    }
     if (this.lightning.flash.count !== this.heardFlash) {
       this.heardFlash = this.lightning.flash.count;
       this.thunder(hit);
@@ -662,6 +669,7 @@ export class Game {
     this.juice.stormShade = this.stage.sunShade;
     this.juice.stormHaze = this.sandstorm.haze;
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
+    this.strikeFire.update(gt, this.stage.camera.position, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
