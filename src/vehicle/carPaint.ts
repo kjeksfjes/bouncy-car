@@ -43,8 +43,13 @@ interface Family {
  * - A car's paint is at least `distinct` apart (CIEDE2000) from every other AI car's on the road,
  *   and `fromPlayer` apart from the player's. The player's mustard sits between yellow and orange,
  *   so raising `fromPlayer` takes those out fast (at 25 yellow is gone and orange nearly so, at 15
- *   about a third of yellows and three quarters of oranges remain). Up to `attempts` draws; failing
- *   that (practically never, with five cars about), the draw furthest from the rest.
+ *   about a third of yellows and three quarters of oranges remain).
+ * - At most one dark car on the road (OKLCH lightness under `dark`: near-black, navy, deep green,
+ *   plum…). In the game dark paint sits in shade and under dust, and its hue is mostly lost, so
+ *   two dark cars look alike even when CIEDE2000 calls them apart (near-black and a deep green at
+ *   18.5 did). About a sixth of paints are this dark.
+ * - Up to `attempts` draws; failing that (practically never, with five cars about), the draw
+ *   furthest from the rest.
  */
 export const PAINT = {
   families: {
@@ -64,12 +69,14 @@ export const PAINT = {
   chromaLean: 1.4,
   distinct: 15,
   fromPlayer: 15,
+  dark: 0.4,
   attempts: 200,
 };
 
 export type PaintFamily = keyof typeof PAINT.families;
 
 const toLab = converter('lab65');
+const toOklch = converter('oklch');
 const inRgb = inGamut('rgb');
 const deltaE = differenceCiede2000();
 
@@ -99,6 +106,11 @@ export function paintIn(family: PaintFamily, random = Math.random): string {
   }
 }
 
+/** Whether a paint is dark enough to lose its hue in the game (see PAINT.dark). */
+export function isDark(paint: string): boolean {
+  return toOklch(paint)!.l < PAINT.dark;
+}
+
 /** How far apart two colours look (CIEDE2000: about 1 is just noticeable, 15 plainly different). */
 export function paintDistance(a: string, b: string): number {
   return deltaE(a, b);
@@ -112,11 +124,14 @@ export function newPaint(player: string, others: readonly string[], random = Mat
   const P = PAINT;
   let best = '';
   let bestMargin = -Infinity;
+  const darkTaken = [player, ...others].some(isDark);
   for (let i = 0; i < P.attempts; i++) {
     const paint = paintIn(pickFamily(random), random);
     // How far it clears the thresholds by, at its closest (negative: too close to something).
     let margin = paintDistance(paint, player) - P.fromPlayer;
     for (const other of others) margin = Math.min(margin, paintDistance(paint, other) - P.distinct);
+    // A second dark car is the worst miss of all, even for the fallback.
+    if (darkTaken && isDark(paint)) margin -= 1000;
     if (margin >= 0) return paint;
     if (margin > bestMargin) [best, bestMargin] = [paint, margin];
   }

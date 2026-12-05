@@ -1,15 +1,16 @@
 import { colornames } from 'color-name-list';
 import { describe, expect, it } from 'vitest';
-import { PAINT, newPaint, paintDistance } from './carPaint';
+import { PAINT, isDark, newPaint, paintDistance } from './carPaint';
 import { PaintNames } from './paintNames';
 
 const PLAYER = '#d39b2a';
 
 describe('newPaint', () => {
-  it('keeps a full road of AI cars clear of each other and of the player', () => {
+  it('keeps a full road of AI cars clear of each other and of the player, with one dark one at most', () => {
     for (let road = 0; road < 200; road++) {
       const paints: string[] = [];
       for (let i = 0; i < 4; i++) paints.push(newPaint(PLAYER, paints));
+      expect(paints.filter(isDark).length).toBeLessThanOrEqual(1);
       for (const [i, a] of paints.entries()) {
         expect(a).toMatch(/^#[0-9a-f]{6}$/);
         expect(paintDistance(a, PLAYER)).toBeGreaterThanOrEqual(PAINT.fromPlayer);
