@@ -26,21 +26,32 @@
       #hud.photo > #slow.visible.flash { display: block; }
       #hud.photo > #legend { display: block; }
       #hud.photo > #toast { display: block; }
+      /*
+       * The dashboard, bottom right in the position board's column (its right edge and width): the
+       * speed large on the scene over a rule (as the pause heading), with the handbrake light at the
+       * end of the row, and the car's integrity in a bar below. Trouble (engine dead, wheels lost)
+       * shows above the speed as a board row behind a bar of red, so the speed never moves for it.
+       */
       .panel {
-        position: absolute; right: 16px; bottom: 16px; min-width: 200px; padding: 12px 14px;
-        border-radius: 10px; background: var(--panel);
+        position: absolute; right: 34px; bottom: 32px; width: 200px; display: flex; flex-direction: column;
+        color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif;
       }
-      .speed { font-size: 36px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-      .speed small { font-size: 14px; font-weight: 600; opacity: 0.6; }
-      /* The handbrake light, as on a dashboard: on while the handbrake is on. */
-      #handbrake { position: absolute; top: 12px; right: 12px; width: 28px; height: 28px; color: var(--bad); display: none; }
+      .speed {
+        display: flex; align-items: baseline; gap: 6px; padding-bottom: 5px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
+        font: 500 48px/1 'Barlow Semi Condensed', system-ui, sans-serif; font-variant-numeric: tabular-nums;
+      }
+      .speed small { font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; color: rgb(29 39 51 / 0.62); }
+      /* The handbrake light, as on a dashboard: on while the handbrake is on; cap-high on the baseline (its box cropped to the drawing). */
+      #handbrake { margin-left: auto; height: 1cap; width: calc(1cap * 17 / 15); color: var(--bad); display: none; }
       #handbrake.on { display: block; }
-      .bar { margin-top: 10px; height: 8px; border-radius: 4px; background: rgb(0 0 0 / 0.12); overflow: hidden; }
+      .bar { margin-top: 7px; height: 6px; background: rgb(255 255 255 / 0.45); overflow: hidden; }
       #integrity { height: 100%; width: 100%; background: var(--ok); transition: width 0.2s, background 0.2s; }
       #integrity[data-level='warn'] { background: var(--warn); }
       #integrity[data-level='bad'] { background: var(--bad); }
-      #status { margin-top: 6px; font-size: 12px; min-height: 1em; }
-      #where { margin-top: 4px; font-size: 11px; opacity: 0.7; font-variant-numeric: tabular-nums; user-select: text; }
+      #status { order: -1; margin-bottom: 8px; padding: 5px 9px; background: rgb(255 255 255 / 0.62); border-left: 5px solid var(--bad); }
+      #status:empty { display: none; }
+      /* Dev: where the car is, on one line under the bar, running out to the left. */
+      #where { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; user-select: text; }
       #autopilot {
         position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 8px;
         background: #2b7de9; color: #fff; font-weight: 800; letter-spacing: 0.08em; display: none;
@@ -339,8 +350,7 @@
       </form>
       <div id="error" hidden></div>
       <div class="panel">
-        <div class="speed"><span id="speed">0</span> <small>km/h</small></div>
-        <svg id="handbrake" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-label="Handbrake on" role="img"><circle cx="12" cy="12" r="6.5"/><path d="M4.5 6.5a9.5 9.5 0 0 0 0 11M19.5 6.5a9.5 9.5 0 0 1 0 11M10.5 15.5v-7h2a2 2 0 0 1 0 4h-2"/></svg>
+        <div class="speed"><span id="speed">0</span><small>km/h</small><svg id="handbrake" viewBox="3.5 4.5 17 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-label="Handbrake on" role="img"><circle cx="12" cy="12" r="6.5"/><path d="M4.5 6.5a9.5 9.5 0 0 0 0 11M19.5 6.5a9.5 9.5 0 0 1 0 11M10.5 15.5v-7h2a2 2 0 0 1 0 4h-2"/></svg></div>
         <div class="bar"><div id="integrity"></div></div>
         <div id="status"></div>
         <div id="where" hidden></div>
