@@ -20,17 +20,18 @@ import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
 import { crackTexture } from '../render/crackTexture';
 
-/**
- * The taillights' glow: dim red (as the shared taillight material, see carModel), and bright while
- * braking. Feel values.
- */
 /** The headlamps' own glow while on (see the headlight material in carModel); off, none. */
 const HEADLIGHT_ON = 0.7;
 
+/**
+ * The taillights, always lit: dim red (`off`, as the shared taillight material, see carModel) with
+ * a faint glow round them (`glow` of the brake glow's opacity), and bright while braking (`on`,
+ * the full glow). Feel values.
+ */
 const BRAKE_LIGHT = {
-  off: { colour: new THREE.Color('#7a0a10'), intensity: 0.5 },
+  off: { colour: new THREE.Color('#7a0a10'), intensity: 0.5, glow: 0.3 },
   // Strong, but not so strong that tone mapping washes the red out toward orange.
-  on: { colour: new THREE.Color('#ff140a'), intensity: 1 },
+  on: { colour: new THREE.Color('#ff140a'), intensity: 1, glow: 1 },
 };
 
 export interface CarInput {
@@ -1386,15 +1387,16 @@ export class Car {
   /** Interpolates the visual between the last two physics states. */
   syncVisual(alpha: number, frameDt: number): void {
     this.drawnAlpha = alpha;
-    const lamp = this.braking ? BRAKE_LIGHT.on : BRAKE_LIGHT.off;
-    this.model.brakeLight.emissive.copy(lamp.colour);
-    this.model.brakeLight.emissiveIntensity = lamp.intensity;
-    this.lights.lightBulbs(this.braking, lamp.intensity, lamp.colour);
+    const tail = this.braking ? BRAKE_LIGHT.on : BRAKE_LIGHT.off;
+    this.model.brakeLight.emissive.copy(tail.colour);
+    this.model.brakeLight.emissiveIntensity = tail.intensity;
+    this.lights.lightBulbs(this.braking, tail.intensity, tail.colour);
     this.model.headLight.emissiveIntensity = this.headlightsOn ? HEADLIGHT_ON : 0;
-    for (const { glow, lens, lamp, brake } of this.model.lampGlows) {
-      // A smashed taillight still glows braking while its bulbs work.
+    for (const { glow, lens, lamp, brake, opacity } of this.model.lampGlows) {
+      // A smashed taillight still glows while its bulbs work.
       const shining = (lens.material === lamp && this.lights.inSocket(lens)) || (brake && this.lights.litBroken(lens));
-      glow.visible = shining && (brake ? this.braking : this.headlightsOn);
+      glow.visible = shining && (brake || this.headlightsOn);
+      if (brake) glow.material.opacity = opacity * tail.glow;
     }
     const root = this.model.root;
     root.position.lerpVectors(this.prevPos, this.currPos, alpha);

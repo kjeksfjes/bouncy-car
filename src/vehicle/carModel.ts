@@ -14,8 +14,9 @@ import { softDotTexture } from '../render/smoke';
 /**
  * The glow round a lit lamp (there's no bloom to give one): light falling on the body round the
  * lens, a soft patch lying flat on it in the lens's plane, `size` times the lens, added onto what's
- * there at `opacity`. Drawn just in front of the body (so its facets don't cut it). The brake
- * lights glow while braking; the headlights, on all the time (as running lights), softly and warm.
+ * there at `opacity` (at most). Drawn just in front of the body (so its facets don't cut it). The
+ * brake lights glow faintly all the time and fully while braking (see Car.syncVisual); the
+ * headlights, on all the time (as running lights), softly and warm.
  * Feel values.
  */
 const BRAKE_GLOW = { colour: '#ff1a0a', size: { x: 1.4, y: 2.4 }, opacity: 0.6 };
@@ -292,9 +293,10 @@ export interface CarModel {
   dustyUnder: THREE.MeshStandardMaterial[];
   /**
    * A glow round each lamp, with its lens and the lens's lit material (it glows only while the lens
-   * has that: not once smashed); the brake lights' only while braking, the headlights' while on.
+   * has that: not once smashed); the brake lights' faint all the time and full while braking (see
+   * Car.syncVisual), the headlights' while on; `opacity`, its full strength.
    */
-  lampGlows: { glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; lens: THREE.Mesh; lamp: THREE.Material; brake: boolean }[];
+  lampGlows: { glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; lens: THREE.Mesh; lamp: THREE.Material; brake: boolean; opacity: number }[];
   /** Axle, driveshaft and A-arms that follow the wheels (see Linkage). */
   linkage: Linkage;
 }
@@ -843,7 +845,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     glow.raycast = () => {};
     glow.position.copy(group.position);
     root.add(glow);
-    lampGlows.push({ glow, lens, lamp: lens.material as THREE.Material, brake });
+    lampGlows.push({ glow, lens, lamp: lens.material as THREE.Material, brake, opacity: material.opacity });
   };
   // On the flat surround, behind the lens and ring (so they cover its middle): nothing to win against.
   // This car's own, so its headlights switch on and off by themselves (see Car.syncVisual).
