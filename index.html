@@ -90,11 +90,14 @@
        * rule; slate (the player's row there) marks what's on, a slate bar what's worth knowing. More
        * opaque than the board and blurred behind, as there's more to read in them.
        */
-      .legend {
+      /* The controls cards' and the pause row's inks. */
+      .legend, #paused {
         --soft: rgb(29 39 51 / 0.62);
         --faint: rgb(29 39 51 / 0.46);
         --line: rgb(29 39 51 / 0.14);
         --cap: rgb(29 39 51 / 0.3);
+      }
+      .legend {
         position: absolute; left: 16px; bottom: 16px; padding: 12px 14px 10px;
         background: rgb(255 255 255 / 0.62); backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3);
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif;
@@ -107,7 +110,7 @@
       .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
       .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
-      .legend kbd {
+      .legend kbd, #paused kbd {
         display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
         font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
         background: rgb(255 255 255 / 0.75); border: 1px solid var(--cap); border-bottom-width: 2px;
@@ -117,9 +120,28 @@
       .legend footer kbd:first-child { margin-left: 0; }
       #dev-legend { left: auto; right: 16px; bottom: auto; top: 50%; transform: translateY(calc(-50% + 6px)); }
       #dev-legend.visible { transform: translateY(-50%); }
-      /* Paused (not in photo mode): a small card top middle. */
-      #paused { left: 50%; bottom: auto; top: 72px; transform: translate(-50%, 6px); }
-      #paused.visible { transform: translate(-50%, 0); }
+      /*
+       * Paused (not in photo mode), top middle: the word and its icon on the scene over a rule, as
+       * the position board's heading but larger, and what you can do now below it in a box of the
+       * controls cards' glass, each led by its key or move.
+       */
+      #paused {
+        position: absolute; top: 64px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
+        color: var(--ink); font: 400 15px/1 'Barlow Semi Condensed', system-ui, sans-serif; white-space: nowrap;
+      }
+      #paused.visible { opacity: 1; transform: translate(-50%, 0); }
+      #paused h2 {
+        margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
+        font: 500 34px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
+      }
+      /* The icon stands on the baseline, as tall as the capitals (its box is cropped to the circle). */
+      #paused h2 svg { height: 1cap; width: 1cap; margin-right: 0.25em; }
+      #paused ul {
+        display: flex; gap: 18px; margin: 0; padding: 8px 14px; list-style: none;
+        background: rgb(255 255 255 / 0.62); backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3);
+      }
+      #paused li { display: flex; align-items: center; gap: 6px; }
+      #paused .move { display: flex; align-items: center; gap: 4px; color: var(--soft); }
       .legend hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
       /*
        * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
@@ -242,17 +264,13 @@
       <div id="toast"></div>
       <div id="ai-reason"></div>
       <div id="inspect"></div>
-      <div id="paused" class="legend" aria-label="Paused">
-        <header>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>
-          <h2>Paused</h2>
-        </header>
-        <ul class="actions">
-          <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
-          <li>Orbit round the car<span class="how-to">Drag</span></li>
-          <li>Zoom<span class="how-to">Scroll</span></li>
-          <li>Camera<span class="how-to"><kbd>C</kbd></span></li>
-          <li>Photo mode<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Drag</span></li>
+      <div id="paused" aria-label="Paused">
+        <h2><svg viewBox="1.8 1.8 20.4 20.4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/></svg>Paused</h2>
+        <ul>
+          <li><kbd>Esc</kbd>Resume</li>
+          <li><span class="move">Drag, scroll</span>Look around</li>
+          <li><kbd>C</kbd>Camera</li>
+          <li><span class="move">Right-drag or <kbd data-key="shift">⇧</kbd> Drag</span>Photo mode</li>
         </ul>
       </div>
       <div id="legend" class="legend" aria-label="Photo mode controls">

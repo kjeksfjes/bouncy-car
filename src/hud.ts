@@ -47,7 +47,7 @@ export class Hud {
   private slowFlashTimer: number | undefined;
 
   constructor() {
-    for (const key of document.querySelectorAll('.legend kbd[data-key="shift"]')) key.textContent = SHIFT;
+    for (const key of document.querySelectorAll('kbd[data-key="shift"]')) key.textContent = SHIFT;
     this.showLegend();
   }
 
