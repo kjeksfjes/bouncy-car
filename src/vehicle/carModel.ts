@@ -434,27 +434,38 @@ function liningShade(bp: CarBlueprint, positions: number[], lining: boolean): TH
   return new THREE.Float32BufferAttribute(colors, 3);
 }
 
-// Materials are shared between every car built from the same config and paint (and their
-// debris), so they are never disposed with an individual car.
-const materialCache = new WeakMap<CarConfig, Map<string, CarMaterials>>();
+// The paint's own materials (paint, lining, bay) are made for each car, as an AI car's paint is
+// made for it (see newPaint); a car and its debris share them, and they go with the last of those.
+// The rest are shared between every car built from the same config, so they are never disposed
+// with an individual car.
+const materialCache = new WeakMap<CarConfig, Omit<CarMaterials, PaintedMaterial>>();
+
+/** The materials whose colour is the car's paint. */
+type PaintedMaterial = 'paint' | 'lining' | 'bay';
+
+const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
+  new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
 
 function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
-  let byPaint = materialCache.get(cfg);
-  if (!byPaint) materialCache.set(cfg, (byPaint = new Map()));
-  let m = byPaint.get(paint);
+  // Panels are solid (see solidify), so ordinary front-face rendering is enough.
+  const paintMaterial = std(paint, { roughness: 0.4, metalness: 0.25 });
+  // Chips and scratches (see paintWear).
+  paintWithWear(paintMaterial);
+  const bay = std(paint, { color: new THREE.Color(paint).multiplyScalar(LINING.bayShade), roughness: LINING.roughness, metalness: 0.1 });
+  withSnow(bay, false);
+  return {
+    ...sharedMaterials(cfg),
+    paint: paintMaterial,
+    lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
+    bay,
+  };
+}
+
+function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
+  let m = materialCache.get(cfg);
   if (!m) {
-    const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
-      new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
-    // Panels are solid (see solidify), so ordinary front-face rendering is enough.
-    const paintLook = { roughness: 0.4, metalness: 0.25 };
-    const paintMaterial = std(paint, paintLook);
-    // Chips and scratches (see paintWear).
-    paintWithWear(paintMaterial);
     m = {
-      paint: paintMaterial,
-      lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
       trim: std('#2a2b2f', { roughness: 0.75 }),
-      bay: std(paint, { color: new THREE.Color(paint).multiplyScalar(LINING.bayShade), roughness: LINING.roughness, metalness: 0.1 }),
       glass: std(GLASS_TINT, { roughness: 0.05, metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
       chrome: std('#d9dde2', { roughness: 0.2, metalness: 0.9 }),
       steel: std('#4b5056', { roughness: 0.5, metalness: 0.6 }),
@@ -492,10 +503,10 @@ function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
     m.upholstery.userData.dustVeil = 0.55;
     withSnow(m.surround as THREE.MeshStandardMaterial, false);
     // The cabin's, the engine bay's and the boot's own: dust gets in once they're open (see DustCover).
-    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank, m.bay]) {
+    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank]) {
       withSnow(inside as THREE.MeshStandardMaterial, false);
     }
-    byPaint.set(paint, m);
+    materialCache.set(cfg, m);
   }
   return m;
 }

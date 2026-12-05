@@ -55,6 +55,14 @@
         opacity: 0; transition: opacity 0.3s;
       }
       #toast.visible { opacity: 1; }
+      /* The AI cars' names over them (placed and faded by CarLabels). */
+      #car-labels { position: absolute; inset: 0; overflow: hidden; }
+      .car-label {
+        position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 6px;
+        border-radius: 8px; background: rgb(14 18 24 / 0.55); color: #fff; white-space: nowrap; opacity: 0;
+        font: 600 13px/1.25 Barlow, system-ui, sans-serif; letter-spacing: 0.02em; will-change: transform, opacity;
+      }
+      .car-label span { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.6); }
       /* Dev: the autopilot's reasons as a ticker by the car (placed and filled by AiDebugView). */
       #ai-reason { position: absolute; left: 0; top: 0; pointer-events: none; display: none; }
       #ai-reason.visible { display: block; }

@@ -6,20 +6,25 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test": "vitest run"
   },
   "description": "Bouncy car sandbox on a procedural snowy mountain",
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",
     "@fontsource/barlow": "^5.3.0",
+    "color-name-list": "^14.86.0",
+    "culori": "^4.0.2",
     "simplex-noise": "^4.0.3",
     "three": "^0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
+    "@types/culori": "^4.0.1",
     "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "vitest": "^5.1.2"
   },
   "private": true,
   "type": "module"

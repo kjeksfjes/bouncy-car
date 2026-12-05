@@ -46,6 +46,7 @@ import { NearStrike } from './render/nearStrike';
 import { smokeWind } from './render/smoke';
 import { StrikeFire } from './render/strikeFire';
 import { StormSparks } from './render/stormSparks';
+import { CarLabels } from './render/carLabels';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -230,6 +231,8 @@ export class Game {
   private readonly strikeFire: StrikeFire;
   /** Stray sparks drifting by on its wind, now and then. */
   private readonly stormSparks: StormSparks;
+  /** The AI cars' names over them, while they're near. */
+  private readonly carLabels: CarLabels;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -288,7 +291,8 @@ export class Game {
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
-    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint));
+    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
+    this.carLabels = new CarLabels(document.getElementById('hud')!, this.field);
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
     if (this.devMode) this.restoreDev();
@@ -342,6 +346,11 @@ export class Game {
       this.lastTime = t;
       requestAnimationFrame(this.frame);
     });
+  }
+
+  private updateCarLabels(dt: number): void {
+    const canvas = this.stage.renderer.domElement;
+    this.carLabels.update(dt, this.traffic.cars, this.car.position, this.stage.camera, canvas.clientWidth, canvas.clientHeight);
   }
 
   private newCar(position: THREE.Vector3, yaw: number, paint?: string): Car {
@@ -611,6 +620,7 @@ export class Game {
       this.terrain.update(this.streamCenters(), STREAM_BUDGET);
       this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);
       this.stage.expose(dt, this.groundHeight);
+      this.updateCarLabels(dt);
       this.section?.update(this.stage.camera);
       this.stage.render();
       this.section?.restore(this.stage.camera);
@@ -738,6 +748,7 @@ export class Game {
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
+    this.updateCarLabels(dt);
     if (this.devMode) this.hud.setWhere(this.describeWhere());
     // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
     // so the first crash doesn't stall on it.
