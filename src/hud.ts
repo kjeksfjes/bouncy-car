@@ -40,6 +40,7 @@ export class Hud {
   private readonly toastBox = document.getElementById('toast')!;
   private readonly inspect = document.getElementById('inspect')!;
   private readonly where = document.getElementById('where')!;
+  private readonly splits = document.getElementById('splits')!;
   private readonly legend = document.getElementById('legend')!;
   private readonly devLegend = document.getElementById('dev-legend')!;
   private readonly playLegend = document.getElementById('play-legend')!;
@@ -105,7 +106,7 @@ export class Hud {
   /** Dev mode on or off: its shortcuts' legend, and where the car is. */
   setDevMode(on: boolean): void {
     this.devMode = on;
-    if (!on) this.where.hidden = true;
+    if (!on) this.where.hidden = this.splits.hidden = true;
     this.showLegend();
   }
 
@@ -147,10 +148,12 @@ export class Hud {
     };
   }
 
-  /** Dev: where the car is (see Game.describeWhere). */
-  setWhere(text: string): void {
+  /** Dev: where the car is (see Game.describeWhere), and the split timer's line (see SplitTimer; empty hides it). */
+  setWhere(text: string, splits: string): void {
     this.where.hidden = false;
     if (this.where.textContent !== text) this.where.textContent = text;
+    this.splits.hidden = !splits;
+    if (this.splits.textContent !== splits) this.splits.textContent = splits;
   }
 
   /** Turns the ink on the scene white in a sandstorm's gloom, dark again as it clears (see STORM_INK). */

@@ -49,6 +49,7 @@ import { StormSparks } from './render/stormSparks';
 import { CarLabels } from './render/carLabels';
 import { PositionBoard, type Racer } from './positionBoard';
 import { Compass } from './compass';
+import { SplitTimer } from './splitTimer';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -239,6 +240,8 @@ export class Game {
   private readonly positions: PositionBoard;
   /** Which way is downhill and where the AI cars are, along the top (see Compass). */
   private readonly compass: Compass;
+  /** Dev: times the run from the start line (see SplitTimer). */
+  private readonly splits = new SplitTimer();
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -342,6 +345,7 @@ export class Game {
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
+    this.splits.setStart(start);
     if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z);
   }
 
@@ -647,6 +651,7 @@ export class Game {
     const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed);
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) this.traffic.go();
+    this.splits.update(gt, -this.car.position.z, own.throttle);
     controls.set(this.car, this.traffic.holding ? { ...HOLD_STILL, steer: own.steer } : own);
     for (const a of this.traffic.cars) {
       controls.set(a.car, this.traffic.holding ? HOLD_STILL : this.drive(a.driver, a.car, gt));
@@ -769,7 +774,7 @@ export class Game {
     const racers = this.racers();
     this.positions.update(racers);
     this.compass.update(dt, this.stage.camera, racers);
-    if (this.devMode) this.hud.setWhere(this.describeWhere());
+    if (this.devMode) this.hud.setWhere(this.describeWhere(), this.splits.text);
     // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
     // so the first crash doesn't stall on it.
     if (!this.warmedUp) {
@@ -1209,6 +1214,7 @@ export class Game {
     const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
+    this.splits.setStart(start);
     this.lastSafe.copy(to);
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
   }
@@ -1228,6 +1234,7 @@ export class Game {
   private lineUp(): void {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
+    this.splits.setStart(-z);
     this.traffic.lineUp(x, z);
   }
 

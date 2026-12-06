@@ -86,7 +86,9 @@
       }
       #prompt.visible { display: flex; }
       /* Dev: where the car is, on one line under the dial, running out to the left. */
-      #where { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; user-select: text; }
+      #where, #splits { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; user-select: text; }
+      /* Dev: the split timer's line under it (see SplitTimer). */
+      #splits { margin-top: 2px; }
       /*
        * Modes that are on (autopilot, slow motion), side by side over the dashboard (and over the
        * new-car prompt): slate, as the player's row on the board (slate is what's on).
@@ -419,6 +421,7 @@
         <svg id="dial" aria-label="Speed and integrity"></svg>
         <div id="prompt"><kbd>N</kbd>New car</div>
         <div id="where" hidden></div>
+        <div id="splits" hidden></div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
