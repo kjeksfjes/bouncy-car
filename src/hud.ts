@@ -23,7 +23,6 @@ const SHIFT = MAC ? '⇧' : 'Shift';
 /** Minimal DOM overlay: the speedometer (speed, integrity, warning lights), the new-car prompt, and the controls cards. */
 export class Hud {
   private readonly dial = new Speedometer(document.getElementById('dial') as unknown as SVGSVGElement);
-  private readonly root = document.getElementById('hud')!;
   private readonly prompt = document.getElementById('prompt')!;
   private readonly autopilot = document.getElementById('autopilot')!;
   private readonly paused = document.getElementById('paused')!;
@@ -70,11 +69,6 @@ export class Hud {
   setSlowMotion(label: string | null): void {
     this.slow.classList.toggle('visible', label !== null);
     if (label !== null && this.slow.textContent !== `SLOW ${label}`) this.slow.textContent = `SLOW ${label}`;
-  }
-
-  /** White ink (with a dark halo) for what stands on the scene itself, instead of dark: off the snow (see #hud.light-ink). */
-  setLightInk(on: boolean): void {
-    this.root.classList.toggle('light-ink', on);
   }
 
   /** Shows the inspection view's legend, or hides it with null. */

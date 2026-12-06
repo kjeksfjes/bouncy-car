@@ -22,22 +22,25 @@
       #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; }
 
       /*
-       * The ink of what stands on the scene itself (the dial, the board's and the pause's headings):
-       * dark with a light halo on snow, white with a dark halo below it (see Hud.setLightInk),
-       * easing over between them.
+       * The ink of what stands on the scene with no box of its own (the dial, the toast, the pause's
+       * and the board's headings): dark on a light backdrop, white on a dark one (class light-ink,
+       * set by InkProbe from the frame behind each), easing over between them. The dial's ink has a
+       * halo always; the headings' only while white.
        */
       @property --scene-ink { syntax: '<color>'; inherits: true; initial-value: #1d2733; }
       @property --scene-ink-strong { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.85); }
       @property --scene-ink-soft { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.62); }
       @property --scene-ink-faint { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.45); }
       @property --scene-halo { syntax: '<color>'; inherits: true; initial-value: rgb(255 255 255 / 0.7); }
-      #hud {
-        position: fixed; inset: 0; pointer-events: none;
-        transition: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s, --scene-halo 1s;
+      @property --heading-halo { syntax: '<color>'; inherits: true; initial-value: transparent; }
+      #hud { position: fixed; inset: 0; pointer-events: none; }
+      #dial, #toast, #paused h2, #positions h2 {
+        --ink-ease: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s, --scene-halo 1s, --heading-halo 1s;
+        transition: var(--ink-ease);
       }
-      #hud.light-ink {
+      .light-ink {
         --scene-ink: #fff; --scene-ink-strong: rgb(255 255 255 / 0.92); --scene-ink-soft: rgb(255 255 255 / 0.82);
-        --scene-ink-faint: rgb(255 255 255 / 0.62); --scene-halo: rgb(14 18 24 / 0.45);
+        --scene-ink-faint: rgb(255 255 255 / 0.62); --scene-halo: rgb(14 18 24 / 0.45); --heading-halo: rgb(14 18 24 / 0.45);
       }
       #hud.photo > :not(#error) { display: none; }
       /* Photo mode keeps only the slow-motion badge, for a moment after a change (see Hud.flashSlowMotion). */
@@ -100,15 +103,15 @@
        */
       #toast {
         position: absolute; top: 26%; left: 50%; transform: translate(-50%, 6px); padding: 0 2px 5px calc(2px + 0.06em);
-        border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
+        border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--heading-halo);
         font: 500 22px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
-        opacity: 0; transition: opacity 0.3s, transform 0.3s;
+        opacity: 0; transition: opacity 0.3s, transform 0.3s, var(--ink-ease);
       }
       #toast.visible { opacity: 1; transform: translate(-50%, 0); }
       /* The race order (see PositionBoard): the furthest down the mountain first, the player's row dark. */
       #positions { position: absolute; top: 32px; right: 34px; width: 200px; color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
       #positions h2 {
-        margin: 0 0 5px; padding-bottom: 4px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
+        margin: 0 0 5px; padding-bottom: 4px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--heading-halo);
         font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
       #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
@@ -179,7 +182,7 @@
       }
       #paused.visible { opacity: 1; transform: translate(-50%, 0); }
       #paused h2 {
-        margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
+        margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--heading-halo);
         font: 500 34px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
       /* The icon stands on the baseline, as tall as the capitals (its box is cropped to the circle). */

@@ -9,7 +9,7 @@ import type { Species } from './trees';
  * forest, then a thaw where the snow breaks up into patches, then grassland, then a dry steppe
  * into the desert, the last biome. Feel values.
  */
-export const BIOME = {
+const BIOME = {
   /** The thaw: snow starts breaking up here (m downhill) and is all gone by `thawEnd`. */
   thawStart: 3500,
   thawEnd: 5000,

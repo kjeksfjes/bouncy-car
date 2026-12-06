@@ -26,7 +26,8 @@ import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
 import { DEFAULT_DESCENT_STYLE, DESCENT_CHOICES, type DescentStyle } from './world/descents';
-import { BIOME, BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
+import { BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
+import { InkProbe } from './render/inkProbe';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
@@ -63,9 +64,6 @@ const SLOW_RAMP = 10;
  * so the change can't be seen happening; and ramps it in over `ramp` m. Shift+B looks up to
  * `searchRange` m downhill for where the next biome starts.
  */
-/** From here down (m, the thaw's middle, where the snow gives way) the HUD's ink on the scene is white (see Hud.setLightInk). */
-const LIGHT_INK_FROM = (BIOME.thawStart + BIOME.thawEnd) / 2;
-
 /** How quickly the sky and fog follow the biome's warmth (1/s): a few seconds. */
 const WARMTH_EASE = 0.8;
 const BIOME_JUMP = { ahead: 1010, ramp: 400, searchRange: 20_000 };
@@ -239,6 +237,8 @@ export class Game {
   private readonly carLabels: CarLabels;
   /** The race order of the cars about now. */
   private readonly positions: PositionBoard;
+  /** Turns the HUD's ink on the scene white over a dark backdrop (see InkProbe). */
+  private readonly ink: InkProbe;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -300,6 +300,14 @@ export class Game {
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
     this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
+    const toast = document.getElementById('toast')!;
+    this.ink = new InkProbe(this.stage.renderer, [
+      { el: document.getElementById('dial')! },
+      { el: document.querySelector('#paused h2')! },
+      { el: document.querySelector('#positions h2')! },
+      // With no message (or before its first), where one will show: a band round its top middle.
+      { el: toast, area: () => (toast.textContent ? toast.getBoundingClientRect() : new DOMRect(innerWidth / 2 - 150, innerHeight * 0.26, 300, 24)) },
+    ]);
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
     if (this.devMode) this.restoreDev();
@@ -637,6 +645,7 @@ export class Game {
       this.updateCarLabels(dt);
       this.section?.update(this.stage.camera);
       this.stage.render();
+      this.ink.afterRender();
       this.section?.restore(this.stage.camera);
       return;
     }
@@ -762,7 +771,6 @@ export class Game {
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
-    this.hud.setLightInk(this.field.biome.distance(this.car.position.z) >= LIGHT_INK_FROM);
     this.updateCarLabels(dt);
     this.positions.update(this.racers());
     if (this.devMode) this.hud.setWhere(this.describeWhere());
@@ -777,6 +785,7 @@ export class Game {
     this.stage.expose(dt, this.groundHeight);
     this.section?.update(this.stage.camera);
     this.stage.render();
+    this.ink.afterRender();
     this.section?.restore(this.stage.camera);
   }
 
