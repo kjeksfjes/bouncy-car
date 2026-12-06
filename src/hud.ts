@@ -1,4 +1,5 @@
 import { DEV_FROM_URL } from './constants';
+import { Speedometer } from './speedometer';
 import type { Car } from './vehicle/car';
 
 /** How long photo mode shows the slow-motion badge after a change (ms). */
@@ -19,13 +20,11 @@ const KEYS = import.meta.env.DEV ? new URLSearchParams(location.search).get('key
 const MAC = KEYS ? KEYS === 'mac' : /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const SHIFT = MAC ? '⇧' : 'Shift';
 
-/** Minimal DOM overlay: speed, integrity, status, and the controls cards. */
+/** Minimal DOM overlay: the speedometer (speed, integrity, warning lights), the new-car prompt, and the controls cards. */
 export class Hud {
-  private readonly speed = document.getElementById('speed')!;
-  private readonly integrity = document.getElementById('integrity')!;
-  private readonly status = document.getElementById('status')!;
+  private readonly dial = new Speedometer(document.getElementById('dial') as unknown as SVGSVGElement);
+  private readonly prompt = document.getElementById('prompt')!;
   private readonly autopilot = document.getElementById('autopilot')!;
-  private readonly handbrake = document.getElementById('handbrake')!;
   private readonly paused = document.getElementById('paused')!;
   private readonly slow = document.getElementById('slow')!;
   private readonly toastBox = document.getElementById('toast')!;
@@ -192,16 +191,17 @@ export class Hud {
 
   update(car: Car, autopilot: boolean): void {
     this.autopilot.classList.toggle('visible', autopilot);
-    this.handbrake.classList.toggle('on', car.lastInput.handbrake || !!car.lastInput.parkingBrake);
-    this.speed.textContent = Math.round(Math.abs(car.forwardSpeed) * 3.6).toString();
     const pct = Math.round(car.integrity * 100);
-    this.integrity.style.width = `${pct}%`;
-    this.integrity.dataset.level = pct > 60 ? 'ok' : pct > 25 ? 'warn' : 'bad';
-
-    const notes: string[] = [];
-    if (!car.engineAlive) notes.push('Engine dead – press N for a new car');
-    if (car.wheelsLost > 0) notes.push(`${car.wheelsLost} wheel${car.wheelsLost > 1 ? 's' : ''} lost`);
-    this.status.textContent = notes.join(' · ');
+    this.dial.update({
+      kmh: Math.abs(car.forwardSpeed) * 3.6,
+      topKmh: car.cfg.engine.maxSpeed * 3.6,
+      integrity: car.integrity,
+      level: pct > 60 ? 'ok' : pct > 25 ? 'warn' : 'bad',
+      handbrake: car.lastInput.handbrake || !!car.lastInput.parkingBrake,
+      engineDead: !car.engineAlive,
+      wheelsLost: car.wheelsLost,
+    });
+    this.prompt.classList.toggle('visible', !car.engineAlive);
   }
 }
 

@@ -27,30 +27,43 @@
       #hud.photo > #legend { display: block; }
       #hud.photo > #toast { display: block; }
       /*
-       * The dashboard, bottom right in the position board's column (its right edge and width): the
-       * speed large on the scene over a rule (as the pause heading), with the handbrake light at the
-       * end of the row, and the car's integrity in a bar below. Trouble (engine dead, wheels lost)
-       * shows above the speed as a board row behind a bar of red, so the speed never moves for it.
+       * The dashboard, bottom right in the position board's column (its right edge and width): a
+       * speedometer (see Speedometer) in the board's inks, the car's integrity as an arc round its
+       * left, warning lights in its open bottom. With the engine dead, a key prompt for a new car
+       * shows above it (as the pause row), so the dial never moves.
        */
       .panel {
         position: absolute; right: 34px; bottom: 32px; width: 200px; display: flex; flex-direction: column;
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif;
       }
-      .speed {
-        display: flex; align-items: baseline; gap: 6px; padding-bottom: 5px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
-        font: 500 48px/1 'Barlow Semi Condensed', system-ui, sans-serif; font-variant-numeric: tabular-nums;
+      #dial { display: block; overflow: visible; font-family: 'Barlow Semi Condensed', system-ui, sans-serif; }
+      #dial path, #dial line { fill: none; }
+      #dial .track { stroke: rgb(255 255 255 / 0.6); }
+      #dial .over-top { stroke: var(--bad); }
+      #dial .tick { stroke: rgb(29 39 51 / 0.45); stroke-width: 1; }
+      #dial .tick.major { stroke: rgb(29 39 51 / 0.85); stroke-width: 1.5; }
+      /* Ink on the scene gets a light halo (a casing for the needle), so it reads on dark ground too. */
+      #dial :is(.number, .digits, .unit, .car) { paint-order: stroke; stroke: rgb(255 255 255 / 0.7); stroke-linejoin: round; }
+      #dial .number { fill: var(--ink); font-size: 12px; font-weight: 500; text-anchor: middle; dominant-baseline: central; stroke-width: 2.5px; }
+      #dial .needle .casing { stroke: rgb(255 255 255 / 0.7); stroke-width: 5; }
+      #dial .needle .hand { stroke: var(--ink); stroke-width: 2.5; }
+      #dial .digits { fill: var(--ink); font-size: 30px; font-weight: 500; text-anchor: middle; font-variant-numeric: tabular-nums; stroke-width: 3px; }
+      #dial .unit { fill: rgb(29 39 51 / 0.62); font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; text-anchor: middle; stroke-width: 2.5px; }
+      #dial .integrity-fill { stroke: var(--ok); stroke-dasharray: 1 2; transition: stroke-dasharray 0.2s, stroke 0.2s; }
+      #dial .integrity-fill[data-level='warn'] { stroke: var(--warn); }
+      #dial .integrity-fill[data-level='bad'] { stroke: var(--bad); }
+      #dial .car { fill: var(--ink); stroke-width: 2; }
+      #dial .car path { fill: var(--ink); }
+      /* Warning lights, as on a dashboard: lit (shown) while what they warn of holds. */
+      #dial .lamp { display: none; fill: none; stroke: var(--bad); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+      #dial .lamp.on { display: inline; }
+      #dial .lamp-count { fill: var(--bad); font-size: 12px; font-weight: 500; dominant-baseline: central; }
+      #prompt {
+        order: -1; align-self: center; display: none; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 12px;
+        background: rgb(255 255 255 / 0.62); backdrop-filter: blur(12px) saturate(1.3); -webkit-backdrop-filter: blur(12px) saturate(1.3);
       }
-      .speed small { font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; color: rgb(29 39 51 / 0.62); }
-      /* The handbrake light, as on a dashboard: on while the handbrake is on; cap-high on the baseline (its box cropped to the drawing). */
-      #handbrake { margin-left: auto; height: 1cap; width: calc(1cap * 17 / 15); color: var(--bad); display: none; }
-      #handbrake.on { display: block; }
-      .bar { margin-top: 7px; height: 6px; background: rgb(255 255 255 / 0.45); overflow: hidden; }
-      #integrity { height: 100%; width: 100%; background: var(--ok); transition: width 0.2s, background 0.2s; }
-      #integrity[data-level='warn'] { background: var(--warn); }
-      #integrity[data-level='bad'] { background: var(--bad); }
-      #status { order: -1; margin-bottom: 8px; padding: 5px 9px; background: rgb(255 255 255 / 0.62); border-left: 5px solid var(--bad); }
-      #status:empty { display: none; }
-      /* Dev: where the car is, on one line under the bar, running out to the left. */
+      #prompt.visible { display: flex; }
+      /* Dev: where the car is, on one line under the dial, running out to the left. */
       #where { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; user-select: text; }
       #autopilot {
         position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 8px;
@@ -102,7 +115,7 @@
        * opaque than the board and blurred behind, as there's more to read in them.
        */
       /* The controls cards' and the pause row's inks. */
-      .legend, #paused {
+      .legend, #paused, #prompt {
         --soft: rgb(29 39 51 / 0.62);
         --faint: rgb(29 39 51 / 0.46);
         --line: rgb(29 39 51 / 0.14);
@@ -121,7 +134,7 @@
       .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
       .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
-      .legend kbd, #paused kbd {
+      .legend kbd, #paused kbd, #prompt kbd {
         display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
         font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
         background: rgb(255 255 255 / 0.75); border: 1px solid var(--cap); border-bottom-width: 2px;
@@ -350,9 +363,8 @@
       </form>
       <div id="error" hidden></div>
       <div class="panel">
-        <div class="speed"><span id="speed">0</span><small>km/h</small><svg id="handbrake" viewBox="3.5 4.5 17 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-label="Handbrake on" role="img"><circle cx="12" cy="12" r="6.5"/><path d="M4.5 6.5a9.5 9.5 0 0 0 0 11M19.5 6.5a9.5 9.5 0 0 1 0 11M10.5 15.5v-7h2a2 2 0 0 1 0 4h-2"/></svg></div>
-        <div class="bar"><div id="integrity"></div></div>
-        <div id="status"></div>
+        <svg id="dial" aria-label="Speed and integrity"></svg>
+        <div id="prompt"><kbd>N</kbd>New car</div>
         <div id="where" hidden></div>
       </div>
     </div>
