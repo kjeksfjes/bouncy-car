@@ -40,7 +40,9 @@
         --scene-ink-faint: rgb(255 255 255 / 0.62); --scene-halo: rgb(14 18 24 / 0.45);
       }
       #hud.photo > :not(#error) { display: none; }
-      #hud.photo > #slow.visible.flash { display: block; }
+      /* Photo mode keeps only the slow-motion badge, for a moment after a change (see Hud.flashSlowMotion). */
+      #hud.photo > .panel { display: flex; }
+      #hud.photo .panel > :not(#modes), #hud.photo #autopilot, #hud.photo #slow:not(.flash) { display: none; }
       #hud.photo > #legend { display: block; }
       #hud.photo > #toast { display: block; }
       /*
@@ -82,22 +84,27 @@
       #prompt.visible { display: flex; }
       /* Dev: where the car is, on one line under the dial, running out to the left. */
       #where { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; user-select: text; }
-      #autopilot {
-        position: absolute; top: 16px; left: 16px; padding: 6px 12px; border-radius: 8px;
-        background: #2b7de9; color: #fff; font-weight: 800; letter-spacing: 0.08em; display: none;
+      /*
+       * Modes that are on (autopilot, slow motion), side by side over the dashboard (and over the
+       * new-car prompt): slate, as the player's row on the board (slate is what's on).
+       */
+      #modes { order: -2; display: flex; justify-content: center; gap: 5px; margin-bottom: 10px; }
+      #modes > div {
+        display: none; align-items: center; height: 27px; padding: 0 10px; background: rgb(var(--player)); color: #fff;
+        font: 500 14px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
       }
-      #autopilot.visible { display: block; }
-      #slow {
-        position: absolute; top: 56px; left: 16px; padding: 6px 12px; border-radius: 8px;
-        background: #6b3fd6; color: #fff; font-weight: 800; letter-spacing: 0.08em; display: none;
-      }
-      #slow.visible { display: block; }
+      #modes > .visible { display: flex; }
+      /*
+       * A passing notice, high in the middle: no box, but on the scene in its ink over a rule, as the
+       * pause heading but smaller (its left padding evens out the letter spacing after the last letter).
+       */
       #toast {
-        position: absolute; top: 30%; left: 50%; transform: translateX(-50%); padding: 10px 20px; border-radius: 10px;
-        background: rgba(20, 24, 30, 0.72); color: #fff; font-size: 22px; font-weight: 800; letter-spacing: 0.06em;
-        opacity: 0; transition: opacity 0.3s;
+        position: absolute; top: 26%; left: 50%; transform: translate(-50%, 6px); padding: 0 2px 5px calc(2px + 0.06em);
+        border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
+        font: 500 22px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
+        opacity: 0; transition: opacity 0.3s, transform 0.3s;
       }
-      #toast.visible { opacity: 1; }
+      #toast.visible { opacity: 1; transform: translate(-50%, 0); }
       /* The race order (see PositionBoard): the furthest down the mountain first, the player's row dark. */
       #positions { position: absolute; top: 32px; right: 34px; width: 200px; color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
       #positions h2 {
@@ -300,8 +307,6 @@
         </div>
         <footer><kbd>?</kbd> hide controls</footer>
       </div>
-      <div id="autopilot">AUTOPILOT</div>
-      <div id="slow"></div>
       <div id="toast"></div>
       <div id="ai-reason"></div>
       <div id="inspect"></div>
@@ -380,6 +385,10 @@
       </form>
       <div id="error" hidden></div>
       <div class="panel">
+        <div id="modes">
+          <div id="autopilot">Autopilot</div>
+          <div id="slow"></div>
+        </div>
         <svg id="dial" aria-label="Speed and integrity"></svg>
         <div id="prompt"><kbd>N</kbd>New car</div>
         <div id="where" hidden></div>
