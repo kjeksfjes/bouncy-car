@@ -49,6 +49,7 @@ import { StrikeFire } from './render/strikeFire';
 import { StormSparks } from './render/stormSparks';
 import { CarLabels } from './render/carLabels';
 import { PositionBoard, type Racer } from './positionBoard';
+import { Compass } from './compass';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -237,6 +238,8 @@ export class Game {
   private readonly carLabels: CarLabels;
   /** The race order of the cars about now. */
   private readonly positions: PositionBoard;
+  /** Which way is downhill and where the AI cars are, along the top (see Compass). */
+  private readonly compass: Compass;
   /** Turns the HUD's ink on the scene white over a dark backdrop (see InkProbe). */
   private readonly ink: InkProbe;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
@@ -300,11 +303,13 @@ export class Game {
     this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
     this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
+    this.compass = new Compass(document.getElementById('hud')!);
     const toast = document.getElementById('toast')!;
     this.ink = new InkProbe(this.stage.renderer, [
       { el: document.getElementById('dial')! },
       { el: document.querySelector('#paused h2')! },
       { el: document.querySelector('#positions h2')! },
+      { el: this.compass.el },
       // With no message (or before its first), where one will show: a band round its top middle.
       { el: toast, area: () => (toast.textContent ? toast.getBoundingClientRect() : new DOMRect(innerWidth / 2 - 150, innerHeight * 0.26, 300, 24)) },
     ]);
@@ -365,8 +370,8 @@ export class Game {
 
   /** The player's car and the named AI cars, for the position board. */
   private racers(): Racer[] {
-    const racers: Racer[] = [{ name: 'Player', paint: COUPE_70S.look.paint, player: true, down: -this.car.position.z }];
-    for (const { car, name, paint } of this.traffic.cars) if (name) racers.push({ name, paint, player: false, down: -car.position.z });
+    const racers: Racer[] = [{ name: 'Player', paint: COUPE_70S.look.paint, player: true, down: -this.car.position.z, x: this.car.position.x }];
+    for (const { car, name, paint } of this.traffic.cars) if (name) racers.push({ name, paint, player: false, down: -car.position.z, x: car.position.x });
     return racers;
   }
 
@@ -643,6 +648,7 @@ export class Game {
       this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);
       this.stage.expose(dt, this.groundHeight);
       this.updateCarLabels(dt);
+      this.compass.update(this.stage.camera, this.racers());
       this.section?.update(this.stage.camera);
       this.stage.render();
       this.ink.afterRender();
@@ -772,7 +778,9 @@ export class Game {
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     this.updateCarLabels(dt);
-    this.positions.update(this.racers());
+    const racers = this.racers();
+    this.positions.update(racers);
+    this.compass.update(this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere());
     // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
     // so the first crash doesn't stall on it.

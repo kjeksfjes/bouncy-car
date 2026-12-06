@@ -5,6 +5,13 @@ export interface Racer {
   player: boolean;
   /** How far down the mountain it is (m; the higher the further: downhill runs along −Z). */
   down: number;
+  /** Where it is across the slope (m, world x). */
+  x: number;
+}
+
+/** The race order: the furthest down the mountain first (a sorted copy). */
+export function raceOrder(racers: readonly Racer[]): Racer[] {
+  return [...racers].sort((a, b) => b.down - a.down);
 }
 
 /**
@@ -25,8 +32,8 @@ export class PositionBoard {
     hud.append(this.box);
   }
 
-  update(racers: Racer[]): void {
-    racers.sort((a, b) => b.down - a.down);
+  update(unordered: readonly Racer[]): void {
+    const racers = raceOrder(unordered);
     const key = racers.map((r) => `${r.name}|${r.paint}|${r.player}`).join('\n');
     if (key === this.shown) return;
     this.shown = key;
