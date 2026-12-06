@@ -27,7 +27,6 @@ import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
 import { DEFAULT_DESCENT_STYLE, DESCENT_CHOICES, type DescentStyle } from './world/descents';
 import { BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
-import { InkProbe } from './render/inkProbe';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
@@ -240,8 +239,6 @@ export class Game {
   private readonly positions: PositionBoard;
   /** Which way is downhill and where the AI cars are, along the top (see Compass). */
   private readonly compass: Compass;
-  /** Turns the HUD's ink on the scene white over a dark backdrop (see InkProbe). */
-  private readonly ink: InkProbe;
   /** A strike aimed at the car this frame: the s until its sparks get there (see StrikeFire.meetPoint). */
   private aimedMeet: number | undefined;
   /** The latest strike to the ground whose kind was rolled for (see StormLightning.near.strike). */
@@ -304,15 +301,6 @@ export class Game {
     this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
     this.compass = new Compass(document.getElementById('hud')!);
-    const toast = document.getElementById('toast')!;
-    this.ink = new InkProbe(this.stage.renderer, [
-      { el: document.getElementById('dial')! },
-      { el: document.querySelector('#paused h2')! },
-      { el: document.querySelector('#positions h2')! },
-      { el: this.compass.el },
-      // With no message (or before its first), where one will show: a band round its top middle.
-      { el: toast, area: () => (toast.textContent ? toast.getBoundingClientRect() : new DOMRect(innerWidth / 2 - 150, innerHeight * 0.26, 300, 24)) },
-    ]);
     // Both cameras orbit with the mouse; only the active one takes the input.
     this.pointer.attach(this.stage.renderer.domElement);
     if (this.devMode) this.restoreDev();
@@ -651,7 +639,6 @@ export class Game {
       this.compass.update(dt, this.stage.camera, this.racers());
       this.section?.update(this.stage.camera);
       this.stage.render();
-      this.ink.afterRender();
       this.section?.restore(this.stage.camera);
       return;
     }
@@ -777,6 +764,7 @@ export class Game {
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
+    this.hud.followStorm(this.sandstorm.tint);
     this.updateCarLabels(dt);
     const racers = this.racers();
     this.positions.update(racers);
@@ -793,7 +781,6 @@ export class Game {
     this.stage.expose(dt, this.groundHeight);
     this.section?.update(this.stage.camera);
     this.stage.render();
-    this.ink.afterRender();
     this.section?.restore(this.stage.camera);
   }
 
