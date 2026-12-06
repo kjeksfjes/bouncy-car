@@ -152,8 +152,9 @@
         background: rgb(14 18 24 / 0.68); color: #fff; font: 600 14px/1.25 Barlow, system-ui, sans-serif; letter-spacing: 0.02em;
         transition: transform 0.25s ease-out, opacity 0.25s ease-out;
       }
+      /* Dev: the inspection view's legend, bottom middle (the dev card takes the left side). */
       #inspect {
-        position: absolute; left: 16px; bottom: 16px; padding: 10px 12px; border-radius: 10px;
+        position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); padding: 10px 12px; border-radius: 10px;
         background: var(--panel); font-size: 12px; display: none; z-index: 1;
       }
       #inspect.visible { display: block; }
@@ -194,8 +195,6 @@
       .legend footer { margin-top: 10px; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
       .legend footer kbd { margin: 0 5px; }
       .legend footer kbd:first-child { margin-left: 0; }
-      #dev-legend { left: auto; right: 16px; bottom: auto; top: 50%; transform: translateY(calc(-50% + 6px)); }
-      #dev-legend.visible { transform: translateY(-50%); }
       /*
        * Paused (not in photo mode), top middle under the compass (which ends at 84px): the word and
        * its icon on the scene over a rule, as the position board's heading but larger, and what you
