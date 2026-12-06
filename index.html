@@ -21,7 +21,24 @@
       #app canvas { display: block; }
       #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; }
 
-      #hud { position: fixed; inset: 0; pointer-events: none; }
+      /*
+       * The ink of what stands on the scene itself (the dial, the board's and the pause's headings):
+       * dark with a light halo on snow, white with a dark halo below it (see Hud.setLightInk),
+       * easing over between them.
+       */
+      @property --scene-ink { syntax: '<color>'; inherits: true; initial-value: #1d2733; }
+      @property --scene-ink-strong { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.85); }
+      @property --scene-ink-soft { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.62); }
+      @property --scene-ink-faint { syntax: '<color>'; inherits: true; initial-value: rgb(29 39 51 / 0.45); }
+      @property --scene-halo { syntax: '<color>'; inherits: true; initial-value: rgb(255 255 255 / 0.7); }
+      #hud {
+        position: fixed; inset: 0; pointer-events: none;
+        transition: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s, --scene-halo 1s;
+      }
+      #hud.light-ink {
+        --scene-ink: #fff; --scene-ink-strong: rgb(255 255 255 / 0.92); --scene-ink-soft: rgb(255 255 255 / 0.82);
+        --scene-ink-faint: rgb(255 255 255 / 0.62); --scene-halo: rgb(14 18 24 / 0.45);
+      }
       #hud.photo > :not(#error) { display: none; }
       #hud.photo > #slow.visible.flash { display: block; }
       #hud.photo > #legend { display: block; }
@@ -40,20 +57,20 @@
       #dial path, #dial line { fill: none; }
       #dial .track { stroke: rgb(255 255 255 / 0.6); }
       #dial .over-top { stroke: var(--bad); }
-      #dial .tick { stroke: rgb(29 39 51 / 0.45); stroke-width: 1; }
-      #dial .tick.major { stroke: rgb(29 39 51 / 0.85); stroke-width: 1.5; }
-      /* Ink on the scene gets a light halo (a casing for the needle), so it reads on dark ground too. */
-      #dial :is(.number, .digits, .unit, .car) { paint-order: stroke; stroke: rgb(255 255 255 / 0.7); stroke-linejoin: round; }
-      #dial .number { fill: var(--ink); font-size: 12px; font-weight: 500; text-anchor: middle; dominant-baseline: central; stroke-width: 2.5px; }
-      #dial .needle .casing { stroke: rgb(255 255 255 / 0.7); stroke-width: 5; }
-      #dial .needle .hand { stroke: var(--ink); stroke-width: 2.5; }
-      #dial .digits { fill: var(--ink); font-size: 30px; font-weight: 500; text-anchor: middle; font-variant-numeric: tabular-nums; stroke-width: 3px; }
-      #dial .unit { fill: rgb(29 39 51 / 0.62); font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; text-anchor: middle; stroke-width: 2.5px; }
+      #dial .tick { stroke: var(--scene-ink-faint); stroke-width: 1; }
+      #dial .tick.major { stroke: var(--scene-ink-strong); stroke-width: 1.5; }
+      /* Ink on the scene gets a halo (a casing for the needle), so it reads on any ground. */
+      #dial :is(.number, .digits, .unit, .car) { paint-order: stroke; stroke: var(--scene-halo); stroke-linejoin: round; }
+      #dial .number { fill: var(--scene-ink); font-size: 12px; font-weight: 500; text-anchor: middle; dominant-baseline: central; stroke-width: 2.5px; }
+      #dial .needle .casing { stroke: var(--scene-halo); stroke-width: 5; }
+      #dial .needle .hand { stroke: var(--scene-ink); stroke-width: 2.5; }
+      #dial .digits { fill: var(--scene-ink); font-size: 30px; font-weight: 500; text-anchor: middle; font-variant-numeric: tabular-nums; stroke-width: 3px; }
+      #dial .unit { fill: var(--scene-ink-soft); font-size: 11px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; text-anchor: middle; stroke-width: 2.5px; }
       #dial .integrity-fill { stroke: var(--ok); stroke-dasharray: 1 2; transition: stroke-dasharray 0.2s, stroke 0.2s; }
       #dial .integrity-fill[data-level='warn'] { stroke: var(--warn); }
       #dial .integrity-fill[data-level='bad'] { stroke: var(--bad); }
-      #dial .car { fill: var(--ink); stroke-width: 2; }
-      #dial .car path { fill: var(--ink); }
+      #dial .car { fill: var(--scene-ink); stroke-width: 2; }
+      #dial .car path { fill: var(--scene-ink); }
       /* Warning lights, as on a dashboard: lit (shown) while what they warn of holds. */
       #dial .lamp { display: none; fill: none; stroke: var(--bad); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       #dial .lamp.on { display: inline; }
@@ -84,7 +101,7 @@
       /* The race order (see PositionBoard): the furthest down the mountain first, the player's row dark. */
       #positions { position: absolute; top: 32px; right: 34px; width: 200px; color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
       #positions h2 {
-        margin: 0 0 5px; padding-bottom: 4px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
+        margin: 0 0 5px; padding-bottom: 4px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
         font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
       #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
@@ -155,7 +172,7 @@
       }
       #paused.visible { opacity: 1; transform: translate(-50%, 0); }
       #paused h2 {
-        margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid rgb(29 39 51 / 0.85);
+        margin: 0 0 6px; padding-bottom: 5px; border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--scene-halo);
         font: 500 34px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
       /* The icon stands on the baseline, as tall as the capitals (its box is cropped to the circle). */

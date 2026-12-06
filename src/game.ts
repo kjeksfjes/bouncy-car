@@ -26,7 +26,7 @@ import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
 import { DEFAULT_DESCENT_STYLE, DESCENT_CHOICES, type DescentStyle } from './world/descents';
-import { BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
+import { BIOME, BIOMES, SNOW_KIND_NAMES, SNOW_WIND_HEADING, dominantSnow } from './world/biome';
 import type { TerrainPreset } from './world/features';
 import { INSPECT_LEGENDS, INSPECT_MODES, type InspectMode } from './world/inspect';
 import { LOAD_RADIUS, Terrain, type StreamCenter } from './world/terrain';
@@ -63,6 +63,9 @@ const SLOW_RAMP = 10;
  * so the change can't be seen happening; and ramps it in over `ramp` m. Shift+B looks up to
  * `searchRange` m downhill for where the next biome starts.
  */
+/** From here down (m, the thaw's middle, where the snow gives way) the HUD's ink on the scene is white (see Hud.setLightInk). */
+const LIGHT_INK_FROM = (BIOME.thawStart + BIOME.thawEnd) / 2;
+
 /** How quickly the sky and fog follow the biome's warmth (1/s): a few seconds. */
 const WARMTH_EASE = 0.8;
 const BIOME_JUMP = { ahead: 1010, ramp: 400, searchRange: 20_000 };
@@ -759,6 +762,7 @@ export class Game {
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
+    this.hud.setLightInk(this.field.biome.distance(this.car.position.z) >= LIGHT_INK_FROM);
     this.updateCarLabels(dt);
     this.positions.update(this.racers());
     if (this.devMode) this.hud.setWhere(this.describeWhere());
