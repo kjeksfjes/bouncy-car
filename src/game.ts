@@ -648,7 +648,7 @@ export class Game {
       this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);
       this.stage.expose(dt, this.groundHeight);
       this.updateCarLabels(dt);
-      this.compass.update(this.stage.camera, this.racers());
+      this.compass.update(dt, this.stage.camera, this.racers());
       this.section?.update(this.stage.camera);
       this.stage.render();
       this.ink.afterRender();
@@ -780,7 +780,7 @@ export class Game {
     this.updateCarLabels(dt);
     const racers = this.racers();
     this.positions.update(racers);
-    this.compass.update(this.stage.camera, racers);
+    this.compass.update(dt, this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere());
     // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
     // so the first crash doesn't stall on it.

@@ -121,9 +121,9 @@
       #positions i { width: 5px; height: 20px; margin: 0 6px 0 0; flex: none; }
       /*
        * The compass (see Compass), top middle on the board's top line: a scale of bearings on a rule
-       * that fades out at its ends, DOWN and UP on it, a caret under the middle for where the camera
-       * looks, and each AI car's paint and board place under the rule. A car (or DOWN) off the scale
-       * waits at its end, dimmed (DOWN as an arrow the way to turn).
+       * that fades out at its ends, the compass points on it (south is downhill), a caret under the
+       * middle for where the camera looks, and each AI car as a bar of its paint under the rule. Cars
+       * off the scale stack up at its nearer end (see Compass).
        */
       #compass { position: absolute; top: 32px; left: 50%; height: 52px; transform: translateX(-50%); font: 500 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
       #compass .scale {
@@ -132,27 +132,18 @@
       }
       #compass .track { position: absolute; left: 50%; top: 0; bottom: 0; }
       #compass .tick { position: absolute; bottom: 0; width: 1px; height: 6px; transform: translateX(-50%); background: var(--scene-ink-faint); box-shadow: 0 0 3px var(--heading-halo); }
-      #compass .tick.major, #compass .tick.up { height: 10px; background: var(--scene-ink-strong); }
-      #compass .tick.down { width: 2px; height: 14px; background: var(--scene-ink); }
-      #compass :is(.label, .down-edge) {
-        position: absolute; top: 0; color: var(--scene-ink); text-shadow: 0 0 3px var(--heading-halo);
-        letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+      #compass .tick.major { height: 10px; background: var(--scene-ink-strong); }
+      #compass .tick.main { height: 12px; background: var(--scene-ink); }
+      #compass .label {
+        position: absolute; top: 4px; transform: translateX(-50%); color: var(--scene-ink-soft); text-shadow: 0 0 3px var(--heading-halo);
+        font-size: 11px; letter-spacing: 0.04em; white-space: nowrap;
       }
-      #compass .label { transform: translateX(-50%); }
-      #compass .label.up { color: var(--scene-ink-soft); }
-      #compass .down-edge { opacity: 0.6; }
-      #compass .down-edge[data-side='left'] { left: 0; }
-      #compass .down-edge[data-side='left']::before { content: '‹ '; }
-      #compass .down-edge[data-side='right'] { right: 0; }
-      #compass .down-edge[data-side='right']::after { content: ' ›'; }
+      #compass .label.main { top: 0; color: var(--scene-ink); font-size: 14px; }
       #compass .centre {
         position: absolute; left: 50%; top: 32px; margin-left: -4px;
         border: 4px solid transparent; border-top: 0; border-bottom: 5px solid var(--scene-ink);
       }
-      #compass .car { position: absolute; left: 50%; top: 40px; display: flex; align-items: center; gap: 3px; margin-left: -2.5px; }
-      #compass .car i { width: 5px; height: 14px; box-shadow: 0 0 0 1px var(--scene-halo); }
-      #compass .car b { color: var(--scene-ink); font-weight: 500; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px var(--heading-halo); }
-      #compass .car.edge { opacity: 0.45; }
+      #compass .car { position: absolute; left: 50%; top: 40px; width: 5px; height: 14px; margin-left: -2.5px; box-shadow: 0 0 0 1px var(--scene-halo); }
       /* Dev: the autopilot's reasons as a ticker by the car (placed and filled by AiDebugView). */
       #ai-reason { position: absolute; left: 0; top: 0; pointer-events: none; display: none; }
       #ai-reason.visible { display: block; }
@@ -206,12 +197,12 @@
       #dev-legend { left: auto; right: 16px; bottom: auto; top: 50%; transform: translateY(calc(-50% + 6px)); }
       #dev-legend.visible { transform: translateY(-50%); }
       /*
-       * Paused (not in photo mode), top middle: the word and its icon on the scene over a rule, as
-       * the position board's heading but larger, and what you can do now below it in a box of the
-       * controls cards' glass, each led by its key or move.
+       * Paused (not in photo mode), top middle under the compass (which ends at 84px): the word and
+       * its icon on the scene over a rule, as the position board's heading but larger, and what you
+       * can do now below it in a box of the controls cards' glass, each led by its key or move.
        */
       #paused {
-        position: absolute; top: 64px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
+        position: absolute; top: 108px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
         color: var(--ink); font: 400 15px/1 'Barlow Semi Condensed', system-ui, sans-serif; white-space: nowrap;
       }
       #paused.visible { opacity: 1; transform: translate(-50%, 0); }
@@ -265,7 +256,7 @@
       .legend .feature.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; }
       .legend .feature.keys > kbd { justify-self: center; }
       /* Dev: the Go to form, top middle. */
-      #goto { left: 50%; bottom: auto; top: 72px; transform: translateX(-50%); opacity: 1; pointer-events: auto; z-index: 2; }
+      #goto { left: 50%; bottom: auto; top: 108px; transform: translateX(-50%); opacity: 1; pointer-events: auto; z-index: 2; }
       #goto[hidden] { display: none; }
       #goto label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
       #goto input {

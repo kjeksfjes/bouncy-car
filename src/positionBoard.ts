@@ -10,7 +10,7 @@ export interface Racer {
 }
 
 /** The race order: the furthest down the mountain first (a sorted copy). */
-export function raceOrder(racers: readonly Racer[]): Racer[] {
+function raceOrder(racers: readonly Racer[]): Racer[] {
   return [...racers].sort((a, b) => b.down - a.down);
 }
 
