@@ -41,10 +41,11 @@ const LAMPS = {
     draw: '<circle cx="12" cy="12" r="6.5"/><path d="M4.5 6.5a9.5 9.5 0 0 0 0 11M19.5 6.5a9.5 9.5 0 0 1 0 11M10.5 15.5v-7h2a2 2 0 0 1 0 4h-2"/>',
   },
   engine: {
-    viewBox: [1, 5, 22, 14],
+    viewBox: [1.5, 2.5, 22, 13],
     label: 'Engine dead',
-    // An engine block from the side, as a dashboard's engine light: the block, its cap on top, a stub out to the left.
-    draw: '<path d="M5 10h3V8h6v2h3l2 2h2v5h-2l-2 1H8l-3-3zM9 8V6h4v2M2 12v4M2 14h3"/>',
+    // The engine light (after ISO 7000's engine symbol): a block with its lower front cut off, an oil
+    // cap on a stem on top, an intake stub with a flange to the left, a fan to the right.
+    draw: '<path d="M7 6h8.5l1.5 1.5h2v4h-2l-2 2.5H9l-2-2.5z"/><path d="M9.5 3.5h5M12 3.5V6M7 9.5H4M3.5 7.5v4M19 9.5h2M21.5 6.5v6"/>',
   },
   wheel: {
     viewBox: [3.5, 3.5, 17, 17],
