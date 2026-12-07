@@ -692,6 +692,7 @@ export class Game {
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
+      if (this.devMode) this.traceSteps();
       this.boulders.afterStep();
       this.cacti.afterStep();
       this.deadTrees.afterStep();
@@ -815,6 +816,14 @@ export class Game {
     this.traceClock.t += gt;
     if (!this.ai.trace) this.ai.trace = new AiTrace(this.traceClock);
     for (const { driver } of this.traffic.cars) if (!driver.trace) driver.trace = new AiTrace(this.traceClock);
+  }
+
+  /** Dev: hands each traced car's state after this physics step to its trace (see AiTrace.afterStep). */
+  private traceSteps(): void {
+    // This step's game time: the frame's, less what's still to step.
+    const t = this.traceClock.t - this.accumulator + PHYSICS_STEP;
+    this.ai.trace?.afterStep(this.car.stepSample(), t);
+    for (const { driver, car } of this.traffic.cars) driver.trace?.afterStep(car.stepSample(), t);
   }
 
   /**

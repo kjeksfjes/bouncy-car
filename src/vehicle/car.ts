@@ -19,6 +19,7 @@ import { HingedPanels, createPanelBody } from './panels';
 import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
 import { crackTexture } from '../render/crackTexture';
+import type { StepSample, Touch } from './aiTrace';
 
 /** The headlamps' own glow while on (see the headlight material in carModel); off, none. */
 const HEADLIGHT_ON = 0.7;
@@ -1690,6 +1691,29 @@ export class Car {
 
   get position(): THREE.Vector3 {
     return this.model.root.position;
+  }
+
+  /**
+   * Dev (see AiTrace.afterStep): the body as the last physics step left it: where it is, its level
+   * velocity, how fast it turns, and what it touches, with which box and how deep.
+   */
+  stepSample(): StepSample {
+    this.assertLive();
+    const p = this.body.translation();
+    const v = this.body.linvel();
+    _fwd.set(0, 0, -1).applyQuaternion(this.currQuat);
+    const touching: Touch[] = [];
+    for (const own of this.colliders.values()) {
+      const part = own === this.cabinCollider ? 'cabin' : own === this.groundCollider ? 'ground' : 'lower';
+      this.world.contactPairsWith(own, (other) => {
+        let deepest = Infinity;
+        this.world.contactPair(own, other, (m) => {
+          for (let k = 0; k < m.numContacts(); k++) deepest = Math.min(deepest, m.contactDist(k));
+        });
+        if (deepest <= CONTACT_TOUCH_DIST) touching.push({ surface: surfaceOf(other), part, depth: Math.max(0, -deepest) });
+      });
+    }
+    return { x: p.x, z: p.z, vx: v.x, vz: v.z, fwd: v.x * _fwd.x + v.z * _fwd.z, yawRate: this.body.angvel().y, touching };
   }
 
   get velocity(): THREE.Vector3 {

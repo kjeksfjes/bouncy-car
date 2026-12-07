@@ -614,6 +614,7 @@ export class AiDriver {
   /** @param others the other cars (the player's included) */
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
     const decision = this.decide(dt, car, others);
+    if (this.trace && (decision.reset || decision.newCar)) this.trace.forgetStep();
     if (this.trace && (this.trace.driveDue() || decision.reset || decision.newCar)) this.traceDrive(this.trace, car, decision);
     return decision;
   }
