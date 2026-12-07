@@ -23,6 +23,9 @@ import type { PathPoint } from '../vehicle/woodsPath';
  *   the older (`tickerFade`, one per line shown). How fast is the stylesheet's transition on
  *   #ai-reason's lines. A reason has to hold for `tickerHold` s to get a line, so a flicker doesn't
  *   flood it.
+ * - Where the car has been: a `trail` strip `trailWidth` m wide, a point each `trailSpacing` m
+ *   while the view is on, the last `trailLength` m of it; a jump of more than `trailBreak` m (a
+ *   reset, a new car) breaks it rather than drawing across. It stays (hidden) while the view is off.
  * Everything sits `lift` m over the ground and is sampled every `step` m along a strip.
  */
 const LOOK = {
@@ -55,7 +58,16 @@ const LOOK = {
   step: 2,
   opacity: 0.85,
   maxSquares: 9000,
+  trail: 0x22d3ee,
+  trailWidth: 0.6,
+  trailSpacing: 1.5,
+  trailLength: 1500,
+  trailBreak: 20,
 };
+
+/** The trail's most segments, and the floats a segment (two triangles) takes. */
+const TRAIL_SEGMENTS = Math.ceil(LOOK.trailLength / LOOK.trailSpacing);
+const SEGMENT_FLOATS = 18;
 
 /** Strips and squares over the ground showing what the autopilot weighs (see AiDebug). */
 export class AiDebugView {
@@ -77,6 +89,11 @@ export class AiDebugView {
   private readonly corner = new THREE.Vector3();
   private readonly positions: number[] = [];
   private readonly colours: number[] = [];
+  /** Where the car has been (see LOOK.trail): its segments, and the last point (null after a break). */
+  private readonly trail: THREE.Mesh;
+  private readonly trailFloats = new Float32Array(TRAIL_SEGMENTS * SEGMENT_FLOATS);
+  private trailCount = 0;
+  private trailLast: THREE.Vector3 | null = null;
 
   constructor(
     scene: THREE.Scene,
@@ -97,8 +114,17 @@ export class AiDebugView {
     };
     this.free = squares(LOOK.free);
     this.wall = squares(LOOK.wall);
-    this.strips.visible = this.free.visible = this.wall.visible = false;
-    scene.add(this.free, this.wall, this.strips);
+    const trail = new THREE.BufferGeometry();
+    trail.setAttribute('position', new THREE.BufferAttribute(this.trailFloats, 3).setUsage(THREE.DynamicDrawUsage));
+    trail.setDrawRange(0, 0);
+    this.trail = new THREE.Mesh(
+      trail,
+      new THREE.MeshBasicMaterial({ color: LOOK.trail, transparent: true, opacity: LOOK.opacity, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    this.trail.frustumCulled = false;
+    this.trail.renderOrder = 9;
+    this.strips.visible = this.free.visible = this.wall.visible = this.trail.visible = false;
+    scene.add(this.trail, this.free, this.wall, this.strips);
   }
 
   /**
@@ -107,8 +133,9 @@ export class AiDebugView {
    * all and empties the ticker.
    */
   update(debug: AiDebug | null, path: readonly PathPoint[] | null, car: THREE.Object3D, camera: THREE.Camera, fromAbove: boolean): void {
-    this.strips.visible = this.free.visible = this.wall.visible = debug !== null;
+    this.strips.visible = this.free.visible = this.wall.visible = this.trail.visible = debug !== null;
     this.tag.classList.toggle('visible', debug !== null);
+    if (debug) this.extendTrail(car.position.x, car.position.z);
     if (!debug) {
       if (this.lines.length) this.tag.replaceChildren();
       this.lines.length = 0;
@@ -169,6 +196,42 @@ export class AiDebugView {
       }
       this.free.instanceMatrix.needsUpdate = this.wall.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /** Adds the car's spot (x, z) to the trail once it's LOOK.trailSpacing m on from the last (see LOOK.trail). */
+  private extendTrail(x: number, z: number): void {
+    const L = LOOK;
+    const last = this.trailLast;
+    const gap = last ? Math.hypot(x - last.x, z - last.z) : Infinity;
+    if (last && gap < L.trailSpacing) return;
+    const y = this.heightAt(x, z) + L.lift;
+    if (!last || gap > L.trailBreak) {
+      this.trailLast = new THREE.Vector3(x, y, z);
+      return;
+    }
+    // Full: the oldest tenth goes.
+    const f = this.trailFloats;
+    if (this.trailCount === TRAIL_SEGMENTS) {
+      const drop = Math.ceil(TRAIL_SEGMENTS / 10);
+      f.copyWithin(0, drop * SEGMENT_FLOATS);
+      this.trailCount -= drop;
+    }
+    const nx = (-(z - last.z) / gap) * L.trailWidth * 0.5;
+    const nz = ((x - last.x) / gap) * L.trailWidth * 0.5;
+    const quad = [
+      last.x - nx, last.y, last.z - nz,
+      last.x + nx, last.y, last.z + nz,
+      x + nx, y, z + nz,
+      last.x - nx, last.y, last.z - nz,
+      x + nx, y, z + nz,
+      x - nx, y, z - nz,
+    ];
+    f.set(quad, this.trailCount * SEGMENT_FLOATS);
+    this.trailCount++;
+    const geometry = this.trail.geometry;
+    geometry.setDrawRange(0, this.trailCount * 6);
+    geometry.getAttribute('position').needsUpdate = true;
+    last.set(x, y, z);
   }
 
   /** Adds a ring `radius` m round (x, z), its band `width` m wide. */

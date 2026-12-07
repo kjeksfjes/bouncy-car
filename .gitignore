@@ -4,6 +4,9 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# Dev: what the AI cars did, saved with Shift+S (see vite.config.ts)
+ai-logs/
 .DS_Store
 
 # Beads issue tracking stays local, with the lock files bd keeps beside it

@@ -6,6 +6,7 @@ import type { TerrainField } from '../world/terrainField';
 import type { Car, CarInput } from './car';
 import { circleBlocked, FOOTPRINT } from './clearPose';
 import { WoodsPlanner, WOODS, type PathPoint } from './woodsPath';
+import { r2, TRACE, type AiTrace, type RouteCandidate } from './aiTrace';
 
 /**
  * Tuning for the AI driver. Yaw is measured from straight downhill (−Z),
@@ -493,6 +494,13 @@ const _n = new THREE.Vector3();
 export class AiDriver {
   /** Set it to have the driver report what it weighs (see AiDebug); null, the default, costs nothing. */
   debug: AiDebug | null = null;
+  /** Dev: set to keep a record of what it did and weighed (see AiTrace). */
+  trace: AiTrace | null = null;
+  /** What it's doing (the debug view's ticker line), kept up to date for the trace too. */
+  private doing = '';
+  /** The heading it last steered for, and the speed it was after (for the trace). */
+  private chosenYaw = 0;
+  private targetSpeed = 0;
   /** The long-range route's yaw, when it was last planned, and how far along it the first hazard is (m). */
   private routeYaw = 0;
   /** Starts at a random point of its period, so the cars don't all plan in the same frame. */
@@ -597,6 +605,40 @@ export class AiDriver {
 
   /** @param others the other cars (the player's included) */
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
+    const decision = this.decide(dt, car, others);
+    if (this.trace && (this.trace.driveDue() || decision.reset || decision.newCar)) this.traceDrive(this.trace, car, decision);
+    return decision;
+  }
+
+  /** Dev: a drive record of the car and what it just decided (see AiTrace). */
+  private traceDrive(trace: AiTrace, car: Car, decision: AiDecision): void {
+    const p = car.position;
+    const v = car.velocity;
+    _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
+    const { throttle, brake, steer } = decision.input;
+    trace.push({
+      t: trace.now,
+      kind: 'drive',
+      x: r2(p.x),
+      y: r2(p.y),
+      z: r2(p.z),
+      speed: r2(Math.hypot(v.x, v.z)),
+      facing: r2(Math.atan2(-_fwd.x, -_fwd.z)),
+      steerFor: r2(this.chosenYaw),
+      route: r2(this.routeYaw),
+      target: r2(this.targetSpeed),
+      throttle: r2(throttle),
+      brake: r2(brake),
+      steer: r2(steer),
+      doing: this.doing,
+      forest: this.forest,
+      integrity: r2(car.integrity),
+      ...(decision.reset ? { reset: true } : {}),
+      ...(decision.newCar ? { newCar: true } : {}),
+    });
+  }
+
+  private decide(dt: number, car: Car, others: readonly Car[]): AiDecision {
     this.time += dt;
     this.tabooLeft = Math.max(0, this.tabooLeft - dt);
     this.escape = Math.max(0, this.escape - dt);
@@ -640,8 +682,9 @@ export class AiDriver {
       this.madeProgress(pos);
       this.tipped = 0;
       const airUp = this.landing(pos, car.velocity) ?? undefined;
+      this.doing = airUp ? 'in the air: lining up to land' : 'in the air: levelling';
       if (this.debug) {
-        this.debug.reason = airUp ? 'in the air: lining up to land' : 'in the air: levelling';
+        this.debug.reason = this.doing;
         this.debug.fan.length = 0;
       }
       return { input: { ...idle, brake: 1, airUp }, reset: false };
@@ -679,6 +722,10 @@ export class AiDriver {
         }
         if (this.path) this.hazardAt = Infinity;
         else this.seekOpen(pos);
+        if (this.trace) {
+          const path = this.path && this.path.filter((_, i) => i % TRACE.pathEvery === 0).map((q): [number, number] => [r2(q.x), r2(q.z)]);
+          this.trace.push({ t: this.trace.now, kind: 'woods', x: r2(pos.x), z: r2(pos.z), path, openYaw: this.path ? null : r2(this.routeYaw) });
+        }
       } else {
         this.path = null;
         this.pickCairn(pos);
@@ -700,6 +747,7 @@ export class AiDriver {
     }
     if ((behind || pinned) && this.turnWait <= 0) {
       this.turnWait = this.A.pathTurnEvery;
+      this.trace?.event(behind ? 'way out lies behind: backing and turning to face it' : 'nose against a trunk: backing and turning to its way out', pos);
       this.routeYaw = way.yaw;
       const plan = this.planEscape(car, pos, carYaw, this.A.maxBack, this.A.exitPath);
       if (plan) {
@@ -755,10 +803,10 @@ export class AiDriver {
         bestTreeDist = treeDist;
       }
     }
+    this.doing = this.escape > 0 ? 'escaping, any way it can' : way ? 'path out of the woods' : forest ? 'to open ground' : this.routeReason;
     if (debug) {
       debug.chosen = bestYaw;
       debug.route = this.routeYaw;
-      debug.reason = this.escape > 0 ? 'escaping, any way it can' : way ? 'path out of the woods' : forest ? 'to open ground' : this.routeReason;
       debug.cairn = this.cairn && { x: this.cairn.x, z: this.cairn.z };
       debug.company.length = 0;
       for (const other of others) {
@@ -802,8 +850,9 @@ export class AiDriver {
       if (this.jTurning > this.A.jTurnMax) this.jTurnAgain = this.time + this.A.jTurnWait;
       // Backing, the steering turns it the other way.
       Object.assign(input, { throttle: 0, brake: 1, steer: -Math.sign(error) });
-      if (debug) debug.reason = 'turned round: reversing round';
+      this.doing = 'turned round: reversing round';
     } else this.jTurning = 0;
+    if (backedUp) this.trace?.event('reversing round would get nowhere: turning forward', pos);
     // Up on one side's wheels: steer toward the side still down and lift off, to drop back on all four.
     const side = car.onOneSide;
     this.tipped = side !== 0 ? this.tipped + dt : 0;
@@ -812,11 +861,14 @@ export class AiDriver {
       input.steer = -side;
       input.throttle = 0;
     }
+    if (tipping) this.doing += ' · on two wheels: steering into it';
+    const held = !forest && limit.why !== null && limit.speed < cruise;
+    if (held) this.doing += ` · ${input.brake > 0 ? 'braking' : 'slow'} for ${limit.why}`;
+    this.chosenYaw = bestYaw;
+    this.targetSpeed = target;
     if (debug) {
-      if (tipping) debug.reason += ' · on two wheels: steering into it';
-      const held = !forest && limit.why !== null && limit.speed < cruise;
+      debug.reason = this.doing;
       debug.limit = held ? { x: pos.x - Math.sin(bestYaw) * limit.at, z: pos.z - Math.cos(bestYaw) * limit.at, speed: limit.there, why: limit.why! } : null;
-      if (held) debug.reason += ` · ${input.brake > 0 ? 'braking' : 'slow'} for ${limit.why}`;
     }
 
     // Stuck: pushing without getting anywhere.
@@ -842,6 +894,7 @@ export class AiDriver {
     this.tabooYaw = yaw;
     this.tabooWidth = this.A.tabooWidth + this.A.tabooGrowth * (this.attempts - 1);
     this.tabooLeft = this.A.tabooTime;
+    this.trace?.event(`stuck (attempt ${this.attempts})`, pos);
     if (this.attempts >= 4) return this.giveUp(pos, input);
     // A cairn it keeps getting stuck going for isn't worth it.
     if (this.attempts >= 2) this.cairn = null;
@@ -861,6 +914,7 @@ export class AiDriver {
     this.manoeuvre = null;
     const to = { x: pos.x, z: pos.z, yaw: this.openestYaw(pos) };
     this.routeYaw = to.yaw;
+    this.trace?.event('gave up: back on its wheels where it is, facing the most open way', pos);
     return { input, reset: true, resetTo: to };
   }
 
@@ -875,8 +929,9 @@ export class AiDriver {
     const m = this.manoeuvre!;
     const A = this.A;
     m.time += dt;
+    this.doing = m.phase === 'back' ? 'getting loose: backing' : 'getting loose: driving out';
     if (this.debug) {
-      this.debug.reason = m.phase === 'back' ? 'getting loose: backing' : 'getting loose: driving out';
+      this.debug.reason = this.doing;
       this.debug.fan.length = 0;
     }
     const idle: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
@@ -1124,13 +1179,17 @@ export class AiDriver {
     yaws.push(this.routeYaw);
     if (cairn) yaws.push(cairnYaw);
     const parts: PathParts[] = [];
+    const weighed: RouteCandidate[] | null = this.trace ? [] : null;
+    const was = this.routeYaw;
     for (let i = 0; i < yaws.length; i++) {
       const yaw = yaws[i];
       const { cost: path, hazard, parts: through } = this.pathCost(pos, yaw, Math.min(A.routeRange, cairnDist));
       parts.push(through);
-      let cost = path + this.tabooCost(yaw);
-      cost += Math.abs(yaw) * A.costRouteOff * (cairn ? A.cairnDownhill : 1);
-      if (cairn) cost += Math.abs(wrapAngle(yaw - cairnYaw)) * A.costCairn;
+      const taboo = this.tabooCost(yaw);
+      const off = Math.abs(yaw) * A.costRouteOff * (cairn ? A.cairnDownhill : 1);
+      const toCairn = cairn ? Math.abs(wrapAngle(yaw - cairnYaw)) * A.costCairn : 0;
+      const cost = path + taboo + off + toCairn;
+      weighed?.push({ yaw: r2(yaw), total: r2(cost), off: r2(off), trees: r2(through.trees), rock: r2(through.rock), tilt: r2(through.tilt), taboo: r2(taboo), cairn: r2(toCairn) });
       if (i === A.routeCandidates) {
         currentCost = cost;
         currentHazard = hazard;
@@ -1145,7 +1204,8 @@ export class AiDriver {
       this.routeYaw = best;
       this.hazardAt = bestHazard;
     } else this.hazardAt = currentHazard;
-    if (this.debug) this.routeReason = this.reasonFor(yaws, parts);
+    if (this.debug || this.trace) this.routeReason = this.reasonFor(yaws, parts);
+    if (this.trace && weighed) this.trace.push({ t: this.trace.now, kind: 'route', x: r2(pos.x), z: r2(pos.z), was: r2(was), chosen: r2(this.routeYaw), reason: this.routeReason, candidates: weighed });
   }
 
   /**

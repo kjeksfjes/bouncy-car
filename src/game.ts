@@ -53,6 +53,7 @@ import { SplitTimer } from './splitTimer';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
+import { AiTrace, TRACE, type TraceClock } from './vehicle/aiTrace';
 
 const CAMERA_MODES = ['orbit', 'heli'] as const;
 /** Slow-motion speeds (game time per real time) and their HUD labels; it starts at ¼. */
@@ -278,6 +279,8 @@ export class Game {
   /** The autopilot has asked for a new car (see drive). */
   private autopilotWantsCar = false;
   private showAiDebug = false;
+  /** Dev: game time for the AI cars' traces (see AiTrace), and Shift+S saves them (see saveAiLog). */
+  private readonly traceClock: TraceClock = { t: 0 };
   private accumulator = 0;
   private lastTime = 0;
 
@@ -440,6 +443,8 @@ export class Game {
     if (this.input.consume('char:?')) this.hud.toggleLegend();
     // While paused, only the camera and mute keys act; the rest are dropped, not queued.
     // Dev: Shift+N lines the AI cars up beside you, now and at every start (it also presses N, so it goes first).
+    // Dev: Shift+S saves what the AI cars did and weighed lately to ai-logs/ (it also presses S, the brake, for a moment).
+    if (this.devMode && this.input.consume('shift:KeyS')) void this.saveAiLog();
     const grid = this.devMode && this.input.consume('shift:KeyN');
     if (grid) this.input.consume('KeyN');
     const reset = this.input.consume('KeyR');
@@ -622,6 +627,7 @@ export class Game {
     this.audio.setTimeScale(this.timeScale);
     /** Game time this frame: slowed down in slow motion. */
     const gt = dt * this.timeScale;
+    if (this.devMode) this.traceDrivers(gt);
 
     if (this.paused) {
       // Everything stands still except the camera, which runs on real time so the frozen
@@ -803,6 +809,43 @@ export class Game {
    * with the biome and, where trees grow, whether it's an open or wooded stretch or a great forest
    * (in the desert, which descents and look are on instead).
    */
+  /** Dev: moves the traces' clock on, and gives every AI driver without a trace one (see AiTrace). */
+  private traceDrivers(gt: number): void {
+    this.traceClock.t += gt;
+    if (!this.ai.trace) this.ai.trace = new AiTrace(this.traceClock);
+    for (const { driver } of this.traffic.cars) if (!driver.trace) driver.trace = new AiTrace(this.traceClock);
+  }
+
+  /**
+   * Dev: saves the AI cars' traces (the last TRACE.keep s) as JSON through the dev server, to
+   * ai-logs/ in the project (see vite.config.ts), with where it happened and the address to start
+   * there again.
+   */
+  private async saveAiLog(): Promise<void> {
+    const { x, z } = this.car.position;
+    const log = {
+      saved: new Date().toISOString(),
+      address: location.search,
+      where: this.describeWhere(),
+      player: { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, autopilot: this.autopilot },
+      gameTime: Math.round(this.traceClock.t * 100) / 100,
+      keep: TRACE.keep,
+      cars: [
+        { name: 'your car (autopilot)', records: this.ai.trace?.records ?? [] },
+        ...this.traffic.cars.map((a) => ({ name: a.name ?? a.paint, records: a.driver.trace?.records ?? [] })),
+      ],
+    };
+    try {
+      const response = await fetch('/__ai-log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(log) });
+      if (!response.ok) throw new Error(`${response.status}`);
+      const { file } = (await response.json()) as { file: string };
+      this.hud.toast(`AI log saved: ${file}`);
+    } catch (error) {
+      console.error('Saving the AI log failed', error);
+      this.hud.toast('Could not save the AI log: only the dev server (npm run dev) can');
+    }
+  }
+
   private describeWhere(): string {
     const { x, z } = this.car.position;
     const biome = this.field.biome;
