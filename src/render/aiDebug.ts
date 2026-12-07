@@ -6,7 +6,8 @@ import type { PathPoint } from '../vehicle/woodsPath';
  * Looks of the autopilot's debug view (Shift+P), drawn as flat strips on the ground.
  * - The headings it tries each frame: a strip each, as far as it runs clear (`clear`, `limit` where
  *   crests that way would slow it, or `blocked` where a tree stops it), `fanWidth` m wide; the one it
- *   goes for in `chosen`.
+ *   steers for in `chosen`, `chosenLength` m out (no further than it looks), ending in an arrow head
+ *   `chosenHead` m long and as wide, built on the stem's end corners: one shape, no seam or overlap.
  * - The long-range route: `route`, `routeLength` m out.
  * - The woods planner: the squares it looked at (open ones as faint `free` dots, `freeSize` m
  *   across; ones a trunk blocks as `wall` squares, `wallSize` m), the path (`path`, `pathWidth` m
@@ -32,8 +33,10 @@ const LOOK = {
   fanWidth: 0.15,
   clear: new THREE.Color(0xffe14d),
   blocked: new THREE.Color(0xff4b2b),
-  chosen: new THREE.Color(0x1f6fff),
+  chosen: new THREE.Color(0xffffff),
   chosenWidth: 0.45,
+  chosenLength: 12,
+  chosenHead: 1.8,
   route: new THREE.Color(0x1f6fff),
   routeLength: 60,
   routeWidth: 0.8,
@@ -89,6 +92,11 @@ export class AiDebugView {
   private readonly corner = new THREE.Vector3();
   private readonly positions: number[] = [];
   private readonly colours: number[] = [];
+  /** The last strip's end corners, on its left and its right (see arrowHead). */
+  private stripEnd: number[][] = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
   /** Where the car has been (see LOOK.trail): its segments, and the last point (null after a break). */
   private readonly trail: THREE.Mesh;
   private readonly trailFloats = new Float32Array(TRAIL_SEGMENTS * SEGMENT_FLOATS);
@@ -164,7 +172,9 @@ export class AiDebugView {
       ray(debug.route, L.routeLength, L.routeWidth, L.route);
       for (const { yaw, clear, bumpy } of debug.fan) ray(yaw, clear, L.fanWidth, clear < debug.look ? L.blocked : bumpy ? L.limit : L.clear);
     }
-    ray(debug.chosen, Math.min(debug.look, 12), L.chosenWidth, L.chosen);
+    const reach = Math.min(debug.look, L.chosenLength);
+    ray(debug.chosen, reach - L.chosenHead, L.chosenWidth, L.chosen);
+    this.arrowHead(debug.chosen, L.chosen);
     if (debug.cairn) this.ring(debug.cairn.x, debug.cairn.z, L.ring, 0.5, L.cairn);
     for (const c of debug.company) this.ring(c.x, c.z, L.ring, 0.1 + 0.4 * Math.abs(c.pull), c.pull > 0 ? L.pull : L.push);
     if (debug.limit) {
@@ -323,7 +333,31 @@ export class AiDebugView {
     return under ? `translate(-50%, ${off}px)` : `translate(-50%, calc(-100% - ${off}px))`;
   }
 
-  /** Adds a flat strip `width` m wide along `points`, draped over the ground. */
+  /**
+   * An arrow head (LOOK.chosenHead) pointing along `yaw`, on the end of the strip drawn last (its
+   * stem): built on that strip's end corners, so the two are one shape.
+   */
+  private arrowHead(yaw: number, colour: THREE.Color): void {
+    const head = LOOK.chosenHead;
+    const [left, right] = this.stripEnd;
+    const x = (left[0] + right[0]) / 2;
+    const z = (left[2] + right[2]) / 2;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const at = (cx: number, cz: number) => [cx, this.heightAt(cx, cz) + LOOK.lift, cz];
+    const tip = at(x + fx * head, z + fz * head);
+    // `left` is the stem's corner on this side.
+    const outerLeft = at(x + fz * head * 0.5, z - fx * head * 0.5);
+    const outerRight = at(x - fz * head * 0.5, z + fx * head * 0.5);
+    // Wound as strip's quads are: a transparent two-sided mesh draws its back faces first, then its
+    // front faces, so the other way round it would lie under every strip.
+    for (const v of [tip, outerLeft, left, tip, left, right, tip, right, outerRight]) {
+      this.positions.push(v[0], v[1], v[2]);
+      this.colours.push(colour.r, colour.g, colour.b);
+    }
+  }
+
+  /** Adds a flat strip `width` m wide along `points`, draped over the ground; its end corners go in stripEnd. */
   private strip(points: readonly PathPoint[], width: number, colour: THREE.Color): void {
     const L = LOOK;
     for (let i = 0; i + 1 < points.length; i++) {
@@ -347,6 +381,7 @@ export class AiDebugView {
         this.positions.push(v[0], v[1], v[2]);
         this.colours.push(colour.r, colour.g, colour.b);
       }
+      this.stripEnd = [quad[5], quad[4]];
     }
   }
 }
