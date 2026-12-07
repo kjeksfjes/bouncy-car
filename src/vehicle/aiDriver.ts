@@ -145,14 +145,17 @@ const AI = {
    * `jTurnFrom` rad off its nose and not driving forward faster than `jTurnForward` m/s, it reverses
    * with the wheels turned so the nose swings round (a J-turn), until it's within `jTurnTo` rad;
    * then it drives off forward. Out on open ground only (in the woods it backs and turns with care,
-   * see planEscape). At most `jTurnMax` s at a time (backed against something, say), then not
-   * again for `jTurnWait` s.
+   * see planEscape). At most `jTurnMax` s at a time, then not again for `jTurnWait` s; nor with a
+   * trunk or boulder at its tail (as for a pinned nose, AI.noseReach and AI.noseClearance behind
+   * it), nor once it has backed for `jTurnStall` s and is still slower than stillSpeed (backed
+   * against something, or on ground too steep to back up): it turns forward instead.
    */
   jTurnFrom: 2,
   jTurnTo: 1,
   jTurnForward: 2,
   jTurnMax: 5,
   jTurnWait: 3,
+  jTurnStall: 1,
   /**
    * Blocked: another car's middle within `blockAhead` m in front of its own (and `blockWidth` m to
    * either side), while it can't go faster than `blockSpeed` m/s either way, for `blockAfter` s.
@@ -282,18 +285,29 @@ const AI = {
   /**
    * In forest mode it plans a way out of the wood through the gaps (see WoodsPlanner) every
    * routeEvery s, and follows it, steering for the furthest point of the path within `pathLook` m
-   * that it can see past the trunks (keeping `pathSight` m off them). Should that point lie more
+   * that it can see past the trunks (keeping `pathSight` m off them: the car's half width, about
+   * 1 m, and half a metre to spare). Should that point lie more
    * than `pathBehind` rad off the way the car faces, it brakes to under `pathTurnSpeed` m/s, then
    * backs and turns to face it (see planEscape, the path's way weighing `exitPath` there), trying
    * that at most every `pathTurnEvery` s. It creeps where the path bends more than `pathBend` rad within `pathBendLook` m.
    * With no way out within reach, it seeks open ground along straight lines instead (see seekOpen).
    */
   pathLook: 8,
-  pathSight: 1.15,
+  pathSight: 1.5,
   pathBehind: 1.9,
   pathTurnSpeed: 3,
   exitPath: 6,
   pathTurnEvery: 1.5,
+  /**
+   * Pinned: slower than `pinnedSpeed` m/s with a trunk or boulder within `noseClearance` m of the
+   * way straight ahead, out to `noseReach` m (the nose is about 2.45 m from the middle, see
+   * carConfig halfWidth), and its path more than `pinnedTurn` rad off the way it faces. Pushing on
+   * only wedges it against the trunk: it backs and turns to face the path at once, as for a path behind.
+   */
+  pinnedSpeed: 1.5,
+  noseReach: 3,
+  noseClearance: 1,
+  pinnedTurn: 0.3,
   pathBend: 0.6,
   pathBendLook: 10,
   /**
@@ -329,6 +343,52 @@ const AI = {
     { after: 5, speed: 8 },
   ],
 };
+
+/**
+ * Skill: how close to the limit a driver goes. At skill 0 it drives as AI says (careful traffic); at 1
+ * as TOP_TIER says, and in between each value part way. Only the values that hold its pace down
+ * change: cruising speed, how hard it counts on braking and cornering, how big a jump it accepts,
+ * and how much it slows for trees, rock and side slopes.
+ *
+ * Untuned first guesses: to be set against the player's best times (bc-099).
+ */
+const TOP_TIER = {
+  cruiseSpeed: 40,
+  cautiousSpeed: 18,
+  hazardSlow: 0.9,
+  brakeDecel: 8,
+  bendGrip: 8,
+  crestGap: 3,
+  crestFloor: 20,
+  treeSpeeds: [Infinity, Infinity, 20, 15],
+  woodsBrake: 4,
+  forestSpeed: 11,
+  forestCreep: 5,
+  brakeMargin: 7,
+  carefulMargin: 2.5,
+} satisfies Partial<typeof AI>;
+
+/** How a driver drives: its skill (0..1, see TOP_TIER), its own cruising speed if set, and whether it's racing. */
+export interface DriverStyle {
+  skill?: number;
+  /** Preferred speed on snow (m/s), in place of the skill's. */
+  cruiseSpeed?: number;
+  /** Racing: it doesn't go out of its way for cairns (see AiDriver.racing). */
+  racing?: boolean;
+}
+
+/** The AI table for a driver of `skill` (see TOP_TIER). */
+function tuningFor(skill: number): typeof AI {
+  const k = Math.min(1, Math.max(0, skill));
+  const mix = (a: number, b: number) => (a === b ? a : a + (b - a) * k);
+  const tuned = { ...AI };
+  for (const key of Object.keys(TOP_TIER) as (keyof typeof TOP_TIER)[]) {
+    const top = TOP_TIER[key];
+    const base = AI[key];
+    (tuned as Record<string, unknown>)[key] = Array.isArray(top) ? top.map((v, i) => mix((base as number[])[i], v)) : mix(base as number, top);
+  }
+  return tuned;
+}
 
 /**
  * What the driver weighed, for the debug view: filled only while `AiDriver.debug` is set.
@@ -495,12 +555,21 @@ export class AiDriver {
   /** How long another car has stood in its way (s; see AI.blockAhead). */
   private blockedFor = 0;
 
-  /** @param cruiseSpeed preferred speed on snow in m/s; varies per car so traffic spreads out */
+  /** Its tuning: the AI table at its skill (see TOP_TIER). */
+  private readonly A: typeof AI;
+  /** Preferred speed on snow (m/s); varies per car so traffic spreads out. */
+  private readonly cruiseSpeed: number;
+  /** Racing: cairns are only obstacles to it, never something to go for (see pickCairn). */
+  racing: boolean;
+
   constructor(
     private readonly field: TerrainField,
     private readonly obstacles: Obstacles,
-    private readonly cruiseSpeed = AI.cruiseSpeed,
+    style: DriverStyle = {},
   ) {
+    this.A = tuningFor(style.skill ?? 0);
+    this.cruiseSpeed = style.cruiseSpeed ?? this.A.cruiseSpeed;
+    this.racing = style.racing ?? false;
     this.woods = new WoodsPlanner(
       (x, z, clearance) => !obstacles.blocking(x, z, clearance),
       (x, z) => field.height(x, z),
@@ -515,7 +584,7 @@ export class AiDriver {
 
   /** Whether another car has stood in its way for a while (see AI.blockAhead): a driver would honk. */
   get blocked(): boolean {
-    return this.blockedFor > AI.blockAfter;
+    return this.blockedFor > this.A.blockAfter;
   }
 
   /** Whether a car whose middle is at `at` stands right in front of this one, at `pos` (see AI.blockAhead). */
@@ -523,7 +592,7 @@ export class AiDriver {
     const dx = at.x - pos.x;
     const dz = at.z - pos.z;
     const along = dx * _fwd.x + dz * _fwd.z;
-    return along > 0 && along < AI.blockAhead && Math.abs(dx * _fwd.z - dz * _fwd.x) < AI.blockWidth;
+    return along > 0 && along < this.A.blockAhead && Math.abs(dx * _fwd.z - dz * _fwd.x) < this.A.blockWidth;
   }
 
   /** @param others the other cars (the player's included) */
@@ -539,26 +608,26 @@ export class AiDriver {
     const pos = car.position;
     const speed = car.forwardSpeed;
     const idle: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
-    const inTheWay = car.engineAlive && Math.abs(speed) < AI.blockSpeed && others.some((other) => this.inFront(pos, other.position));
+    const inTheWay = car.engineAlive && Math.abs(speed) < this.A.blockSpeed && others.some((other) => this.inFront(pos, other.position));
     this.blockedFor = inTheWay ? this.blockedFor + dt : 0;
 
     // Engine dead and come to rest: ask for a new car (one rolling on downhill isn't still, so it keeps going).
     const moving = car.velocity.length();
-    this.wrecked = !car.engineAlive && moving < AI.stillSpeed ? this.wrecked + dt : 0;
+    this.wrecked = !car.engineAlive && moving < this.A.stillSpeed ? this.wrecked + dt : 0;
     // On lost wheels: a while to limp on, then a new car unless it's going well (see AI.limp).
     if (car.wheelsLost !== this.wheelsLost) {
       this.wheelsLost = car.wheelsLost;
       this.limping = 0;
     } else this.limping += dt;
-    const limp = this.wheelsLost > 0 ? AI.limp[Math.min(this.wheelsLost, AI.limp.length) - 1] : null;
-    if (this.wrecked > AI.brokenTime || (limp && this.limping > limp.after && moving < limp.speed)) {
+    const limp = this.wheelsLost > 0 ? this.A.limp[Math.min(this.wheelsLost, this.A.limp.length) - 1] : null;
+    if (this.wrecked > this.A.brokenTime || (limp && this.limping > limp.after && moving < limp.speed)) {
       this.wrecked = 0;
       return { input: idle, reset: false, newCar: true };
     }
 
     // Upside down or on its side and not getting anywhere: reset.
     this.flipped = _up.y < 0.3 && car.velocity.length() < 3 ? this.flipped + dt : 0;
-    if (this.flipped > AI.flippedTime) {
+    if (this.flipped > this.A.flippedTime) {
       this.flipped = 0;
       this.manoeuvre = null;
       this.madeProgress(pos);
@@ -587,20 +656,20 @@ export class AiDriver {
 
     this.routeTimer -= dt;
     if (this.routeTimer <= 0) {
-      this.routeTimer = AI.routeEvery;
+      this.routeTimer = this.A.routeEvery;
       this.hidden.clear();
       for (const other of others) {
         const o = other.position;
         const d = Math.hypot(o.x - pos.x, o.z - pos.z);
-        if (d < AI.companyRange && d >= AI.personalSpace && !this.inSightOf(pos, o.x, o.z)) this.hidden.add(other);
+        if (d < this.A.companyRange && d >= this.A.personalSpace && !this.inSightOf(pos, o.x, o.z)) this.hidden.add(other);
       }
-      const trees = this.obstacles.treesWithin(pos.x, pos.z, AI.forestRadius);
+      const trees = this.obstacles.treesWithin(pos.x, pos.z, this.A.forestRadius);
       this.treeCap = this.treeLimit(pos, car.velocity, trees, 0);
-      this.woodsCap = this.treeLimit(pos, car.velocity, trees, AI.woodsFrom);
-      this.forest = trees >= (this.forest ? AI.forestExit : AI.forestEnter);
+      this.woodsCap = this.treeLimit(pos, car.velocity, trees, this.A.woodsFrom);
+      this.forest = trees >= (this.forest ? this.A.forestExit : this.A.forestEnter);
       if (this.forest) {
         this.cairn = null;
-        this.path = this.woods.plan(pos.x, pos.z, AI.forestTreeClearance);
+        this.path = this.woods.plan(pos.x, pos.z, this.A.forestTreeClearance);
         this.pathAt = 0;
         if (this.debug) {
           const squares: AiDebug['squares'] = [];
@@ -617,18 +686,22 @@ export class AiDriver {
       }
     }
 
-    // In the wood with a way out: follow it, first backing and turning to face it if it lies behind.
+    // In the wood with a way out: follow it, first backing and turning to face it if it lies behind,
+    // or off to the side with the nose against a trunk (see AI.pinnedSpeed).
     const way = this.forest && this.path ? this.followPath(pos) : null;
-    const behind = way !== null && Math.abs(wrapAngle(way.yaw - carYaw)) > AI.pathBehind;
+    const off = way === null ? 0 : Math.abs(wrapAngle(way.yaw - carYaw));
+    const behind = way !== null && off > this.A.pathBehind;
+    const pinned =
+      way !== null && off > this.A.pinnedTurn && Math.abs(speed) < this.A.pinnedSpeed && this.firstTree(pos, carYaw, this.A.noseReach, 0.25, this.A.noseClearance) < Infinity;
     // Swinging round at speed would throw it into the trunks: straight on, braking, first.
-    if (behind && Math.abs(speed) > AI.pathTurnSpeed) {
+    if (behind && Math.abs(speed) > this.A.pathTurnSpeed) {
       this.madeProgress(pos);
       return { input: { ...idle, brake: speed > 0 ? 1 : 0, throttle: speed < 0 ? 1 : 0 }, reset: false };
     }
-    if (behind && this.turnWait <= 0) {
-      this.turnWait = AI.pathTurnEvery;
+    if ((behind || pinned) && this.turnWait <= 0) {
+      this.turnWait = this.A.pathTurnEvery;
       this.routeYaw = way.yaw;
-      const plan = this.planEscape(car, pos, carYaw, AI.maxBack, AI.exitPath);
+      const plan = this.planEscape(car, pos, carYaw, this.A.maxBack, this.A.exitPath);
       if (plan) {
         this.manoeuvre = plan;
         this.replanned = 0;
@@ -639,21 +712,21 @@ export class AiDriver {
 
     const company = this.companyBearings(pos, others);
     const forest = this.forest;
-    const look = forest ? AI.forestLook : Math.min(AI.lookMax, AI.lookBase + Math.max(0, speed) * AI.lookPerSpeed);
-    const step = forest ? AI.forestStep : AI.sampleStep;
-    const clearance = forest ? AI.forestTreeClearance : AI.clearance;
-    const candidates = forest ? AI.forestCandidates : AI.candidates;
-    const spread = this.escape > 0 ? AI.escapeSpread : forest ? AI.forestSpread : AI.spread;
-    const costTree = forest ? AI.costForestTree : AI.costTree;
+    const look = forest ? this.A.forestLook : Math.min(this.A.lookMax, this.A.lookBase + Math.max(0, speed) * this.A.lookPerSpeed);
+    const step = forest ? this.A.forestStep : this.A.sampleStep;
+    const clearance = forest ? this.A.forestTreeClearance : this.A.clearance;
+    const candidates = forest ? this.A.forestCandidates : this.A.candidates;
+    const spread = this.escape > 0 ? this.A.escapeSpread : forest ? this.A.forestSpread : this.A.spread;
+    const costTree = forest ? this.A.costForestTree : this.A.costTree;
     // Faster where the tyres grip.
     const grip = car.grip;
-    const gripScale = Math.pow(grip, AI.gripSpeed);
+    const gripScale = Math.pow(grip, this.A.gripSpeed);
     const cruise = this.cruiseSpeed * gripScale;
     // Crests cost a heading out on open ground only, worked out a few times a second.
     this.crestTimer -= dt;
     const crests = !forest && !way;
     const recrest = crests && this.crestTimer <= 0;
-    if (recrest) this.crestTimer = AI.crestEvery;
+    if (recrest) this.crestTimer = this.A.crestEvery;
     let bestYaw = way ? way.yaw : this.routeYaw;
     let bestCost = Infinity;
     let bestTreeDist = Infinity;
@@ -670,8 +743,8 @@ export class AiDriver {
       const crestCost = crests ? (this.crestCosts[i] ?? 0) : 0;
       debug?.fan.push({ yaw, clear: Math.min(treeDist, look), bumpy: crestCost > 0 });
       const cost =
-        Math.abs(off) * AI.costOffRoute +
-        Math.abs(wrapAngle(yaw - carYaw)) * AI.costTurn +
+        Math.abs(off) * this.A.costOffRoute +
+        Math.abs(wrapAngle(yaw - carYaw)) * this.A.costTurn +
         (treeDist < look ? ((look - treeDist) / look) * costTree : 0) +
         crestCost +
         this.companyCost(yaw, company) +
@@ -691,35 +764,42 @@ export class AiDriver {
       for (const other of others) {
         const o = other.position;
         const d = Math.hypot(o.x - pos.x, o.z - pos.z);
-        if (d >= AI.companyRange || d < 0.1 || this.hidden.has(other)) continue;
-        debug.company.push({ x: o.x, z: o.z, pull: d < AI.personalSpace ? -(1 - d / AI.personalSpace) : 1 - d / AI.companyRange });
+        if (d >= this.A.companyRange || d < 0.1 || this.hidden.has(other)) continue;
+        debug.company.push({ x: o.x, z: o.z, pull: d < this.A.personalSpace ? -(1 - d / this.A.personalSpace) : 1 - d / this.A.companyRange });
       }
     }
 
     const error = wrapAngle(bestYaw - carYaw);
-    const steer = THREE.MathUtils.clamp(error * AI.steerGain, -1, 1);
+    const steer = THREE.MathUtils.clamp(error * this.A.steerGain, -1, 1);
 
     // Slow in time for what lies ahead.
     const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, others);
     let target = Math.min(cruise, limit.speed);
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
-    const creep = way ? way.bend > AI.pathBend : bestTreeDist < AI.forestCaution;
-    if (forest) target = Math.min(target, creep ? AI.forestCreep : AI.forestSpeed * gripScale);
+    const creep = way ? way.bend > this.A.pathBend : bestTreeDist < this.A.forestCaution;
+    if (forest) target = Math.min(target, creep ? this.A.forestCreep : this.A.forestSpeed * gripScale);
     // Crests and the trees about keep the usual margin, as gravity pulls it on past either.
     const careful = forest || (limit.speed < cruise && limit.why !== 'crest' && limit.why !== 'trees ahead');
-    const margin = careful ? AI.carefulMargin : AI.brakeMargin;
+    const margin = careful ? this.A.carefulMargin : this.A.brakeMargin;
     const input: CarInput = {
-      throttle: THREE.MathUtils.clamp((target - speed) / AI.throttleBand, 0, 1),
-      brake: THREE.MathUtils.clamp((speed - target - margin) / AI.brakeBand, 0, 1),
+      throttle: THREE.MathUtils.clamp((target - speed) / this.A.throttleBand, 0, 1),
+      brake: THREE.MathUtils.clamp((speed - target - margin) / this.A.brakeBand, 0, 1),
       steer,
       handbrake: false,
     };
     // Turned round: reverse round, swinging the nose to the way it wants to go, rather than drive
     // on up the slope to turn (see AI.jTurnFrom).
-    const turnedRound = Math.abs(error) > (this.jTurning > 0 ? AI.jTurnTo : AI.jTurnFrom);
-    if (!forest && turnedRound && speed < AI.jTurnForward && this.time > this.jTurnAgain) {
+    const turnedRound = Math.abs(error) > (this.jTurning > 0 ? this.A.jTurnTo : this.A.jTurnFrom);
+    const jTurn = !forest && turnedRound && speed < this.A.jTurnForward && this.time > this.jTurnAgain;
+    // Backing would get it nowhere: a trunk at its tail, or it has stalled.
+    const backedUp =
+      jTurn &&
+      ((this.jTurning > this.A.jTurnStall && Math.abs(speed) < this.A.stillSpeed) ||
+        this.firstTree(pos, carYaw + Math.PI, this.A.noseReach, 0.25, this.A.noseClearance) < Infinity);
+    if (backedUp) this.jTurnAgain = this.time + this.A.jTurnWait;
+    if (jTurn && !backedUp) {
       this.jTurning += dt;
-      if (this.jTurning > AI.jTurnMax) this.jTurnAgain = this.time + AI.jTurnWait;
+      if (this.jTurning > this.A.jTurnMax) this.jTurnAgain = this.time + this.A.jTurnWait;
       // Backing, the steering turns it the other way.
       Object.assign(input, { throttle: 0, brake: 1, steer: -Math.sign(error) });
       if (debug) debug.reason = 'turned round: reversing round';
@@ -727,7 +807,7 @@ export class AiDriver {
     // Up on one side's wheels: steer toward the side still down and lift off, to drop back on all four.
     const side = car.onOneSide;
     this.tipped = side !== 0 ? this.tipped + dt : 0;
-    const tipping = this.tipped > AI.tipAfter;
+    const tipping = this.tipped > this.A.tipAfter;
     if (tipping) {
       input.steer = -side;
       input.throttle = 0;
@@ -740,9 +820,9 @@ export class AiDriver {
     }
 
     // Stuck: pushing without getting anywhere.
-    if (input.throttle === 0 || pos.distanceTo(this.anchor) > AI.stuckProgress) this.madeProgress(pos);
+    if (input.throttle === 0 || pos.distanceTo(this.anchor) > this.A.stuckProgress) this.madeProgress(pos);
     else this.sinceProgress += dt;
-    if (this.sinceProgress > AI.stuckTime) return this.stuck(car, pos, carYaw, input);
+    if (this.sinceProgress > this.A.stuckTime) return this.stuck(car, pos, carYaw, input);
     return { input, reset: false };
   }
 
@@ -753,22 +833,22 @@ export class AiDriver {
    * goes back on its wheels where it is, facing the most open way.
    */
   private stuck(car: Car, pos: THREE.Vector3, yaw: number, input: CarInput): AiDecision {
-    const again = this.time - this.stuckWhen < AI.stuckMemory && pos.distanceTo(this.stuckAt) < AI.stuckArea;
+    const again = this.time - this.stuckWhen < this.A.stuckMemory && pos.distanceTo(this.stuckAt) < this.A.stuckArea;
     this.attempts = again ? this.attempts + 1 : 1;
     this.stuckAt.copy(pos);
     this.stuckWhen = this.time;
     this.madeProgress(pos);
     // Whatever it tries, it stops going for the heading that got it stuck.
     this.tabooYaw = yaw;
-    this.tabooWidth = AI.tabooWidth + AI.tabooGrowth * (this.attempts - 1);
-    this.tabooLeft = AI.tabooTime;
+    this.tabooWidth = this.A.tabooWidth + this.A.tabooGrowth * (this.attempts - 1);
+    this.tabooLeft = this.A.tabooTime;
     if (this.attempts >= 4) return this.giveUp(pos, input);
     // A cairn it keeps getting stuck going for isn't worth it.
     if (this.attempts >= 2) this.cairn = null;
     // Counted from now, so it runs on after getting loose.
-    if (this.attempts >= 3) this.escape = AI.reverseTime + AI.outTime + AI.escapeTime;
+    if (this.attempts >= 3) this.escape = this.A.reverseTime + this.A.outTime + this.A.escapeTime;
     this.replanned = 0;
-    const plan = this.planEscape(car, pos, yaw, this.attempts >= 2 ? AI.maxBackLater : AI.maxBack);
+    const plan = this.planEscape(car, pos, yaw, this.attempts >= 2 ? this.A.maxBackLater : this.A.maxBack);
     if (!plan) return this.giveUp(pos, input);
     this.manoeuvre = plan;
     return this.loosen(0, car, pos, yaw) ?? { input, reset: false };
@@ -793,7 +873,7 @@ export class AiDriver {
    */
   private loosen(dt: number, car: Car, pos: THREE.Vector3, yaw: number): AiDecision | null {
     const m = this.manoeuvre!;
-    const A = AI;
+    const A = this.A;
     m.time += dt;
     if (this.debug) {
       this.debug.reason = m.phase === 'back' ? 'getting loose: backing' : 'getting loose: driving out';
@@ -860,8 +940,8 @@ export class AiDriver {
    * reverse at all (nor drive out forwards with its nose against one: see bestOut). Null if no way
    * out runs clear far enough. `routeWeight`: how much heading the route's way counts (see bestOut).
    */
-  private planEscape(car: Car, pos: THREE.Vector3, yaw: number, maxBack: number, routeWeight = AI.exitRoute): Manoeuvre | null {
-    const A = AI;
+  private planEscape(car: Car, pos: THREE.Vector3, yaw: number, maxBack: number, routeWeight = this.A.exitRoute): Manoeuvre | null {
+    const A = this.A;
     const pick: { best: { score: number; back: number; backSteer: number; back2: number; backSteer2: number } | null } = { best: null };
     const consider = (pose: { x: number; z: number; yaw: number }, back: number, backSteer: number, back2: number, backSteer2: number) => {
       const out = this.bestOut(car, pose.x, pose.z, pose.yaw, routeWeight);
@@ -898,7 +978,7 @@ export class AiDriver {
     maxBack: number,
     visit: (pose: { x: number; z: number; yaw: number }, armed: number[], d: number) => void,
   ): void {
-    const A = AI;
+    const A = this.A;
     let stop = 0;
     for (let d = A.backStep; d <= maxBack + 1e-6 && stop < A.backStops.length; d += A.backStep) {
       this.advance(car, pose, -A.backStep, steer, Math.PI);
@@ -917,7 +997,7 @@ export class AiDriver {
    * other circles may start against one, and count once they've come clear).
    */
   private bestOut(car: Car, x: number, z: number, yaw: number, routeWeight: number): { steer: number; clear: number; exitYaw: number; score: number } | null {
-    const A = AI;
+    const A = this.A;
     if (circleBlocked(this.obstacles, x, z, yaw, FOOTPRINT.circles[0])) return null;
     let best: { steer: number; clear: number; exitYaw: number; score: number } | null = null;
     for (const steer of A.outSteers) {
@@ -953,7 +1033,7 @@ export class AiDriver {
    * 0 for one already against a trunk, which doesn't count until it's off it.
    */
   private armed(x: number, z: number, yaw: number): number[] {
-    const A = AI;
+    const A = this.A;
     const base = FOOTPRINT.clearance;
     return FOOTPRINT.circles.map((local) => {
       for (let m = A.planMargin; m > -1e-6; m -= A.planMarginStep) {
@@ -987,7 +1067,7 @@ export class AiDriver {
     const n = this.field.normal(x + Math.sin(yaw) * edge, z + Math.cos(yaw) * edge, _n, 1);
     const ux = -Math.sin(yaw) * dir;
     const uz = -Math.cos(yaw) * dir;
-    return -(n.x * ux + n.z * uz) / n.y > AI.maxClimb;
+    return -(n.x * ux + n.z * uz) / n.y > this.A.maxClimb;
   }
 
   private madeProgress(pos: THREE.Vector3): void {
@@ -995,9 +1075,13 @@ export class AiDriver {
     this.sinceProgress = 0;
   }
 
-  /** Keeps the cairn it's going for while it's in sight, or looks for a new one ahead in sight (see AI.goalSight). */
+  /** Keeps the cairn it's going for while it's in sight, or looks for a new one ahead in sight (see AI.goalSight); none while racing. */
   private pickCairn(pos: THREE.Vector3): void {
-    const A = AI;
+    const A = this.A;
+    if (this.racing) {
+      this.cairn = null;
+      return;
+    }
     const landmarks = this.field.landmarks;
     if (this.cairn) {
       this.cairnTime += A.routeEvery;
@@ -1025,11 +1109,11 @@ export class AiDriver {
 
   /** Plans the long-range route: the heading with the least forest, rock face and tipping slope ahead (or the cairn). */
   private planRoute(pos: THREE.Vector3): void {
-    const A = AI;
+    const A = this.A;
     const cairn = this.cairn;
     const cairnYaw = cairn ? Math.atan2(-(cairn.x - pos.x), -(cairn.z - pos.z)) : 0;
     const cairnDist = cairn ? Math.hypot(cairn.x - pos.x, cairn.z - pos.z) : Infinity;
-    const spread = this.escape > 0 ? AI.escapeSpread : A.routeSpread;
+    const spread = this.escape > 0 ? this.A.escapeSpread : A.routeSpread;
     let best = this.routeYaw;
     let bestCost = Infinity;
     let bestHazard = Infinity;
@@ -1089,11 +1173,12 @@ export class AiDriver {
   }
 
   /**
-   * What heading `yaw` runs through out to `range` m (nearer counts more): forest, bare rock face
-   * and side slopes that tip the car; and how far along the first rock face or tipping slope is.
+   * What heading `yaw` runs through out to `range` m (nearer counts more): forest, bare rock face,
+   * side slopes that tip the car; and how far along the first rock face or tipping
+   * slope is.
    */
   private pathCost(from: THREE.Vector3, yaw: number, range: number): { cost: number; hazard: number; parts: PathParts } {
-    const A = AI;
+    const A = this.A;
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
     const parts: PathParts = { trees: 0, rock: 0, tilt: 0 };
@@ -1130,10 +1215,10 @@ export class AiDriver {
     let best = this.routeYaw;
     let bestScore = -Infinity;
     // Among many trees, with the closer look's narrower margin (a lane it can drive counts as clear).
-    const clearance = this.forest ? AI.forestTreeClearance : AI.clearance;
+    const clearance = this.forest ? this.A.forestTreeClearance : this.A.clearance;
     for (let i = 0; i < 24; i++) {
       const yaw = wrapAngle((i / 24) * Math.PI * 2);
-      const clear = Math.min(30, this.firstTree(pos, yaw, 30, AI.sampleStep, clearance));
+      const clear = Math.min(30, this.firstTree(pos, yaw, 30, this.A.sampleStep, clearance));
       // Turning off the route (to open ground, or downhill) costs, not off downhill as such.
       const score = clear - Math.abs(wrapAngle(yaw - this.routeYaw)) * 4 - this.tabooCost(yaw) * 4;
       if (score > bestScore) {
@@ -1148,7 +1233,7 @@ export class AiDriver {
   private tabooCost(yaw: number): number {
     if (this.tabooLeft <= 0) return 0;
     const off = Math.abs(wrapAngle(yaw - this.tabooYaw));
-    return off < this.tabooWidth ? (1 - off / this.tabooWidth) * AI.costTaboo : 0;
+    return off < this.tabooWidth ? (1 - off / this.tabooWidth) * this.A.costTaboo : 0;
   }
 
   /** Yaw toward each nearby car and how strongly it pulls (+) or pushes (−); cars out of sight for trees don't pull. */
@@ -1159,8 +1244,8 @@ export class AiDriver {
       const dx = o.x - from.x;
       const dz = o.z - from.z;
       const d = Math.hypot(dx, dz);
-      if (d >= AI.companyRange || d < 0.1 || this.hidden.has(other)) continue;
-      const pull = d < AI.personalSpace ? -(1 - d / AI.personalSpace) : 1 - d / AI.companyRange;
+      if (d >= this.A.companyRange || d < 0.1 || this.hidden.has(other)) continue;
+      const pull = d < this.A.personalSpace ? -(1 - d / this.A.personalSpace) : 1 - d / this.A.companyRange;
       out.push({ yaw: Math.atan2(-dx, -dz), pull });
     }
     return out;
@@ -1169,7 +1254,7 @@ export class AiDriver {
   /** Lower for headings that point toward pulling cars (and away from pushing ones). */
   private companyCost(yaw: number, company: readonly { yaw: number; pull: number }[]): number {
     let cost = 0;
-    for (const c of company) cost += (Math.abs(wrapAngle(yaw - c.yaw)) / Math.PI) * c.pull * AI.costCompany;
+    for (const c of company) cost += (Math.abs(wrapAngle(yaw - c.yaw)) / Math.PI) * c.pull * this.A.costCompany;
     return cost;
   }
 
@@ -1179,9 +1264,9 @@ export class AiDriver {
    */
   private inSightOf(from: THREE.Vector3, x: number, z: number, except?: Varde): boolean {
     const dist = Math.hypot(x - from.x, z - from.z);
-    for (let d = AI.sampleStep; d < dist - 2; d += AI.sampleStep) {
+    for (let d = this.A.sampleStep; d < dist - 2; d += this.A.sampleStep) {
       const t = d / dist;
-      if (this.obstacles.blocking(from.x + (x - from.x) * t, from.z + (z - from.z) * t, AI.goalSight, except)) return false;
+      if (this.obstacles.blocking(from.x + (x - from.x) * t, from.z + (z - from.z) * t, this.A.goalSight, except)) return false;
     }
     return true;
   }
@@ -1190,7 +1275,7 @@ export class AiDriver {
    * Distance along heading `yaw` to the first tree or boulder within `clearance` m of the way,
    * checked every `step` m (the cairn it's going for doesn't count), or Infinity.
    */
-  private firstTree(from: THREE.Vector3, yaw: number, look: number, step = AI.sampleStep, clearance = AI.clearance): number {
+  private firstTree(from: THREE.Vector3, yaw: number, look: number, step = this.A.sampleStep, clearance = this.A.clearance): number {
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
     for (let d = step; d <= look; d += step) {
@@ -1205,7 +1290,7 @@ export class AiDriver {
    * it's there. Spots with fewer than `from` trees don't count.
    */
   private treeLimit(pos: THREE.Vector3, velocity: THREE.Vector3, here: number, from: number): number {
-    const A = AI;
+    const A = this.A;
     const cap = (trees: number) => (trees < from ? Infinity : (A.treeSpeeds[trees] ?? A.forestSpeed));
     let limit = cap(here);
     const along = Math.hypot(velocity.x, velocity.z);
@@ -1229,7 +1314,7 @@ export class AiDriver {
    * `cruise`: its speed here with nothing ahead.
    */
   private speedLimit(car: Car, pos: THREE.Vector3, yaw: number, cruise: number, treeDist: number, others: readonly Car[]): SpeedLimit {
-    const A = AI;
+    const A = this.A;
     const grip = car.grip;
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
@@ -1281,7 +1366,7 @@ export class AiDriver {
    * and the steps to there.
    */
   private sampleAhead(pos: THREE.Vector3, yaw: number, speed: number, grip: number): { a: number; reach: number; steps: number } {
-    const A = AI;
+    const A = this.A;
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
     const height = (d: number) => this.field.quickHeight(pos.x + dx * d, pos.z + dz * d);
@@ -1303,7 +1388,7 @@ export class AiDriver {
    * it is (m).
    */
   private forEachCrest(steps: number, floor: number, visit: (d: number, v: number) => void): void {
-    const A = AI;
+    const A = this.A;
     const heights = this.heights;
     const crestSteps = Math.round(A.crestRange / A.planStep);
     for (let i = 1; i <= steps; i++) {
@@ -1328,7 +1413,7 @@ export class AiDriver {
     this.forEachCrest(steps, 0, (d, v) => {
       allowed = Math.min(allowed, Math.sqrt(v * v + 2 * a * d));
     });
-    return AI.costCrest * (1 - allowed / cruise);
+    return this.A.costCrest * (1 - allowed / cruise);
   }
 
   /**
@@ -1336,7 +1421,7 @@ export class AiDriver {
    * comes down (see AI.landStep); null if it doesn't within AI.landLook s.
    */
   private landing(pos: THREE.Vector3, velocity: THREE.Vector3): THREE.Vector3 | null {
-    const A = AI;
+    const A = this.A;
     let { x, y, z } = pos;
     let vy = velocity.y;
     for (let t = 0; t < A.landLook; t += A.landStep) {
@@ -1355,7 +1440,7 @@ export class AiDriver {
    * (rad). Null once it has come to the path's end.
    */
   private followPath(pos: THREE.Vector3): { yaw: number; bend: number } | null {
-    const A = AI;
+    const A = this.A;
     const path = this.path!;
     // The point nearest the car, from the last one on: it moves along the path.
     let near = this.pathAt;
@@ -1386,14 +1471,14 @@ export class AiDriver {
   private inSight(from: THREE.Vector3, to: PathPoint, dist: number): boolean {
     for (let d = 1; d < dist; d += 0.5) {
       const t = d / dist;
-      if (this.obstacles.blocking(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t, AI.pathSight)) return false;
+      if (this.obstacles.blocking(from.x + (to.x - from.x) * t, from.z + (to.z - from.z) * t, this.A.pathSight)) return false;
     }
     return true;
   }
 
   /** Whether (x, z) is open ground: no trunk within AI.openRadius of it. */
   private open(x: number, z: number): boolean {
-    const A = AI;
+    const A = this.A;
     if (this.obstacles.blocking(x, z, A.openRadius * 0.5)) return false;
     for (let k = 0; k < A.openRing; k++) {
       const angle = (k / A.openRing) * Math.PI * 2;
@@ -1404,7 +1489,7 @@ export class AiDriver {
 
   /** Points the route at the nearest open ground it can reach past the fewest trunks, leaning downhill. */
   private seekOpen(pos: THREE.Vector3): void {
-    const A = AI;
+    const A = this.A;
     const spread = this.escape > 0 ? A.escapeSpread : A.openSpread;
     let best = this.routeYaw;
     let bestCost = Infinity;
@@ -1421,7 +1506,7 @@ export class AiDriver {
           found = d;
           break;
         }
-        if (this.obstacles.blocking(x, z, AI.clearance)) trunks++;
+        if (this.obstacles.blocking(x, z, this.A.clearance)) trunks++;
       }
       const cost =
         (found === Infinity ? A.costNoOpen : (found / A.openRange) * A.costOpenFar) +

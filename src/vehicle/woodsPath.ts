@@ -8,13 +8,20 @@
  * - A square is passable when no trunk or boulder comes within the clearance the driver asks for.
  *   Within `startZone` m of the car, only the trunks themselves (`startClearance`) block: a car
  *   that's wedged has a trunk within the clearance already, and has to be able to plan a way out.
- * - Each m costs 1, plus `costClimb` × how steeply it rises (rise per m); going down costs nothing extra.
+ *   Such a square costs `costCramped` more per m, though, so the way keeps the clearance there too
+ *   wherever it can (backed off a trunk, the car doesn't head straight past it again).
+ * - Each m costs 1, plus `costClimb` × how steeply it rises (rise per m); going down costs nothing
+ *   extra. A square within `tightMargin` m more than the clearance of a trunk or boulder costs
+ *   `costTight` more per m: the way keeps to the middle of a gap, and off the trunks where there's room.
  * - The goal is checked every `goalEvery` squares (it's the dearest test), from `goalMin` m off the
  *   car (a car standing in a clearing plans on to the next). Failing open ground, the grid's edge
  *   counts as a goal at `costEdge` more: the way out may lie further off. Either only counts within
  *   `goalSpread` rad of straight downhill from the car (the way back out of a wood it has just
  *   driven into is the nearest, but it went in to get further down), and costs `costOff` more per
- *   rad off downhill: of two ways out about as far, it takes the one further down.
+ *   rad off downhill; and every m the way goes downhill costs `downCredit` less (uphill, that much
+ *   more): a way out straight down the slope beats a nearer clearing off to the side, as it gets
+ *   the car further down. Below 1, so no step costs less than nothing, and the search runs
+ *   downhill first and stops as soon as it can.
  * - The search gives up after `maxSquares` squares.
  */
 export const WOODS = {
@@ -23,11 +30,15 @@ export const WOODS = {
   startZone: 3,
   startClearance: 0.5,
   costClimb: 4,
+  tightMargin: 1.2,
+  costTight: 1.5,
+  costCramped: 8,
   goalEvery: 3,
   costEdge: 25,
   goalMin: 8,
   goalSpread: 1.8,
   costOff: 6,
+  downCredit: 0.6,
   maxSquares: 9000,
 };
 
@@ -39,6 +50,12 @@ export interface PathPoint {
 const UNKNOWN = 0;
 const FREE = 1;
 const BLOCKED = 2;
+/** Passable, but close to a trunk or boulder (see WOODS.tightMargin). */
+const TIGHT = 3;
+/** Near the car, closer to a trunk or boulder than the clearance (see WOODS.costCramped). */
+const CRAMPED = 4;
+/** How much more each m costs through a square, by its state. */
+const EXTRA = [0, 0, 0, WOODS.costTight, WOODS.costCramped];
 const DIAGONAL = Math.SQRT2;
 const STEPS = [
   [1, 0, 1],
@@ -142,13 +159,20 @@ export class WoodsPlanner {
           const pz = (oz + jz) * W.cell;
           const near = Math.hypot(jx - half, jz - half) * W.cell <= W.startZone;
           const ok = this.passable(px, pz, near ? W.startClearance : clearance);
-          this.state[j] = ok ? FREE : BLOCKED;
+          this.state[j] = !ok
+            ? BLOCKED
+            : near && !this.passable(px, pz, clearance)
+              ? CRAMPED
+              : this.passable(px, pz, clearance + W.tightMargin)
+                ? FREE
+                : TIGHT;
           if (ok) this.height[j] = this.heightAt(px, pz);
         }
         if (this.state[j] === BLOCKED) continue;
-        const run = len * W.cell;
+        const run = len * W.cell * (1 + EXTRA[this.state[j]]);
         const rise = Math.max(0, this.height[j] - this.height[i]);
-        const next = c + run + W.costClimb * rise;
+        // Downhill is −z: a step to a lower row gets the car further down.
+        const next = c + run + W.costClimb * rise + W.downCredit * sz * W.cell;
         if (next < this.cost[j]) {
           this.cost[j] = next;
           this.from[j] = i;

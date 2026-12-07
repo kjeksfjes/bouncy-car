@@ -148,6 +148,12 @@ const _gale = new THREE.Vector3();
 /** ?snow=0..1 holds the snowfall at that strength (for looking at it). */
 const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
+/**
+ * ?skill=0..1 (dev): the lined-up cars and the autopilot drive at that skill (see AiDriver's
+ * TOP_TIER), all at its cruising speed; without it they drive as traffic does.
+ */
+const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
+const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
 
 const _lag = new THREE.Vector3();
 
@@ -296,7 +302,7 @@ export class Game {
     this.obstacles = obstacles;
     this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks);
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
-    this.ai = new AiDriver(this.field, obstacles);
+    this.ai = new AiDriver(this.field, obstacles, { skill: SKILL ?? 0 });
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
@@ -346,7 +352,7 @@ export class Game {
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
     this.splits.setStart(start);
-    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z);
+    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z, SKILL);
   }
 
   start(): void {
@@ -648,6 +654,9 @@ export class Game {
     }
 
     const controls = new Map<Car, CarInput>();
+    // In dev mode the autopilot is for testing how the AI drives: it races (no cairn hunting), as
+    // the lined-up cars do.
+    this.ai.racing = this.devMode;
     const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed);
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) this.traffic.go();
@@ -1235,7 +1244,7 @@ export class Game {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
-    this.traffic.lineUp(x, z);
+    this.traffic.lineUp(x, z, SKILL);
   }
 
   private replaceCar(): void {

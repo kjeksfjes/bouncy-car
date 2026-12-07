@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Visibility } from './render/visibility';
-import { AiDriver } from './vehicle/aiDriver';
+import { AiDriver, type DriverStyle } from './vehicle/aiDriver';
 import type { Car } from './vehicle/car';
 import type { Terrain } from './world/terrain';
 import type { TerrainField } from './world/terrainField';
@@ -89,9 +89,11 @@ export class Traffic {
 
   /**
    * Dev: replaces the traffic with a full line of cars across the slope beside (x, z), facing
-   * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`.
+   * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`, then race (see
+   * AiDriver.racing). With a `skill` (0..1) they all drive at it, at its cruising speed; without
+   * one, each at a cruising speed of its own, as traffic does.
    */
-  lineUp(x: number, z: number): void {
+  lineUp(x: number, z: number, skill: number | null = null): void {
     const T = TRAFFIC;
     for (const { car } of this.active) car.dispose();
     this.active.length = 0;
@@ -103,7 +105,7 @@ export class Traffic {
       // Out past the trees, but not for ever in a dense wood: there it stands among them.
       for (let tries = 0; tries < 8 && taken(); tries++) across += side * T.gridGap;
       _spot.set(across, this.field.height(across, z) + 1, z);
-      this.spawn(_spot.clone(), 0, 0);
+      this.spawn(_spot.clone(), 0, 0, { racing: true, skill });
     }
     this.waiting = true;
     this.timer = T.spawnGapMin;
@@ -175,14 +177,15 @@ export class Traffic {
    * Places a car facing `yaw` (by default roughly downhill), rolling that way at `rolling` × its
    * cruise speed (by default already going, as if mid-run).
    */
-  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8): void {
+  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, { racing = false, skill = null as number | null } = {}): void {
     const T = TRAFFIC;
     const cruise = T.cruiseMin + Math.random() * (T.cruiseMax - T.cruiseMin);
+    const style: DriverStyle = skill === null ? { cruiseSpeed: cruise, racing } : { skill, racing };
     const paint = newPaint(this.playerPaint, this.active.map((a) => a.paint));
     const car = this.createCar(at, yaw, paint);
     const speed = cruise * rolling;
     car.body.setLinvel({ x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed }, true);
-    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, cruise), paint, name: null });
+    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, style), paint, name: null });
     this.nameCars();
   }
 
