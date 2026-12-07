@@ -627,7 +627,8 @@ export class Game {
     this.audio.setTimeScale(this.timeScale);
     /** Game time this frame: slowed down in slow motion. */
     const gt = dt * this.timeScale;
-    if (this.devMode) this.traceDrivers(gt);
+    // The traces' clock stands still while paused, so a long look round doesn't push their records out.
+    if (this.devMode && !this.paused) this.traceDrivers(gt);
 
     if (this.paused) {
       // Everything stands still except the camera, which runs on real time so the frozen

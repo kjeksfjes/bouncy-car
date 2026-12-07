@@ -210,7 +210,8 @@ const AI = {
    * attempt); from the stops at `swapStops`, it also tries backing on with the steering the other
    * way (pulling the nose off a trunk, then swinging it round); from each stop, forward arcs at
    * `outSteers`, out to `outLength` m in `outStep` m steps,
-   * turning at most `outTurn` rad before going straight. A way out runs clear at least `minOut`
+   * turning at most `outTurn` rad before going straight (an arc turning toward the route's way also
+   * tries stopping its turn there, if that's nearer: so it doesn't swing on past it). A way out runs clear at least `minOut`
    * m; it scores its clear run (up to outLength), `exitRoute` × how well it heads the way the
    * route goes, less `costBack` per m reversed. While backing it stops short of a trunk
    * `backLookout` m behind its tail. Driving out it creeps at `outSpeed` m/s for up to `outDistance`
@@ -306,6 +307,11 @@ const AI = {
    * only wedges it against the trunk: it backs and turns to face the path at once, as for a path behind.
    */
   pinnedSpeed: 1.5,
+  /**
+   * A way out planned more than `pathFresh` s ago is planned again before it backs and turns for
+   * it: at speed the car may have run well past the way's start, which then lies behind it.
+   */
+  pathFresh: 0.1,
   noseReach: 3,
   noseClearance: 1,
   pinnedTurn: 0.3,
@@ -546,6 +552,8 @@ export class AiDriver {
   private readonly woods: WoodsPlanner;
   private path: PathPoint[] | null = null;
   private pathAt = 0;
+  /** When it last planned its way out (its own time, s). */
+  private pathPlanned = -Infinity;
   /** Seconds until it may back and turn to face its path again. */
   private turnWait = 0;
   /** The ground's height along a heading, kept to fill each time (see sampleAhead). */
@@ -712,20 +720,7 @@ export class AiDriver {
       this.forest = trees >= (this.forest ? this.A.forestExit : this.A.forestEnter);
       if (this.forest) {
         this.cairn = null;
-        this.path = this.woods.plan(pos.x, pos.z, this.A.forestTreeClearance);
-        this.pathAt = 0;
-        if (this.debug) {
-          const squares: AiDebug['squares'] = [];
-          this.woods.forEachSquare((x, z, blocked) => squares.push({ x, z, blocked }));
-          this.debug.squares = squares;
-          this.debug.plans++;
-        }
-        if (this.path) this.hazardAt = Infinity;
-        else this.seekOpen(pos);
-        if (this.trace) {
-          const path = this.path && this.path.filter((_, i) => i % TRACE.pathEvery === 0).map((q): [number, number] => [r2(q.x), r2(q.z)]);
-          this.trace.push({ t: this.trace.now, kind: 'woods', x: r2(pos.x), z: r2(pos.z), path, openYaw: this.path ? null : r2(this.routeYaw) });
-        }
+        this.planWayOut(pos);
       } else {
         this.path = null;
         this.pickCairn(pos);
@@ -735,11 +730,13 @@ export class AiDriver {
 
     // In the wood with a way out: follow it, first backing and turning to face it if it lies behind,
     // or off to the side with the nose against a trunk (see AI.pinnedSpeed).
-    const way = this.forest && this.path ? this.followPath(pos) : null;
-    const off = way === null ? 0 : Math.abs(wrapAngle(way.yaw - carYaw));
-    const behind = way !== null && off > this.A.pathBehind;
-    const pinned =
-      way !== null && off > this.A.pinnedTurn && Math.abs(speed) < this.A.pinnedSpeed && this.firstTree(pos, carYaw, this.A.noseReach, 0.25, this.A.noseClearance) < Infinity;
+    let { way, behind, pinned } = this.wayOut(pos, carYaw, speed);
+    // Before turning round for it, a way planned a while back is planned again from here: the car
+    // may have run on past where it started (see AI.pathFresh).
+    if ((behind || pinned) && this.time - this.pathPlanned > this.A.pathFresh) {
+      this.planWayOut(pos);
+      ({ way, behind, pinned } = this.wayOut(pos, carYaw, speed));
+    }
     // Swinging round at speed would throw it into the trunks: straight on, braking, first.
     if (behind && Math.abs(speed) > this.A.pathTurnSpeed) {
       this.madeProgress(pos);
@@ -748,7 +745,7 @@ export class AiDriver {
     if ((behind || pinned) && this.turnWait <= 0) {
       this.turnWait = this.A.pathTurnEvery;
       this.trace?.event(behind ? 'way out lies behind: backing and turning to face it' : 'nose against a trunk: backing and turning to its way out', pos);
-      this.routeYaw = way.yaw;
+      this.routeYaw = way!.yaw;
       const plan = this.planEscape(car, pos, carYaw, this.A.maxBack, this.A.exitPath);
       if (plan) {
         this.manoeuvre = plan;
@@ -1046,7 +1043,7 @@ export class AiDriver {
 
   /**
    * The best arc to drive off along from (x, z, yaw): each of AI.outSteers held until it has
-   * turned AI.outTurn, then straight, as far as it runs clear (up to AI.outLength). It scores that
+   * turned AI.outTurn (or, turning toward the route's way, just to it), then straight, as far as it runs clear (up to AI.outLength). It scores that
    * run, how well it ends up heading the route's way (× `routeWeight`), and none toward the shunned
    * heading. Null with its nose against a trunk: pulling on would only push into it (the body's
    * other circles may start against one, and count once they've come clear).
@@ -1055,17 +1052,22 @@ export class AiDriver {
     const A = this.A;
     if (circleBlocked(this.obstacles, x, z, yaw, FOOTPRINT.circles[0])) return null;
     let best: { steer: number; clear: number; exitYaw: number; score: number } | null = null;
+    const toRoute = wrapAngle(this.routeYaw - yaw);
     for (const steer of A.outSteers) {
-      const armed = this.armed(x, z, yaw);
-      const pose = { x, z, yaw };
-      let clear = 0;
-      for (let d = A.outStep; d <= A.outLength + 1e-6; d += A.outStep) {
-        this.advance(car, pose, A.outStep, steer, A.outTurn, yaw);
-        if (this.footprintBlocked(pose.x, pose.z, pose.yaw, armed) || this.tooSteep(pose.x, pose.z, pose.yaw, 1)) break;
-        clear = d;
+      // Turning toward the route's way, it may also stop turning once it heads that way.
+      const turns = steer !== 0 && Math.sign(steer) === Math.sign(toRoute) && Math.abs(toRoute) < A.outTurn ? [Math.abs(toRoute), A.outTurn] : [A.outTurn];
+      for (const turn of turns) {
+        const armed = this.armed(x, z, yaw);
+        const pose = { x, z, yaw };
+        let clear = 0;
+        for (let d = A.outStep; d <= A.outLength + 1e-6; d += A.outStep) {
+          this.advance(car, pose, A.outStep, steer, turn, yaw);
+          if (this.footprintBlocked(pose.x, pose.z, pose.yaw, armed) || this.tooSteep(pose.x, pose.z, pose.yaw, 1)) break;
+          clear = d;
+        }
+        const score = clear + routeWeight * Math.cos(wrapAngle(pose.yaw - this.routeYaw)) - this.tabooCost(pose.yaw);
+        if (!best || score > best.score) best = { steer, clear, exitYaw: pose.yaw, score };
       }
-      const score = clear + routeWeight * Math.cos(wrapAngle(pose.yaw - this.routeYaw)) - this.tabooCost(pose.yaw);
-      if (!best || score > best.score) best = { steer, clear, exitYaw: pose.yaw, score };
     }
     return best;
   }
@@ -1499,6 +1501,42 @@ export class AiDriver {
    * AI.pathLook m that it can see past the trunks, and how sharply the path bends after that point
    * (rad). Null once it has come to the path's end.
    */
+  /**
+   * In forest mode, plans its way out of the wood from `pos` (see WoodsPlanner), or failing one,
+   * heads for open ground (see seekOpen).
+   */
+  private planWayOut(pos: THREE.Vector3): void {
+    this.path = this.woods.plan(pos.x, pos.z, this.A.forestTreeClearance);
+    this.pathAt = 0;
+    this.pathPlanned = this.time;
+    if (this.debug) {
+      const squares: AiDebug['squares'] = [];
+      this.woods.forEachSquare((x, z, blocked) => squares.push({ x, z, blocked }));
+      this.debug.squares = squares;
+      this.debug.plans++;
+    }
+    if (this.path) this.hazardAt = Infinity;
+    else this.seekOpen(pos);
+    if (this.trace) {
+      const path = this.path && this.path.filter((_, i) => i % TRACE.pathEvery === 0).map((q): [number, number] => [r2(q.x), r2(q.z)]);
+      this.trace.push({ t: this.trace.now, kind: 'woods', x: r2(pos.x), z: r2(pos.z), path, openYaw: this.path ? null : r2(this.routeYaw) });
+    }
+  }
+
+  /**
+   * In forest mode with a way out: where on it to steer for (see followPath), and whether that lies
+   * behind (AI.pathBehind) or off to the side with its nose against a trunk (AI.pinnedSpeed).
+   */
+  private wayOut(pos: THREE.Vector3, carYaw: number, speed: number): { way: { yaw: number; bend: number } | null; behind: boolean; pinned: boolean } {
+    const A = this.A;
+    const way = this.forest && this.path ? this.followPath(pos) : null;
+    if (!way) return { way, behind: false, pinned: false };
+    const off = Math.abs(wrapAngle(way.yaw - carYaw));
+    const behind = off > A.pathBehind;
+    const pinned = !behind && off > A.pinnedTurn && Math.abs(speed) < A.pinnedSpeed && this.firstTree(pos, carYaw, A.noseReach, 0.25, A.noseClearance) < Infinity;
+    return { way, behind, pinned };
+  }
+
   private followPath(pos: THREE.Vector3): { yaw: number; bend: number } | null {
     const A = this.A;
     const path = this.path!;
