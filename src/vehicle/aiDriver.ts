@@ -22,8 +22,14 @@ const AI = {
   /** Cap on the look-ahead (m); also bounds the scan if speed is ever garbage. */
   lookMax: 80,
   sampleStep: 2.5,
-  /** Gap to keep between the car's centre line and a trunk (≈ half car width + margin). */
+  /**
+   * Gap to keep between the car's centre line and a trunk (≈ half car width + margin), on open
+   * ground `clearancePerSpeed` m more per m/s it's going: fast, it can't hold a line that finely
+   * (it slides, the slope pulls it, and braking hard takes the grip it would turn with), so a
+   * heading that only just misses a trunk isn't clear.
+   */
   clearance: 2.2,
+  clearancePerSpeed: 0.06,
   /** Cost weights for picking a heading: off the route, turning, a tree in the way. */
   costOffRoute: 0.8,
   costTurn: 0.6,
@@ -166,8 +172,13 @@ const AI = {
   blockWidth: 2,
   blockSpeed: 2,
   blockAfter: 1,
-  /** Steering gain: steer input per radian of heading error. */
+  /**
+   * Steering: `steerGain` steer input per radian of heading error, less what it's turning already
+   * (rad/s) × `steerDamp` s, so it eases onto a heading instead of swinging past it. Over bumps
+   * that matters most: a car leaves the ground still turning as it was, and lands crooked.
+   */
   steerGain: 2.2,
+  steerDamp: 0.4,
   /**
    * Allowed overspeed before braking (m/s); gravity alone keeps pushing downhill. `carefulMargin`
    * where it's taking care (something ahead caps it, or among many trees): the slope would carry
@@ -253,7 +264,10 @@ const AI = {
   escapeTime: 6,
   /**
    * Forest mode, among many trees: checked every routeEvery s by counting the trees within
-   * `forestRadius` m of the car. It goes in at `forestEnter` of them and out under `forestExit`.
+   * `forestRadius` m of the car. It goes in at `forestEnter` of them and out under `forestExit`;
+   * but not while any of the route's headings (see routeCandidates) is clear of trunks (`clearance`
+   * m off them) for `forestClearAhead` m: a wide gap through the trees, or open ground beside them,
+   * which the long-range route can take.
    * Trees about cap its speed, by how many stand within forestRadius m: `treeSpeeds[n]` m/s with n
    * of them (none past the list: forestSpeed). They're looked for at the same time where it is and
    * `woodsStep` m at a time out to `woodsLook` m the way it's going, and it slows in time to be down
@@ -275,6 +289,7 @@ const AI = {
   woodsBrake: 3,
   forestEnter: 4,
   forestExit: 3,
+  forestClearAhead: 30,
   forestSpeed: 8,
   forestCreep: 4,
   forestCaution: 8,
@@ -718,7 +733,8 @@ export class AiDriver {
       const trees = this.obstacles.treesWithin(pos.x, pos.z, this.A.forestRadius);
       this.treeCap = this.treeLimit(pos, car.velocity, trees, 0);
       this.woodsCap = this.treeLimit(pos, car.velocity, trees, this.A.woodsFrom);
-      this.forest = trees >= (this.forest ? this.A.forestExit : this.A.forestEnter);
+      const crowded = trees >= (this.forest ? this.A.forestExit : this.A.forestEnter);
+      this.forest = crowded && !this.clearWay(pos);
       if (this.forest) {
         this.cairn = null;
         this.planWayOut(pos);
@@ -760,7 +776,7 @@ export class AiDriver {
     const forest = this.forest;
     const look = forest ? this.A.forestLook : Math.min(this.A.lookMax, this.A.lookBase + Math.max(0, speed) * this.A.lookPerSpeed);
     const step = forest ? this.A.forestStep : this.A.sampleStep;
-    const clearance = forest ? this.A.forestTreeClearance : this.A.clearance;
+    const clearance = forest ? this.A.forestTreeClearance : this.A.clearance + Math.max(0, speed) * this.A.clearancePerSpeed;
     const candidates = forest ? this.A.forestCandidates : this.A.candidates;
     const spread = this.escape > 0 ? this.A.escapeSpread : forest ? this.A.forestSpread : this.A.spread;
     const costTree = forest ? this.A.costForestTree : this.A.costTree;
@@ -816,7 +832,9 @@ export class AiDriver {
     }
 
     const error = wrapAngle(bestYaw - carYaw);
-    const steer = THREE.MathUtils.clamp(error * this.A.steerGain, -1, 1);
+    // Yaw here turns toward −x from −z, as the body's spin about +y does.
+    const turning = car.body.angvel().y;
+    const steer = THREE.MathUtils.clamp((error - turning * this.A.steerDamp) * this.A.steerGain, -1, 1);
 
     // Slow in time for what lies ahead.
     const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, others);
@@ -1332,6 +1350,16 @@ export class AiDriver {
       if (this.obstacles.blocking(from.x + (x - from.x) * t, from.z + (z - from.z) * t, this.A.goalSight, except)) return false;
     }
     return true;
+  }
+
+  /** Whether any of the route's headings (see AI.routeCandidates) is clear of trunks for AI.forestClearAhead m. */
+  private clearWay(pos: THREE.Vector3): boolean {
+    const A = this.A;
+    for (let i = 0; i < A.routeCandidates; i++) {
+      const yaw = -A.routeSpread + (2 * A.routeSpread * i) / (A.routeCandidates - 1);
+      if (this.firstTree(pos, yaw, A.forestClearAhead) === Infinity) return true;
+    }
+    return false;
   }
 
   /**
