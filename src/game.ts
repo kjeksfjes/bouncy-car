@@ -20,6 +20,7 @@ import { Visibility } from './render/visibility';
 import { Traffic } from './traffic';
 import { AiDriver, emptyAiDebug } from './vehicle/aiDriver';
 import { Car, crashWarmUpObjects, type CarEvents, type CarInput } from './vehicle/car';
+import { smashedLensWarmUp } from './vehicle/smashedLens';
 import { HULL_HOOKS } from './world/hullHooks';
 import { clearPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
@@ -792,11 +793,14 @@ export class Game {
     this.positions.update(racers);
     this.compass.update(dt, this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere(), this.splits.text);
-    // The first frame compiles what a crash first shows (glass shards, cracked panes, light wires),
-    // so the first crash doesn't stall on it.
+    // The first frame compiles what a crash first shows (glass shards, cracked panes, smashed
+    // lenses, light wires, and the sun's flare as the camera swings round) and works out what the
+    // car's first crash needs (see Car.warmCrash), so it doesn't stall on them.
     if (!this.warmedUp) {
       this.debris.warmUp();
-      this.stage.warmUp(crashWarmUpObjects());
+      this.car.warmCrash();
+      const lenses = [...Object.values(this.car.model.smashedLens), ...this.car.model.lights.flatMap((l) => (l.smashed ? [l.smashed] : []))];
+      this.stage.warmUp([...crashWarmUpObjects(), ...smashedLensWarmUp(lenses, this.car.model.lampGlows[0].lens)]);
       this.warmedUp = true;
     }
     this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);

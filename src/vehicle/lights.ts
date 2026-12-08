@@ -156,8 +156,14 @@ const TENSION_SMOOTHING = 0.05;
 const SOCKET_RAY_START = 0.4;
 /** An empty socket sits this far (m) proud of the surface it's snapped to. */
 const SOCKET_LIFT = 0.004;
-/** The shell's triangles within this (m) of an empty socket, when it's first laid, are the ones its patch is bent onto. */
+/**
+ * The shell's triangles within this (m) of a socket as built are the ones its empty patch is laid
+ * and bent onto. Found once per body layout (all cars of a model share it), at load (see
+ * CarLights.warmSockets): going through the whole shell in a crash stalls it.
+ */
 const SOCKET_NEAR = 0.35;
+/** Per body layout (the shell's corner count) and fixture (by name): the shell's triangles near its socket. */
+const nearBySocket = new Map<string, number[]>();
 const _ray = new THREE.Ray();
 const _toSocket = new THREE.Matrix4();
 const _a = new THREE.Vector3();
@@ -256,7 +262,6 @@ export function lightWireWarmUp(): THREE.Mesh {
   wire.set(new THREE.Vector3(), new THREE.Vector3(0, -0.1, 0), 0.12);
   return wire.mesh;
 }
-const raycaster = new THREE.Raycaster();
 const _w = new THREE.Vector3();
 const _turn = new THREE.Quaternion();
 const _w2 = new THREE.Vector3();
@@ -644,17 +649,12 @@ export class CarLights {
    */
   private snapSocket(f: Fixture): void {
     if (!f.socket) return;
-    this.root.updateMatrixWorld(true);
-    const origin = this.root.localToWorld(_v.copy(f.socketNow).addScaledVector(f.normal, SOCKET_RAY_START));
-    const inward = _d.copy(f.normal).negate().transformDirection(this.root.matrixWorld);
-    raycaster.set(origin, inward);
-    raycaster.far = SOCKET_RAY_START * 2;
-    const hit = raycaster.intersectObject(this.shell, false)[0];
-    if (!hit?.face) return;
-    // The shell is an unrotated child of the root, so its face normals are car-local directions.
-    const normal = _n.copy(hit.face.normal);
+    _ray.origin.copy(f.socketNow).addScaledVector(f.normal, SOCKET_RAY_START);
+    _ray.direction.copy(f.normal).negate();
+    const normal = _n;
+    if (!this.castNear(f, _w, normal)) return;
     if (normal.dot(f.normal) < 0) normal.negate();
-    f.socketNow.copy(this.root.worldToLocal(hit.point)).addScaledVector(normal, SOCKET_LIFT);
+    f.socketNow.copy(_w).addScaledVector(normal, SOCKET_LIFT);
     f.socket.position.copy(f.socketNow);
     f.socket.quaternion.setFromUnitVectors(f.normal, normal);
     this.bendSocket(f, normal);
@@ -669,21 +669,6 @@ export class CarLights {
   private bendSocket(f: Fixture, out: THREE.Vector3): void {
     const socket = f.socket!;
     const shape = f.socketShape!;
-    const geometry = this.shell.geometry;
-    const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
-    const index = geometry.getIndex();
-    const corner = (t: number, k: number) => (index ? index.getX(t + k) : t + k);
-    const offset = this.shell.position;
-    if (!f.nearTris) {
-      f.nearTris = [];
-      // By each triangle's box, not its corners: the side panels are long strips.
-      const corners = index ? index.count : pos.count;
-      for (let t = 0; t + 2 < corners; t += 3) {
-        _box.makeEmpty();
-        for (let k = 0; k < 3; k++) _box.expandByPoint(_v.fromBufferAttribute(pos, corner(t, k)).add(offset));
-        if (_box.distanceToPoint(f.socketNow) < SOCKET_NEAR) f.nearTris.push(t);
-      }
-    }
     socket.updateMatrix();
     _toSocket.copy(socket.matrix).invert();
     const attr = socket.geometry.getAttribute('position') as THREE.BufferAttribute;
@@ -692,24 +677,65 @@ export class CarLights {
       _v.fromArray(shape, i * 3).applyMatrix4(socket.matrix);
       _ray.origin.copy(_v).addScaledVector(out, SOCKET_RAY_START);
       _ray.direction.copy(out).negate();
-      let best = Infinity;
-      for (const t of f.nearTris) {
-        _a.fromBufferAttribute(pos, corner(t, 0)).add(offset);
-        _b.fromBufferAttribute(pos, corner(t, 1)).add(offset);
-        _c.fromBufferAttribute(pos, corner(t, 2)).add(offset);
-        if (!_ray.intersectTriangle(_a, _b, _c, false, _hit)) continue;
-        const d = _hit.distanceTo(_ray.origin);
-        if (d < best) {
-          best = d;
-          _w.copy(_hit);
-        }
-      }
-      if (best <= SOCKET_RAY_START * 2) _v.copy(_w).addScaledVector(out, SOCKET_LIFT);
+      if (this.castNear(f, _w)) _v.copy(_w).addScaledVector(out, SOCKET_LIFT);
       _v.applyMatrix4(_toSocket);
       attr.setXYZ(i, _v.x, _v.y, _v.z);
     }
     attr.needsUpdate = true;
     socket.geometry.computeBoundingSphere();
+  }
+
+  /**
+   * Where `_ray` (car-local) first meets the shell within SOCKET_RAY_START × 2, trying only the
+   * triangles near `f`'s socket (see nearTrisOf): into `point`, and the face's normal into `normal`.
+   * False if it meets none.
+   */
+  private castNear(f: Fixture, point: THREE.Vector3, normal?: THREE.Vector3): boolean {
+    const pos = this.shell.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const index = this.shell.geometry.getIndex();
+    const offset = this.shell.position;
+    let best = SOCKET_RAY_START * 2;
+    let found = false;
+    for (const t of this.nearTrisOf(f)) {
+      _a.fromBufferAttribute(pos, index ? index.getX(t) : t).add(offset);
+      _b.fromBufferAttribute(pos, index ? index.getX(t + 1) : t + 1).add(offset);
+      _c.fromBufferAttribute(pos, index ? index.getX(t + 2) : t + 2).add(offset);
+      if (!_ray.intersectTriangle(_a, _b, _c, false, _hit)) continue;
+      const d = _hit.distanceTo(_ray.origin);
+      if (d > best) continue;
+      best = d;
+      found = true;
+      point.copy(_hit);
+      if (normal) THREE.Triangle.getNormal(_a, _b, _c, normal);
+    }
+    return found;
+  }
+
+  /** The shell's triangles near `f`'s socket as built (see SOCKET_NEAR), by their first corner's place in the index. */
+  private nearTrisOf(f: Fixture): number[] {
+    if (f.nearTris) return f.nearTris;
+    const pos = this.shell.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const index = this.shell.geometry.getIndex();
+    const corners = index ? index.count : pos.count;
+    const key = `${corners}:${f.name}`;
+    let tris = nearBySocket.get(key);
+    if (!tris) {
+      tris = [];
+      const offset = this.shell.position;
+      // By each triangle's box, not its corners: the side panels are long strips.
+      for (let t = 0; t + 2 < corners; t += 3) {
+        _box.makeEmpty();
+        for (let k = 0; k < 3; k++) _box.expandByPoint(_v.fromBufferAttribute(pos, index ? index.getX(t + k) : t + k).add(offset));
+        if (_box.distanceToPoint(f.socketRest) < SOCKET_NEAR) tris.push(t);
+      }
+      nearBySocket.set(key, tris);
+    }
+    return (f.nearTris = tris);
+  }
+
+  /** Finds the triangles near each socket (see nearTrisOf) now, if no car of this model has: at load, not in a crash. */
+  warmSockets(): void {
+    for (const f of this.fixtures) if (f.socket) this.nearTrisOf(f);
   }
 
   /** Keeps a dangling fixture out of its own car's body and above the snow (it has no collider). */

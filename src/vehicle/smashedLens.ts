@@ -93,6 +93,22 @@ export function breakLens(lens: THREE.Mesh, normal: THREE.Vector3, head: boolean
 }
 
 /**
+ * Small stand-ins drawn with each smashed-lens material (`materials`), for compiling their shaders
+ * at load (see Stage.warmUp): a lens is only smashed in a crash, and compiling then stalls it.
+ * They take their shadows from `lens`, a lens of the car (a shader differs with them).
+ */
+export function smashedLensWarmUp(materials: THREE.Material[], lens: THREE.Object3D): THREE.Mesh[] {
+  const geometry = new THREE.PlaneGeometry(0.01, 0.01);
+  geometry.setAttribute('aBreak', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 4), 4));
+  return materials.map((material) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.castShadow = lens.castShadow;
+    mesh.receiveShadow = lens.receiveShadow;
+    return mesh;
+  });
+}
+
+/**
  * Makes a smashed lens's material draw its break (see BREAK, breakLens), on top of what its shader
  * already does (its dust); `head` for a headlight's (its reflector shows through).
  */

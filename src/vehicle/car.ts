@@ -14,7 +14,7 @@ import { CarLights, lightWireWarmUp } from './lights';
 import { BodyOutline } from './outline';
 import { applyDent, inwardDirection } from './damage';
 import { grindPaint, wearPaint } from './paintWear';
-import { withSnow } from './snowCover';
+import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
@@ -1368,6 +1368,16 @@ export class Car {
       ground = Math.max(ground, field.height(t.x + _tmp.x, t.z + _tmp.z));
     }
     this.place(_p.set(t.x, ground + 1.5, t.z), _q);
+  }
+
+  /**
+   * Works out now what the first crash of a car of this model would otherwise stop to: where dust
+   * and snow reach its body (see warmCover) and the body round each lamp's socket (see
+   * CarLights.warmSockets). Once per model; call at load.
+   */
+  warmCrash(): void {
+    warmCover(this.model.pieces);
+    this.lights.warmSockets();
   }
 
   /**

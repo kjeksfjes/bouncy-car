@@ -616,6 +616,18 @@ function creep(pieces: CarPiece[]): void {
 }
 
 /**
+ * Works out, for the car's model, which vertices snow and dust reach (see exposureOf): done once per
+ * model, and slow (about a twentieth of a second), so at load rather than at the first hit.
+ */
+export function warmCover(pieces: CarPiece[]): void {
+  for (const piece of pieces) {
+    if (!piece.mesh.geometry.hasAttribute('aSnow')) continue;
+    exposureOf(piece, pieces, false);
+    exposureOf(piece, pieces, true);
+  }
+}
+
+/**
  * Calls `visit` for every vertex of the car's closed pieces with the snow attribute (all but the
  * wheels) that snow reaches (see EXPOSED), with its current position and rest normal (car-local),
  * how much snow reaches it (0..1), and its index. Marks a piece's attribute changed unless every

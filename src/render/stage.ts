@@ -626,7 +626,9 @@ export class Stage {
   /**
    * Compiles the shaders of everything in the scene (on screen or not), plus `extra` objects that
    * only show up later (put in the scene just for this), so they don't compile mid-game in a
-   * visible hitch.
+   * visible hitch. The sun's lens flare draws with materials of its own, outside the scene, and
+   * only while the sun is in view: it's drawn once here in front of the camera to compile them
+   * (else the first look toward the sun, as a crash swings the camera round, stalls on them).
    */
   warmUp(extra: THREE.Object3D[]): void {
     const group = new THREE.Group();
@@ -634,5 +636,13 @@ export class Stage {
     this.scene.add(group);
     this.renderer.compile(this.scene, this.camera);
     this.scene.remove(group);
+
+    const at = this.flare.position.clone();
+    const visible = this.flare.visible;
+    this.flare.position.copy(this.camera.position).addScaledVector(this.camera.getWorldDirection(_view), FLARE_DISTANCE);
+    this.flare.visible = true;
+    this.renderer.render(this.scene, this.camera);
+    this.flare.position.copy(at);
+    this.flare.visible = visible;
   }
 }

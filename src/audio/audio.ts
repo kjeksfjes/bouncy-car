@@ -3,7 +3,7 @@ import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
-import { glassBreak } from './glass';
+import { glassBreak, prepareGlass } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
@@ -709,6 +709,7 @@ class AudioEngine {
   private hornUp = 0;
 
   constructor() {
+    prepareGlass(this.ctx);
     loadEngineWorklet(this.ctx).then(
       () => (this.engineReady = true),
       (error) => console.error('Engine sound failed to load', error),

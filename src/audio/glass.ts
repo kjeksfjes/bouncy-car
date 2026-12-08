@@ -13,6 +13,8 @@
  *   ringier (still far short of a shard's ring), from `delay` s on.
  * - `crack`: a crack without a burst: a smaller pop and a few clicks within `spread` s.
  * - `level`: the burst's peak, and a crack's.
+ * - `variants`: how many bursts and cracks are rendered ahead (see prepareGlass) and picked from at
+ *   random.
  */
 export const GLASS = {
   pop: { decay: 0.0018, bodyHz: 550, bodyDecay: 0.035, body: 0.9 },
@@ -21,18 +23,57 @@ export const GLASS = {
   crack: { pop: 0.6, clicks: 7, spread: 0.035 },
   level: { shatter: 0.9, crack: 0.55 },
   seconds: 1.4,
+  variants: 6,
 };
 
 type Stream = { rate: number; halfLife: number; band: number[]; q: number[]; amp: number };
 
+/** The rendered bursts and cracks (see prepareGlass), and the one played last of each. */
+const rendered = { shatter: [] as AudioBuffer[], crack: [] as AudioBuffer[] };
+const lastPlayed = { shatter: -1, crack: -1 };
+
 /**
- * Plays a pane breaking into `out`: bursting (`shattered`) or only cracking. `pitch` below 1 is
- * slow motion: lower and longer. Rendered sample by sample into a buffer (a few hundred clicks
- * would be a few hundred nodes each), which takes about a millisecond.
+ * Renders GLASS.variants bursts and cracks ahead, one every few frames: each takes about ten
+ * milliseconds, too long for the frame of a crash.
+ */
+export function prepareGlass(ctx: BaseAudioContext): void {
+  for (let i = 0; i < GLASS.variants * 2; i++) {
+    setTimeout(() => {
+      const kind = i % 2 ? 'crack' : 'shatter';
+      if (rendered[kind].length < GLASS.variants) rendered[kind].push(renderGlass(ctx.sampleRate, kind === 'shatter'));
+    }, 100 * (i + 1));
+  }
+}
+
+/**
+ * Plays a pane breaking into `out`: bursting (`shattered`) or only cracking, one of the rendered
+ * ones at random (not the last one again), or a new one if none is ready yet. `pitch` below 1 is
+ * slow motion: lower and longer.
  */
 export function glassBreak(ctx: BaseAudioContext, out: AudioNode, shattered: boolean, pitch = 1): void {
+  const kind = shattered ? 'shatter' : 'crack';
+  const ready = rendered[kind];
+  let buffer: AudioBuffer;
+  if (ready.length < 2) {
+    buffer = renderGlass(ctx.sampleRate, shattered);
+    if (ready.length < GLASS.variants) ready.push(buffer);
+  } else {
+    let pick = Math.floor(Math.random() * ready.length);
+    if (pick === lastPlayed[kind]) pick = (pick + 1) % ready.length;
+    lastPlayed[kind] = pick;
+    buffer = ready[pick];
+  }
+  const src = new AudioBufferSourceNode(ctx, { buffer, playbackRate: pitch });
+  src.connect(out);
+  src.start();
+}
+
+/**
+ * A pane breaking, at sample rate `rate`: bursting or only cracking. Rendered sample by sample into
+ * a buffer (a few hundred clicks would be a few hundred nodes each).
+ */
+function renderGlass(rate: number, shattered: boolean): AudioBuffer {
   const G = GLASS;
-  const rate = ctx.sampleRate;
   const data = new Float32Array(Math.ceil((shattered ? G.seconds : 0.25) * rate));
   const popLevel = shattered ? 1 : G.crack.pop;
   addPop(data, rate, popLevel);
@@ -52,9 +93,7 @@ export function glassBreak(ctx: BaseAudioContext, out: AudioNode, shattered: boo
 
   const buffer = new AudioBuffer({ length: data.length, sampleRate: rate });
   buffer.copyToChannel(data, 0);
-  const src = new AudioBufferSourceNode(ctx, { buffer, playbackRate: pitch });
-  src.connect(out);
-  src.start();
+  return buffer;
 }
 
 /** The stress letting go: a near-instant crack of white noise, and the pane's duller give under it. */
