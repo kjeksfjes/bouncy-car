@@ -226,7 +226,8 @@ const AI = {
    * m; it scores its clear run (up to outLength), `exitRoute` × how well it heads the way the
    * route goes, less `costBack` per m reversed. While backing it stops short of a trunk
    * `backLookout` m behind its tail. Driving out it creeps at `outSpeed` m/s for up to `outDistance`
-   * m, then holds that heading `exitHold` s. `replans` more reverses are tried before it counts as stuck again.
+   * m, then holds that heading `exitHold` s, unless it heads more than a right angle off the route
+   * (and it isn't escaping any way it can): then it plans its route again at once. `replans` more reverses are tried before it counts as stuck again.
    * Ground rising more than `maxClimb` (rise per m) the way it's going, at its leading edge, blocks
    * an arc like a trunk does: it can't drive up a rock face. On every arc the body keeps `planMargin`
    * m more off the trunks than touching (the car doesn't follow an arc that exactly), or as much of it,
@@ -245,7 +246,7 @@ const AI = {
   outStep: 1,
   outTurn: 1.3,
   minOut: 5,
-  exitRoute: 2,
+  exitRoute: 6,
   costBack: 0.4,
   backLookout: 0.8,
   outSpeed: 3.5,
@@ -997,8 +998,9 @@ export class AiDriver {
       return { input, reset: false };
     }
     this.manoeuvre = null;
+    const backwards = Math.abs(wrapAngle(m.exitYaw - this.routeYaw)) > Math.PI / 2 && this.escape <= 0;
     this.routeYaw = m.exitYaw;
-    this.routeTimer = A.exitHold;
+    this.routeTimer = backwards ? 0 : A.exitHold;
     this.madeProgress(pos);
     return null;
   }
