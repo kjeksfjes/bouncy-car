@@ -23,13 +23,20 @@ const AI = {
   lookMax: 80,
   sampleStep: 2.5,
   /**
+   * On open ground each heading is looked along the way the car can get onto it: from the way it's
+   * going, turning as hard as its steering lock allows and, at speed, as the tyres hold at
+   * `swerveGrip` m/s² (× the grip), then straight on. A swerve it can't make in time runs into
+   * whatever it would pass on the way. In forest mode, slow, headings are straight lines from the car.
+   */
+  swerveGrip: 10,
+  /**
    * Gap to keep between the car's centre line and a trunk (≈ half car width + margin), on open
    * ground `clearancePerSpeed` m more per m/s it's going: fast, it can't hold a line that finely
    * (it slides, the slope pulls it, and braking hard takes the grip it would turn with), so a
    * heading that only just misses a trunk isn't clear.
    */
   clearance: 2.2,
-  clearancePerSpeed: 0.06,
+  clearancePerSpeed: 0.03,
   /** Cost weights for picking a heading: off the route, turning, a tree in the way. */
   costOffRoute: 0.8,
   costTurn: 0.6,
@@ -416,7 +423,8 @@ function tuningFor(skill: number): typeof AI {
 /**
  * What the driver weighed, for the debug view: filled only while `AiDriver.debug` is set.
  * - `fan`: the headings it tried this frame (yaw), how far each ran clear of trees, out to `look` m,
- *   and whether crests that way would slow it (`bumpy`, see AI.costCrest).
+ *   and whether crests that way would slow it (`bumpy`, see AI.costCrest); each looked along the
+ *   turn onto it from `fanFrom`, at most `fanCurve` rad per m (see AI.swerveGrip and turnOnto).
  * - `chosen`: the heading it went for; `route`: the long-range route's.
  * - `squares`: the squares the woods planner last looked at (blocked by a trunk or not), and `plans`
  *   counts the plans, so a view knows when they've changed.
@@ -428,6 +436,8 @@ function tuningFor(skill: number): typeof AI {
  */
 export interface AiDebug {
   fan: { yaw: number; clear: number; bumpy: boolean }[];
+  fanFrom: number;
+  fanCurve: number;
   look: number;
   chosen: number;
   route: number;
@@ -441,7 +451,32 @@ export interface AiDebug {
 
 /** An empty AiDebug, to hand a driver. */
 export function emptyAiDebug(): AiDebug {
-  return { fan: [], look: 0, chosen: 0, route: 0, squares: [], plans: 0, reason: '', cairn: null, company: [], limit: null };
+  return { fan: [], fanFrom: 0, fanCurve: Infinity, look: 0, chosen: 0, route: 0, squares: [], plans: 0, reason: '', cairn: null, company: [], limit: null };
+}
+
+/**
+ * Walks the way from (x, z), heading `from`, onto heading `to`: turning at most `curve` rad per m
+ * (Infinity: at once), then straight on, `step` m at a time out to `length` m. Calls `visit` at
+ * each step with the point and how far along; stops early if it returns true.
+ */
+export function turnOnto(
+  x: number,
+  z: number,
+  from: number,
+  to: number,
+  curve: number,
+  step: number,
+  length: number,
+  visit: (x: number, z: number, d: number) => boolean | void,
+): void {
+  let heading = from;
+  for (let d = step; d <= length + 1e-6; d += step) {
+    const left = wrapAngle(to - heading);
+    heading += Math.sign(left) * Math.min(Math.abs(left), curve * step);
+    x -= Math.sin(heading) * step;
+    z -= Math.cos(heading) * step;
+    if (visit(x, z, d)) return;
+  }
 }
 
 /** What ahead holds the speed down (see speedLimit). */
@@ -778,6 +813,11 @@ export class AiDriver {
     const look = forest ? this.A.forestLook : Math.min(this.A.lookMax, this.A.lookBase + Math.max(0, speed) * this.A.lookPerSpeed);
     const step = forest ? this.A.forestStep : this.A.sampleStep;
     const clearance = forest ? this.A.forestTreeClearance : this.A.clearance + Math.max(0, speed) * this.A.clearancePerSpeed;
+    // On open ground, each heading along the turn onto it from the way the car is going (see AI.swerveGrip).
+    const v = car.velocity;
+    const level = Math.hypot(v.x, v.z);
+    const from = forest || level < 2 ? carYaw : Math.atan2(-v.x, -v.z);
+    const curve = forest ? Infinity : this.turnCurve(car, level);
     const candidates = forest ? this.A.forestCandidates : this.A.candidates;
     const spread = this.escape > 0 ? this.A.escapeSpread : forest ? this.A.forestSpread : this.A.spread;
     const costTree = forest ? this.A.costForestTree : this.A.costTree;
@@ -796,12 +836,14 @@ export class AiDriver {
     const debug = this.debug;
     if (debug) {
       debug.fan.length = 0;
+      debug.fanFrom = from;
+      debug.fanCurve = curve;
       debug.look = look;
     }
     for (let i = 0; i < (way ? 0 : candidates); i++) {
       const off = -spread + (2 * spread * i) / (candidates - 1);
       const yaw = wrapAngle(this.routeYaw + off);
-      const treeDist = this.firstTree(pos, yaw, look, step, clearance);
+      const treeDist = this.firstTreeOnTurn(pos, from, yaw, curve, look, step, clearance);
       if (recrest) this.crestCosts[i] = this.crestCost(car, pos, yaw, cruise);
       const crestCost = crests ? (this.crestCosts[i] ?? 0) : 0;
       debug?.fan.push({ yaw, clear: Math.min(treeDist, look), bumpy: crestCost > 0 });
@@ -1362,6 +1404,28 @@ export class AiDriver {
       if (this.firstTree(pos, yaw, A.forestClearAhead) === Infinity) return true;
     }
     return false;
+  }
+
+  /** How tightly (rad per m) the car can turn at `speed` m/s: its steering lock's, or what the tyres hold (AI.swerveGrip). */
+  private turnCurve(car: Car, speed: number): number {
+    const S = car.cfg.steering;
+    const W = car.cfg.wheels;
+    const lock = THREE.MathUtils.lerp(S.maxAngle, S.minAngle, Math.min(1, speed / S.fullSpeed));
+    return Math.min(Math.tan(lock) / (W.rearZ - W.frontZ), (this.A.swerveGrip * car.grip) / Math.max(1, speed * speed));
+  }
+
+  /**
+   * Distance along the way onto heading `yaw` (see turnOnto) to the first tree or boulder within
+   * `clearance` m of it, checked every `step` m (the cairn it's going for doesn't count), or Infinity.
+   */
+  private firstTreeOnTurn(pos: THREE.Vector3, from: number, yaw: number, curve: number, look: number, step: number, clearance: number): number {
+    let hit = Infinity;
+    turnOnto(pos.x, pos.z, from, yaw, curve, step, look, (x, z, d) => {
+      if (!this.obstacles.blocking(x, z, clearance, this.cairn ?? undefined)) return false;
+      hit = d;
+      return true;
+    });
+    return hit;
   }
 
   /**

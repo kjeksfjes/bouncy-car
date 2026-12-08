@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import type { AiDebug } from '../vehicle/aiDriver';
+import { turnOnto, type AiDebug } from '../vehicle/aiDriver';
 import type { PathPoint } from '../vehicle/woodsPath';
 
 /**
  * Looks of the autopilot's debug view (Shift+P), drawn as flat strips on the ground.
- * - The headings it tries each frame: a strip each, as far as it runs clear (`clear`, `limit` where
+ * - The headings it tries each frame: a strip each, along the turn onto it (AiDebug.fanCurve), as
+ *   far as it runs clear (`clear`, `limit` where
  *   crests that way would slow it, or `blocked` where a tree stops it), `fanWidth` m wide; the one it
  *   steers for in `chosen`, `chosenLength` m out (no further than it looks), ending in an arrow head
  *   `chosenHead` m long and as wide, built on the stem's end corners: one shape, no seam or overlap.
@@ -170,7 +171,11 @@ export class AiDebugView {
       this.strip([{ x: end.x - r, z: end.z }, { x: end.x + r, z: end.z }], L.goalSize, L.path);
     } else {
       ray(debug.route, L.routeLength, L.routeWidth, L.route);
-      for (const { yaw, clear, bumpy } of debug.fan) ray(yaw, clear, L.fanWidth, clear < debug.look ? L.blocked : bumpy ? L.limit : L.clear);
+      for (const { yaw, clear, bumpy } of debug.fan) {
+        const points: PathPoint[] = [{ x: at.x, z: at.z }];
+        turnOnto(at.x, at.z, debug.fanFrom, yaw, debug.fanCurve, L.step, Math.min(clear, debug.look), (x, z) => void points.push({ x, z }));
+        this.strip(points, L.fanWidth, clear < debug.look ? L.blocked : bumpy ? L.limit : L.clear);
+      }
     }
     const reach = Math.min(debug.look, L.chosenLength);
     ray(debug.chosen, reach - L.chosenHead, L.chosenWidth, L.chosen);
