@@ -1,3 +1,5 @@
+import { clock } from './race';
+
 /**
  * Dev: the split timer. A split every `every` m downhill from the start line; the last `shown`
  * of them are on screen.
@@ -55,10 +57,4 @@ export class SplitTimer {
     const splits = this.splits.slice(first).map((t, i) => `${(first + i + 1) * SPLITS.every} m ${clock(t)}`);
     return [now, ...splits].join(' · ');
   }
-}
-
-/** Seconds as m:ss.s. */
-function clock(s: number): string {
-  const m = Math.floor(s / 60);
-  return `${m}:${(s - m * 60).toFixed(1).padStart(4, '0')}`;
 }

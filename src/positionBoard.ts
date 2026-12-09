@@ -1,3 +1,5 @@
+import { clock, type Race } from './race';
+
 /** A car on the position board: its name, its paint (hex), and whether it's the player's. */
 export interface Racer {
   name: string;
@@ -9,9 +11,18 @@ export interface Racer {
   x: number;
 }
 
-/** The race order: the furthest down the mountain first (a sorted copy). */
-function raceOrder(racers: readonly Racer[]): Racer[] {
-  return [...racers].sort((a, b) => b.down - a.down);
+/**
+ * The race order (a sorted copy): in a race, those that have finished first, by their times;
+ * then the furthest down the mountain first.
+ */
+function raceOrder(racers: readonly Racer[], race: Race | null): Racer[] {
+  const time = (r: Racer) => race?.finishTime(r.name) ?? Infinity;
+  return [...racers].sort((a, b) => time(a) - time(b) || b.down - a.down);
+}
+
+/** A distance to go: metres under a kilometre, else kilometres to one decimal. */
+function toGo(m: number): string {
+  return m < 1000 ? `${Math.ceil(m / 10) * 10} m` : `${(m / 1000).toFixed(1)} km`;
 }
 
 /**
@@ -23,18 +34,23 @@ const BOARD_MOTION = {
   fadeIn: 200,
 };
 
-/** A row on the board, and its place number. */
+/** A row on the board, its place number, and its note (a finish time, or the distance to go). */
 interface Row {
   li: HTMLLIElement;
   place: HTMLElement;
+  note: HTMLElement;
 }
 
 /**
  * The race order, top right: every car about now (the AI cars come and go), the furthest down
  * the mountain first, the player's row picked out. Rows slide to their new places as cars pass.
+ * In a race (see Race) its heading says how far the player has to go and each car that has
+ * finished shows its time; once the player has finished it's the results: the times, and how far
+ * the rest have to go.
  */
 export class PositionBoard {
   private readonly box = document.createElement('div');
+  private readonly title = document.createElement('h2');
   private readonly list = document.createElement('ol');
   /** The rows by car name (the names are unique). */
   private readonly rows = new Map<string, Row>();
@@ -43,14 +59,26 @@ export class PositionBoard {
 
   constructor(hud: HTMLElement) {
     this.box.id = 'positions';
-    const title = document.createElement('h2');
-    title.textContent = 'Position';
-    this.box.append(title, this.list);
+    this.title.textContent = 'Position';
+    this.box.append(this.title, this.list);
     hud.append(this.box);
   }
 
-  update(unordered: readonly Racer[]): void {
-    const racers = raceOrder(unordered);
+  update(unordered: readonly Racer[], race: Race | null): void {
+    const racers = raceOrder(unordered, race);
+    const player = racers.find((r) => r.player);
+    const done = !!race && !!player && race.finishTime(player.name) !== null;
+    setText(this.title, !race ? 'Position' : done ? 'Results' : player ? `Position · ${toGo(Math.max(0, race.finish - player.down))} to go` : 'Position');
+    this.box.classList.toggle('results', done);
+    this.order(racers);
+    for (const r of racers) {
+      const time = race?.finishTime(r.name) ?? null;
+      setText(this.rows.get(r.name)!.note, time !== null ? clock(time) : done ? toGo(Math.max(0, race.finish - r.down)) : '');
+    }
+  }
+
+  /** Puts the rows in `racers`' order, sliding them there, if it has changed. */
+  private order(racers: readonly Racer[]): void {
     const key = racers.map((r) => `${r.name}|${r.paint}|${r.player}`).join('\n');
     if (key === this.shown) return;
     this.shown = key;
@@ -64,8 +92,11 @@ export class PositionBoard {
       if (!row) {
         const li = document.createElement('li');
         const place = document.createElement('b');
-        li.append(place, document.createElement('i'), r.name);
-        row = { li, place };
+        const name = document.createElement('span');
+        name.textContent = r.name;
+        const note = document.createElement('small');
+        li.append(place, document.createElement('i'), name, note);
+        row = { li, place, note };
         this.rows.set(r.name, row);
       }
       row.li.classList.toggle('player', r.player);
@@ -91,4 +122,9 @@ export class PositionBoard {
       row.li.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: BOARD_MOTION.slide, easing: 'ease-out' });
     }
   }
+}
+
+/** Sets `el`'s text, only if it has changed (the board updates every frame). */
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
 }

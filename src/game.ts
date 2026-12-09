@@ -51,6 +51,8 @@ import { CarLabels } from './render/carLabels';
 import { PositionBoard, type Racer } from './positionBoard';
 import { Compass } from './compass';
 import { SplitTimer } from './splitTimer';
+import { clock, Race } from './race';
+import { FinishLine } from './world/finishLine';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
 import { TreeLayout } from './world/trees';
@@ -249,6 +251,9 @@ export class Game {
   private readonly carLabels: CarLabels;
   /** The race order of the cars about now. */
   private readonly positions: PositionBoard;
+  /** The race on (Shift+R, see lineUp), and its finish line; null out of one. */
+  private race: Race | null = null;
+  private finishLine: FinishLine | null = null;
   /** Which way is downhill and where the AI cars are, along the top (see Compass). */
   private readonly compass: Compass;
   /** Dev: times the run from the start line (see SplitTimer). */
@@ -359,7 +364,7 @@ export class Game {
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
     this.splits.setStart(start);
-    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z, RACE_SKILL);
+    if (this.devMode && this.devKept.grid) this.lineUp();
   }
 
   start(): void {
@@ -479,6 +484,7 @@ export class Game {
       }
       if (race && this.traffic.racing) {
         this.traffic.endRace();
+        this.setRace(null);
         this.hud.toast('RACE OVER: TRAFFIC COMES AND GOES AGAIN');
       } else if (race) {
         this.lineUp();
@@ -680,7 +686,10 @@ export class Game {
     this.ai.racing = this.devMode;
     const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed);
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
-    if (this.traffic.holding && own.throttle > 0) this.traffic.go();
+    if (this.traffic.holding && own.throttle > 0) {
+      this.traffic.go();
+      this.race?.start();
+    }
     this.splits.update(gt, -this.car.position.z, own.throttle);
     controls.set(this.car, this.traffic.holding ? { ...HOLD_STILL, steer: own.steer } : own);
     for (const a of this.traffic.cars) {
@@ -803,7 +812,8 @@ export class Game {
     this.hud.followStorm(this.sandstorm.tint);
     this.updateCarLabels(dt);
     const racers = this.racers();
-    this.positions.update(racers);
+    if (this.race) this.timeRace(gt, racers);
+    this.positions.update(racers, this.race);
     this.compass.update(dt, this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere(), this.splits.text);
     // The first frame compiles what a crash first shows (glass shards, cracked panes, smashed
@@ -1316,6 +1326,26 @@ export class Game {
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
     this.traffic.lineUp(x, z, RACE_SKILL);
+    this.setRace(new Race(-z), x);
+  }
+
+  /** Puts `race` on (its finish line across the slope, centred on `x`), or none. */
+  private setRace(race: Race | null, x = 0): void {
+    this.finishLine?.dispose();
+    this.race = race;
+    this.finishLine = race && new FinishLine(this.stage.scene, x, race.finish, (px, pz) => this.terrain.surfaceHeight(px, pz));
+  }
+
+  /** Moves the race's clock on, and tells the player their place and time as they finish. */
+  private timeRace(gt: number, racers: readonly Racer[]): void {
+    const race = this.race!;
+    const player = racers.find((r) => r.player)!;
+    const was = race.finishTime(player.name);
+    race.update(gt, racers);
+    const time = race.finishTime(player.name);
+    if (was !== null || time === null) return;
+    const place = racers.filter((r) => (race.finishTime(r.name) ?? Infinity) < time).length + 1;
+    this.hud.toast(`FINISHED ${ordinal(place)} · ${clock(time)}`);
   }
 
   private replaceCar(): void {
@@ -1326,6 +1356,11 @@ export class Game {
     this.car.dispose();
     this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw);
   }
+}
+
+/** 1ST, 2ND, 3RD, 4TH … (up to 20TH, all a race has). */
+function ordinal(n: number): string {
+  return `${n}${n === 1 ? 'ST' : n === 2 ? 'ND' : n === 3 ? 'RD' : 'TH'}`;
 }
 
 /** Forwards every car event to several listeners (sound, visual effects, birds, litter), each taking the ones it handles. */

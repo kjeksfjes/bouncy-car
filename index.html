@@ -118,6 +118,10 @@
       }
       #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
       #positions li { display: flex; align-items: center; height: 27px; padding-left: 9px; background: rgb(255 255 255 / 0.45); white-space: nowrap; overflow: hidden; }
+      #positions li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      /* In a race: a finish time, or (in the results) the distance to go, at the row's end. */
+      #positions li > small { margin-left: auto; padding: 0 8px 0 6px; font-size: 15px; font-variant-numeric: tabular-nums; }
+      #positions.results { width: 230px; }
       #positions li.player { background: rgb(var(--player)); color: #fff; }
       #positions b { width: 14px; font-weight: 400; font-variant-numeric: tabular-nums; }
       #positions i { width: 5px; height: 20px; margin: 0 6px 0 0; flex: none; }
