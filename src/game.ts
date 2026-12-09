@@ -1307,9 +1307,10 @@ export class Game {
   private replaceCar(): void {
     const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
-    const yaw = Math.atan2(-fwd.x, -fwd.z);
+    // Clear of a trunk or boulder the wreck lies against (see clearPose), as a reset is.
+    const to = clearPose(this.obstacles, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
     this.car.dispose();
-    this.car = this.newCar(new THREE.Vector3(t.x, this.field.height(t.x, t.z) + 2, t.z), yaw);
+    this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw);
   }
 }
 
