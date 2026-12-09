@@ -152,10 +152,13 @@ const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
 /**
  * ?skill=0..1 (dev): the lined-up cars and the autopilot drive at that skill (see AiDriver's
- * TOP_TIER), all at its cruising speed; without it they drive as traffic does.
+ * TOP_TIER), all at its cruising speed; without it the autopilot drives as traffic does, and the
+ * lined-up cars at RACE_SKILL.
  */
 const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
 const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
+/** The skill the cars race at (see lineUp): ?skill= if given, else the top tier's, about a good player's pace (bc-099). */
+const RACE_SKILL = SKILL ?? 1;
 
 const _lag = new THREE.Vector3();
 
@@ -356,7 +359,7 @@ export class Game {
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
     this.splits.setStart(start);
-    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z, SKILL);
+    if (this.devMode && this.devKept.grid) this.traffic.lineUp(spawn.x, spawn.z, RACE_SKILL);
   }
 
   start(): void {
@@ -448,6 +451,9 @@ export class Game {
     if (this.devMode && this.input.consume('shift:KeyS')) void this.saveAiLog();
     const grid = this.devMode && this.input.consume('shift:KeyN');
     if (grid) this.input.consume('KeyN');
+    // Shift+R starts a race where you are, or ends the one on (it also presses R, so it goes first).
+    const race = this.input.consume('shift:KeyR');
+    if (race) this.input.consume('KeyR');
     const reset = this.input.consume('KeyR');
     const replace = this.input.consume('KeyN');
     const nextBiome = this.input.consume('KeyB');
@@ -470,6 +476,13 @@ export class Game {
         this.keepDev({ grid: on });
         if (on) this.lineUp();
         this.hud.toast(on ? 'GRID START: AI CARS LINE UP BESIDE YOU' : 'GRID START: OFF');
+      }
+      if (race && this.traffic.racing) {
+        this.traffic.endRace();
+        this.hud.toast('RACE OVER: TRAFFIC COMES AND GOES AGAIN');
+      } else if (race) {
+        this.lineUp();
+        this.hud.toast('RACE: GO WHEN YOU’RE READY');
       }
       if (reset) this.resetCar(this.car);
       if (replace || this.autopilotWantsCar) this.replaceCar();
@@ -1222,8 +1235,9 @@ export class Game {
     const others = this.allCars.filter((c) => c !== car);
     const decision = driver.update(dt, car, others);
     if (decision.reset) this.resetCar(car, decision.resetTo);
-    // The autopilot's wreck is replaced next frame, as N would (traffic wrecks stay where they lie).
+    // The autopilot's wreck is replaced next frame, as N would; a racing car's too (see Traffic.renew).
     if (decision.newCar && car === this.car) this.autopilotWantsCar = true;
+    else if (decision.newCar) this.traffic.renew(car);
     return decision.input;
   }
 
@@ -1296,12 +1310,12 @@ export class Game {
     car.resetUpright(this.field, clearPose(this.obstacles, p.x, p.z, yaw) ?? fallback);
   }
 
-  /** Dev: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
+  /** A race from here: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
   private lineUp(): void {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
-    this.traffic.lineUp(x, z, SKILL);
+    this.traffic.lineUp(x, z, RACE_SKILL);
   }
 
   private replaceCar(): void {

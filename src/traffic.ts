@@ -7,10 +7,14 @@ import type { TerrainField } from './world/terrainField';
 import type { Obstacles } from './world/details';
 import { newPaint } from './vehicle/carPaint';
 import { loadPaintNames, type PaintNames } from './vehicle/paintNames';
+import { clearPose } from './vehicle/clearPose';
 
 /**
  * AI traffic that comes and goes around the player. Cars only ever appear or
  * disappear where the camera can't see, so they seem to have been there all along.
+ * In a race (see lineUp) the cars lined up are the field to the end: none come or go, however
+ * far off they are (the terrain is kept loaded round each, see Game.streamCenters), and a wreck
+ * gets a new car where it lies (see renew).
  */
 const TRAFFIC = {
   maxCars: 4,
@@ -40,7 +44,7 @@ const TRAFFIC = {
   /** Underground by more than this (m) = fell through unloaded ground. */
   underground: 3,
   /**
-   * Dev: lined up across the slope beside the player (see lineUp), `gridGap` m apart, a spot moved
+   * Lined up across the slope beside the player (see lineUp), `gridGap` m apart, a spot moved
    * on outward while a trunk or boulder stands within `gridClearance` m of it.
    */
   gridGap: 6,
@@ -65,6 +69,10 @@ export class Traffic {
   private timer = TRAFFIC.firstSpawnDelay;
   /** Lined up and waiting for the player to set off (see lineUp, go). */
   private waiting = false;
+  /** Racing: the lined-up cars are the field to the end (see lineUp, endRace). */
+  private race = false;
+  /** Wrecks whose drivers asked for a new car, given one at the next update (see renew). */
+  private readonly wrecks = new Set<Car>();
   private names: PaintNames | null = null;
 
   /** @param playerPaint the player's car's paint, which theirs keep well clear of (see PAINT.fromPlayer) */
@@ -87,16 +95,23 @@ export class Traffic {
     return this.waiting;
   }
 
+  /** Whether a race is on (see lineUp). */
+  get racing(): boolean {
+    return this.race;
+  }
+
   /**
-   * Dev: replaces the traffic with a full line of cars across the slope beside (x, z), facing
+   * A race: replaces the traffic with a full line of cars across the slope beside (x, z), facing
    * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`, then race (see
-   * AiDriver.racing). With a `skill` (0..1) they all drive at it, at its cruising speed; without
+   * AiDriver.racing), and they're the field until `endRace`. With a `skill` (0..1) they all drive at it, at its cruising speed; without
    * one, each at a cruising speed of its own, as traffic does.
    */
   lineUp(x: number, z: number, skill: number | null = null): void {
     const T = TRAFFIC;
     for (const { car } of this.active) car.dispose();
     this.active.length = 0;
+    this.wrecks.clear();
+    this.race = true;
     for (let i = 0; i < T.maxCars; i++) {
       // Left, right, further left, further right.
       const side = i % 2 === 0 ? -1 : 1;
@@ -116,6 +131,18 @@ export class Traffic {
     this.waiting = false;
   }
 
+  /** The race is over: the cars drive on as traffic, which comes and goes again. */
+  endRace(): void {
+    this.race = false;
+    this.waiting = false;
+    this.wrecks.clear();
+  }
+
+  /** In a race: `car`, a wreck, gets a new one at the next update, where it lies (see TRAFFIC). Out of one, wrecks stay where they lie. */
+  renew(car: Car): void {
+    if (this.race) this.wrecks.add(car);
+  }
+
   /** Removes a car right away (e.g. its physics blew up). */
   remove(car: Car): void {
     const i = this.active.findIndex((a) => a.car === car);
@@ -126,6 +153,18 @@ export class Traffic {
 
   update(dt: number, player: THREE.Vector3, view: Visibility): void {
     const T = TRAFFIC;
+    for (const a of this.active) {
+      if (!this.wrecks.has(a.car)) continue;
+      const p = a.car.position;
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(a.car.model.root.quaternion);
+      const yaw = Math.atan2(-fwd.x, -fwd.z);
+      // Clear of a trunk or boulder the wreck lies against, as the player's new car is.
+      const to = clearPose(this.obstacles, p.x, p.z, yaw) ?? { x: p.x, z: p.z, yaw };
+      a.car.dispose();
+      a.car = this.createCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, a.paint);
+    }
+    this.wrecks.clear();
+
     for (let i = this.active.length - 1; i >= 0; i--) {
       const { car } = this.active[i];
       const pos = car.position;
@@ -135,7 +174,12 @@ export class Traffic {
       const blewUp = !Number.isFinite(distance);
       if (blewUp) console.warn('AI car physics blew up; removing it', { position: { ...pos } });
       const underground = !blewUp && pos.y < this.field.height(pos.x, pos.z) - T.underground;
-      const far = distance > (car.engineAlive ? T.despawnDistance : T.wreckDespawnDistance);
+      // Racing, it's put back on the ground instead: it stays in the race.
+      if (underground && this.race) {
+        car.resetUpright(this.field, clearPose(this.obstacles, pos.x, pos.z, 0) ?? undefined);
+        continue;
+      }
+      const far = !this.race && distance > (car.engineAlive ? T.despawnDistance : T.wreckDespawnDistance);
       if (blewUp || underground || (far && !view.canSee(pos, T.carViewRadius))) {
         car.dispose();
         this.active.splice(i, 1);
@@ -143,6 +187,7 @@ export class Traffic {
     }
 
     this.nameCars();
+    if (this.race) return;
     this.timer -= dt;
     if (this.timer > 0 || this.active.length >= T.maxCars) return;
     const spot = this.findHiddenSpot(player, view);
