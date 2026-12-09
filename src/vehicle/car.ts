@@ -561,7 +561,11 @@ export class Car {
       const compVel = (compression - wheel.compression) / dt;
       const bumpStart = Su.restLength * Su.bumpStopAt;
       if (wheel.grounded && compression > bumpStart && compVel > cfg.damage.bottomOutSpeed) {
-        const bottomOut = (compVel - cfg.damage.bottomOutSpeed) * cfg.damage.bottomOutDamagePerDv;
+        // Landing level costs the wheels less (see levelLanding).
+        const L = cfg.damage.levelLanding;
+        const tilt = Math.acos(THREE.MathUtils.clamp(_up.x * hit.normal.x + _up.y * hit.normal.y + _up.z * hit.normal.z, -1, 1));
+        const share = THREE.MathUtils.lerp(L.share, 1, THREE.MathUtils.smoothstep(tilt, L.from, L.to));
+        const bottomOut = (compVel - cfg.damage.bottomOutSpeed) * cfg.damage.bottomOutDamagePerDv * share;
         // Slamming down to the bump stops knocks the sump too.
         this.sumpDamage += bottomOut * cfg.damage.sumpBottomOutShare;
         this.damageWheel(wheel, bottomOut);

@@ -181,6 +181,12 @@ export interface CarConfig {
     bottomOutSpeed: number;
     /** Wheel hit points removed per m/s of bump-stop speed over `bottomOutSpeed`. */
     bottomOutDamagePerDv: number;
+    /**
+     * Landing level, the four wheels share the blow: bottoming out costs only `share` of it with the
+     * car tilted up to `from` rad off the ground under the wheel, rising to all of it at `to` rad.
+     * Feel values.
+     */
+    levelLanding: { share: number; from: number; to: number };
     /** Integrity lost per m/s of Δv over toughness. */
     integrityPerDv: number;
     /** Below this integrity the engine dies. */
@@ -479,6 +485,7 @@ export const COUPE_70S: CarConfig = {
     hubcapHp: 30,
     bottomOutSpeed: 12,
     bottomOutDamagePerDv: 6,
+    levelLanding: { share: 0.6, from: 0.09, to: 0.35 },
     integrityPerDv: 0.025,
     engineDeathAt: 0.12,
     landingShare: 0.35,
