@@ -25,10 +25,12 @@ const AI = {
   /**
    * On open ground each heading is looked along the way the car can get onto it: from the way it's
    * going, turning as hard as its steering lock allows and, at speed, as the tyres hold at
-   * `swerveGrip` m/s² (× the grip), then straight on. A swerve it can't make in time runs into
+   * `swerveGrip` m/s² (× the grip, and × the share of the last `groundShareTime` s or so it had a
+   * wheel on the ground: in the air it can't turn), then straight on. A swerve it can't make in time runs into
    * whatever it would pass on the way. In forest mode, slow, headings are straight lines from the car.
    */
   swerveGrip: 10,
+  groundShareTime: 2,
   /**
    * Gap to keep between the car's centre line and a trunk (≈ half car width + margin), on open
    * ground `clearancePerSpeed` m more per m/s it's going: fast, it can't hold a line that finely
@@ -78,8 +80,10 @@ const AI = {
    * headings ±`routeSpread` around downhill, sampled every `routeStep` m in a corridor ±`routeWidth`
    * m wide. Each heading costs its turn off downhill, plus what it runs through (nearer counts more):
    * forest (share of the corridor's samples a trunk blocks), bare rock face, and side slopes that
-   * tip the car (sideways tilt from `tiltFrom` to `tiltFull`, as the sine of the angle). A new
-   * route has to beat the current one by `routeKeep` to replace it.
+   * tip the car (sideways tilt from `tiltFrom` to `tiltFull`, as the sine of the angle), and
+   * ground rising above where the car is by more than its speed carries it up (v²/2g), full cost at
+   * `climbFull` m more: a hill on the way down that a slow car (just landed, or getting going)
+   * would have to grind up. A new route has to beat the current one by `routeKeep` to replace it.
    */
   routeEvery: 0.4,
   routeRange: 180,
@@ -92,6 +96,8 @@ const AI = {
   costRouteTrees: 5,
   costRouteRock: 2,
   costRouteTilt: 2.5,
+  costRouteClimb: 3,
+  climbFull: 4,
   tiltFrom: 0.3,
   tiltFull: 0.55,
   /**
@@ -126,6 +132,20 @@ const AI = {
   planMax: 120,
   brakeDecel: 5,
   brakeMin: 1.5,
+  /**
+   * Braking as it finds it: going over `brakeSeenFrom` m/s with the brakes hard on (at least
+   * `brakeSeenHard`), how fast it actually slows, averaged over about `brakeSeenTime` s. In the
+   * air it can't brake, and on a slope it speeds up there, so over bumps it slows far less than
+   * the tyres could (on steep grass at 30 m/s it's in the air most of the time and gains speed
+   * with the brakes on). Whenever that's less than the braking it counts on above, it counts on
+   * that (but at least `brakeSeenMin`); when it isn't braking, what it found fades back to the
+   * tyres' own over about `brakeSeenFade` s.
+   */
+  brakeSeenFrom: 10,
+  brakeSeenHard: 0.9,
+  brakeSeenTime: 2,
+  brakeSeenFade: 20,
+  brakeSeenMin: 0.5,
   /**
    * Crests: it may leave the ground over one, but not by more than `crestGap` m: from each spot
    * ahead, going on at the slope it comes up to it on (the last 2 planSteps), the way a car thrown
@@ -313,7 +333,9 @@ const AI = {
    * which the long-range route can take.
    * Trees about cap its speed, by how many stand within forestRadius m: `treeSpeeds[n]` m/s with n
    * of them (none past the list: forestSpeed). They're looked for at the same time where it is and
-   * `woodsStep` m at a time out to `woodsLook` m the way it's going, and it slows in time to be down
+   * `woodsStep` m at a time out to `woodsLook` m the way it's going (further, up to `woodsLookMax`
+   * m, as far as it takes to stop from its speed with the braking it finds, see AI.brakeSeenTime),
+   * and it slows in time to be down
    * to each spot's cap there, counting on braking only `woodsBrake` m/s² (it's often in the air
    * over the bumps, where it can neither brake nor steer), less what the slope down to the spot
    * takes back (but at least brakeMin). With the way it's going clear of trunks
@@ -329,6 +351,7 @@ const AI = {
   treeSpeeds: [Infinity, Infinity, 16, 12],
   woodsFrom: 3,
   woodsLook: 120,
+  woodsLookMax: 300,
   woodsStep: 8,
   woodsBrake: 3,
   forestEnter: 4,
@@ -535,13 +558,14 @@ interface SpeedLimit {
  * straight downhill dearer (trees, rock face, a tipping side slope, the heading it got stuck on);
  * or none of those, when it keeps a route that's no longer the cheapest (AI.routeKeep).
  */
-type RouteReason = 'downhill' | 'cairn' | 'round the trees' | 'off rock' | 'off side slope' | 'away from where it got stuck' | 'keeping its route';
+type RouteReason = 'downhill' | 'cairn' | 'round the trees' | 'off rock' | 'off side slope' | 'round a hill' | 'away from where it got stuck' | 'keeping its route';
 
 /** What a heading runs through (see pathCost), each part as it adds to the cost. */
 interface PathParts {
   trees: number;
   rock: number;
   tilt: number;
+  climb: number;
 }
 
 export interface AiDecision {
@@ -603,6 +627,12 @@ export class AiDriver {
   /** The heading it last steered for, and the speed it was after (for the trace). */
   private chosenYaw = 0;
   private targetSpeed = 0;
+  /** How hard it found it slows braking (m/s², see AI.brakeSeenTime), or null before it has braked hard; its brake and speed the step before. */
+  private brakeSeen: number | null = null;
+  /** The share of the last AI.groundShareTime s or so it had a wheel on the ground. */
+  private groundShare = 1;
+  private lastBrake = 0;
+  private lastSpeed = 0;
   /** The long-range route's yaw, when it was last planned, and how far along it the first hazard is (m). */
   private routeYaw = 0;
   /** Starts at a random point of its period, so the cars don't all plan in the same frame. */
@@ -711,10 +741,34 @@ export class AiDriver {
 
   /** @param others the other cars (the player's included) */
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
+    this.learnFooting(dt, car);
     const decision = this.decide(dt, car, others);
+    // In the air it holds the brake only to pitch the nose (see CarInput.airUp): what counts is
+    // whether it was braking when it left the ground.
+    if (car.groundedWheels > 0) this.lastBrake = decision.input.brake;
     if (this.trace && (decision.reset || decision.newCar)) this.trace.forgetStep();
     if (this.trace && (this.trace.driveDue() || decision.reset || decision.newCar)) this.traceDrive(this.trace, car, decision);
     return decision;
+  }
+
+  /** How hard the car slowed since the step before, if it was braking hard then (see AI.brakeSeenTime), and how much of the time it's on the ground (see AI.groundShareTime). */
+  private learnFooting(dt: number, car: Car): void {
+    const A = this.A;
+    const speed = car.velocity.length();
+    const tyres = A.brakeDecel * car.grip;
+    this.groundShare += ((car.groundedWheels > 0 ? 1 : 0) - this.groundShare) * Math.min(1, dt / A.groundShareTime);
+    if (dt > 0 && this.lastBrake >= A.brakeSeenHard && this.lastSpeed > A.brakeSeenFrom) {
+      // A knock slows it far more than braking does: at most what the tyres can.
+      const slowed = THREE.MathUtils.clamp((this.lastSpeed - speed) / dt, -GRAVITY, tyres);
+      const seen = this.brakeSeen ?? tyres;
+      this.brakeSeen = seen + (slowed - seen) * Math.min(1, dt / A.brakeSeenTime);
+    } else if (this.brakeSeen !== null) this.brakeSeen += (tyres - this.brakeSeen) * Math.min(1, dt / A.brakeSeenFade);
+    this.lastSpeed = speed;
+  }
+
+  /** The braking to count on: `a` m/s², or less if that's more than it has found it gets (see AI.brakeSeenTime). */
+  private braking(a: number): number {
+    return this.brakeSeen === null ? a : Math.min(a, Math.max(this.A.brakeSeenMin, this.brakeSeen));
   }
 
   /** Dev: a drive record of the car and what it just decided (see AiTrace). */
@@ -740,6 +794,7 @@ export class AiDriver {
       doing: this.doing,
       forest: this.forest,
       integrity: r2(car.integrity),
+      braking: this.brakeSeen === null ? null : r2(this.brakeSeen),
       ...(decision.reset ? { reset: true } : {}),
       ...(decision.newCar ? { newCar: true } : {}),
     });
@@ -837,7 +892,7 @@ export class AiDriver {
       } else {
         this.path = null;
         this.pickCairn(pos);
-        this.planRoute(pos);
+        this.planRoute(pos, car.velocity.length());
       }
     }
 
@@ -1308,7 +1363,8 @@ export class AiDriver {
   }
 
   /** Plans the long-range route: the heading with the least forest, rock face and tipping slope ahead (or the cairn). */
-  private planRoute(pos: THREE.Vector3): void {
+  /** @param speed how fast the car's going (m/s): what it can roll up (see AI.climbFull) */
+  private planRoute(pos: THREE.Vector3, speed: number): void {
     const A = this.A;
     const cairn = this.cairn;
     const cairnYaw = cairn ? Math.atan2(-(cairn.x - pos.x), -(cairn.z - pos.z)) : 0;
@@ -1328,13 +1384,13 @@ export class AiDriver {
     const was = this.routeYaw;
     for (let i = 0; i < yaws.length; i++) {
       const yaw = yaws[i];
-      const { cost: path, hazard, parts: through } = this.pathCost(pos, yaw, Math.min(A.routeRange, cairnDist));
+      const { cost: path, hazard, parts: through } = this.pathCost(pos, yaw, Math.min(A.routeRange, cairnDist), (speed * speed) / (2 * GRAVITY));
       parts.push(through);
       const taboo = this.tabooCost(yaw);
       const off = Math.abs(yaw) * A.costRouteOff * (cairn ? A.cairnDownhill : 1);
       const toCairn = cairn ? Math.abs(wrapAngle(yaw - cairnYaw)) * A.costCairn : 0;
       const cost = path + taboo + off + toCairn;
-      weighed?.push({ yaw: r2(yaw), total: r2(cost), off: r2(off), trees: r2(through.trees), rock: r2(through.rock), tilt: r2(through.tilt), taboo: r2(taboo), cairn: r2(toCairn) });
+      weighed?.push({ yaw: r2(yaw), total: r2(cost), off: r2(off), trees: r2(through.trees), rock: r2(through.rock), tilt: r2(through.tilt), climb: r2(through.climb), taboo: r2(taboo), cairn: r2(toCairn) });
       if (i === A.routeCandidates) {
         currentCost = cost;
         currentHazard = hazard;
@@ -1371,6 +1427,7 @@ export class AiDriver {
       ['round the trees', down.trees - route.trees],
       ['off rock', down.rock - route.rock],
       ['off side slope', down.tilt - route.tilt],
+      ['round a hill', down.climb - route.climb],
       ['away from where it got stuck', this.tabooCost(0) - this.tabooCost(this.routeYaw)],
     ];
     extra.sort((a, b) => b[1] - a[1]);
@@ -1379,14 +1436,15 @@ export class AiDriver {
 
   /**
    * What heading `yaw` runs through out to `range` m (nearer counts more): forest, bare rock face,
-   * side slopes that tip the car; and how far along the first rock face or tipping
-   * slope is.
+   * side slopes that tip the car, ground rising more than `carry` m above where it is (see
+   * AI.climbFull); and how far along the first rock face or tipping slope is.
    */
-  private pathCost(from: THREE.Vector3, yaw: number, range: number): { cost: number; hazard: number; parts: PathParts } {
+  private pathCost(from: THREE.Vector3, yaw: number, range: number, carry: number): { cost: number; hazard: number; parts: PathParts } {
     const A = this.A;
     const dx = -Math.sin(yaw);
     const dz = -Math.cos(yaw);
-    const parts: PathParts = { trees: 0, rock: 0, tilt: 0 };
+    const parts: PathParts = { trees: 0, rock: 0, tilt: 0, climb: 0 };
+    const ground = this.field.quickHeight(from.x, from.z) + carry;
     let weights = 0;
     let hazard = Infinity;
     for (let d = A.routeStep; d <= range; d += A.routeStep) {
@@ -1405,14 +1463,16 @@ export class AiDriver {
       parts.trees += w * (trees / 3) * A.costRouteTrees;
       parts.rock += w * rock * A.costRouteRock;
       parts.tilt += w * tilt * A.costRouteTilt;
+      parts.climb += w * THREE.MathUtils.smoothstep(this.field.quickHeight(x, z) - ground, 0, A.climbFull) * A.costRouteClimb;
       weights += w;
     }
     if (weights > 0) {
       parts.trees /= weights;
       parts.rock /= weights;
       parts.tilt /= weights;
+      parts.climb /= weights;
     }
-    return { cost: parts.trees + parts.rock + parts.tilt, hazard, parts };
+    return { cost: parts.trees + parts.rock + parts.tilt + parts.climb, hazard, parts };
   }
 
   /** The heading round the car with the longest clear run, leaning toward its route: where a reset faces. */
@@ -1491,7 +1551,7 @@ export class AiDriver {
     const S = car.cfg.steering;
     const W = car.cfg.wheels;
     const lock = THREE.MathUtils.lerp(S.maxAngle, S.minAngle, Math.min(1, speed / S.fullSpeed));
-    return Math.min(Math.tan(lock) / (W.rearZ - W.frontZ), (this.A.swerveGrip * car.grip) / Math.max(1, speed * speed));
+    return Math.min(Math.tan(lock) / (W.rearZ - W.frontZ), (this.A.swerveGrip * car.grip * this.groundShare) / Math.max(1, speed * speed));
   }
 
   /**
@@ -1536,13 +1596,14 @@ export class AiDriver {
     const dx = velocity.x / along;
     const dz = velocity.z / along;
     const here0 = this.field.quickHeight(pos.x, pos.z);
-    for (let d = A.woodsStep; d <= A.woodsLook; d += A.woodsStep) {
+    const look = THREE.MathUtils.clamp((along * along) / (2 * this.braking(A.woodsBrake)), A.woodsLook, A.woodsLookMax);
+    for (let d = A.woodsStep; d <= look; d += A.woodsStep) {
       const x = pos.x + dx * d;
       const z = pos.z + dz * d;
       const at = cap(this.obstacles.treesWithin(x, z, A.forestRadius));
       if (at === Infinity) continue;
       const fall = (here0 - this.field.quickHeight(x, z)) / d;
-      const a = Math.max(A.brakeMin, A.woodsBrake - GRAVITY * fall);
+      const a = this.braking(Math.max(A.brakeMin, A.woodsBrake - GRAVITY * fall));
       limit = Math.min(limit, Math.sqrt(at * at + 2 * a * d));
     }
     return limit;
@@ -1623,7 +1684,7 @@ export class AiDriver {
     const height = (d: number) => this.field.quickHeight(pos.x + dx * d, pos.z + dz * d);
     // Braking downhill, the slope (over the first planBase m) takes some of it back.
     const fall = (height(0) - height(A.planBase)) / A.planBase;
-    const a = Math.max(A.brakeMin, A.brakeDecel * grip - GRAVITY * fall);
+    const a = this.braking(Math.max(A.brakeMin, A.brakeDecel * grip - GRAVITY * fall));
     const reach = Math.min(A.planMax, (speed * speed) / (2 * a) + A.planBase);
     const steps = Math.ceil(reach / A.planStep);
     const crestSteps = Math.round(Math.max(A.crestRange, speed * A.crestTime) / A.planStep);

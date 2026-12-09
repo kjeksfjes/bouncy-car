@@ -35,6 +35,8 @@ export interface RouteCandidate {
   trees: number;
   rock: number;
   tilt: number;
+  /** Rising more than its speed carries it up (see AI.climbFull). */
+  climb: number;
   /** A heading it got stuck on lately. */
   taboo: number;
   /** Off the way to a cairn it's going for. */
@@ -80,6 +82,8 @@ export type TraceRecord =
       doing: string;
       forest: boolean;
       integrity: number;
+      /** How hard it has found it slows braking (m/s²; null: not braked hard yet). */
+      braking: number | null;
       reset?: boolean;
       newCar?: boolean;
     }
