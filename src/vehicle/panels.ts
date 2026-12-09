@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import type { Debris } from '../world/debris';
+import { terrainMeshes } from '../world/hullHooks';
 import type { CarPiece, HingeSpec } from './carModel';
 
 export interface PanelTuning {
@@ -131,9 +132,13 @@ export class HingedPanels {
    * Moves every hanging panel by a world-space offset, keeping its motion: the car is carried
    * on by its crush mid-crash (see Car.advanceIntoCrush), and the panels go with it so the
    * hinges aren't yanked. Only the latest snapshot moves, so the drawn panels slide there over
-   * the step, as the car does.
+   * the step, as the car does. One pressed against a trunk or rock is torn off instead: moved on
+   * into it, it would be shoved back out, and its hinge would fling the car back with it.
    */
   shift(delta: THREE.Vector3): void {
+    for (let i = this.panels.length - 1; i >= 0; i--) {
+      if (this.againstObstacle(this.panels[i].body)) this.tear(i);
+    }
     for (const p of this.panels) {
       const t = p.body.translation();
       p.body.setTranslation({ x: t.x + delta.x, y: t.y + delta.y, z: t.z + delta.z }, true);
@@ -177,8 +182,24 @@ export class HingedPanels {
     this.world.removeImpulseJoint(joint, true);
     this.bodies.delete(body.handle);
     piece.state = 'gone';
-    this.debris.adopt(piece.mesh, body);
+    this.debris.adopt(piece.mesh, body, true);
     this.onTear?.(piece);
+  }
+
+  /** Whether `body` touches something fixed that isn't the ground: a trunk, a rock. */
+  private againstObstacle(body: RAPIER.RigidBody): boolean {
+    let against = false;
+    for (let i = 0; i < body.numColliders() && !against; i++) {
+      const collider = body.collider(i);
+      this.world.contactPairsWith(collider, (other) => {
+        const parent = other.parent();
+        if (against || terrainMeshes.has(other.handle) || (parent !== null && !parent.isFixed())) return;
+        this.world.contactPair(collider, other, (manifold) => {
+          if (manifold.numContacts() > 0) against = true;
+        });
+      });
+    }
+    return against;
   }
 }
 

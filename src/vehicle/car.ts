@@ -1,4 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
+import { CAR_BODY } from '../world/collisionGroups';
 import { hullRoles } from '../world/hullHooks';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
@@ -379,7 +380,9 @@ export class Car {
         .setFriction(0.2)
         .setRestitution(0.1)
         .setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
-        .setContactForceEventThreshold(forceThreshold);
+        .setContactForceEventThreshold(forceThreshold)
+        // Parts just come off it pass through it (see OFF_A_CAR).
+        .setCollisionGroups(CAR_BODY);
       const collider = world.createCollider(desc, this.body);
       this.colliders.set(collider.handle, collider);
       this.colliderOffsets.set(collider.handle, new THREE.Vector3(t.x, t.y, t.z));
@@ -1206,7 +1209,7 @@ export class Car {
       .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
       .setDensity(400)
       .setFriction(0.6);
-    this.debris.spawn(hubcap, [collider], vel, spin);
+    this.debris.spawn(hubcap, [collider], vel, spin, true);
     this.events?.clank(this, hubcap.position.clone(), 0.25);
   }
 
@@ -1284,7 +1287,7 @@ export class Car {
     }
     piece.state = 'gone';
     this.scene.attach(piece.mesh);
-    this.debris.adopt(piece.mesh, createPanelBody(this.world, piece.mesh, piece.mass, this.pointVelocity(piece.mesh.position), boxes));
+    this.debris.adopt(piece.mesh, createPanelBody(this.world, piece.mesh, piece.mass, this.pointVelocity(piece.mesh.position), boxes), true);
     if (piece.mass < 10) this.events?.clank(this, piece.mesh.position.clone(), 0.2);
   }
 
@@ -1297,7 +1300,7 @@ export class Car {
     _arm.subVectors(object.position, this.currPos).setY(0).normalize().multiplyScalar(1.5 + Math.random() * 1.5);
     vel.add(_arm).add(_tmp.set(0, 1.5 + Math.random() * 2, 0));
     const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(8);
-    this.debris.spawn(object, colliders, vel, spin);
+    this.debris.spawn(object, colliders, vel, spin, true);
   }
 
   /** Velocity of the car body at a world-space point. */

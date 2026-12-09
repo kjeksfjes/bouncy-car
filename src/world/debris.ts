@@ -1,6 +1,8 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { PHYSICS_STEP } from '../constants';
 import type { Visibility } from '../render/visibility';
+import { EVERYTHING, OFF_A_CAR } from './collisionGroups';
 import { Fluids } from './fluids';
 import { Shards } from './shards';
 import type { TerrainField } from './terrainField';
@@ -29,6 +31,9 @@ const CLEANUP = {
   viewRadius: 2,
 };
 
+/** A part just come off a car passes through the cars for this long (s; see OFF_A_CAR): long enough to clear the body it came out of. Feel value. */
+const OFF_A_CAR_TIME = 0.3;
+
 interface DebrisItem {
   body: RAPIER.RigidBody | null;
   object: THREE.Object3D;
@@ -44,6 +49,8 @@ interface DebrisItem {
   restTime: number;
   /** Seconds into the sink animation; null while still a physics body. */
   sinking: number | null;
+  /** Seconds left that it passes through the cars, just come off one (see OFF_A_CAR_TIME). */
+  offACar: number;
 }
 
 const _p = new THREE.Vector3();
@@ -76,8 +83,11 @@ export class Debris {
     this.shards.burst(points, velocity, outward, tint);
   }
 
-  /** `object` must already be a direct child of the scene, placed in world space. Returns the new body. */
-  spawn(object: THREE.Object3D, colliders: RAPIER.ColliderDesc[], linvel: THREE.Vector3, angvel: THREE.Vector3): RAPIER.RigidBody {
+  /**
+   * `object` must already be a direct child of the scene, placed in world space. Returns the new body.
+   * @param offACar it's just come off a car: it passes through the cars for a moment (see OFF_A_CAR_TIME)
+   */
+  spawn(object: THREE.Object3D, colliders: RAPIER.ColliderDesc[], linvel: THREE.Vector3, angvel: THREE.Vector3, offACar = false): RAPIER.RigidBody {
     const p = object.position;
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -88,13 +98,13 @@ export class Debris {
         .setCcdEnabled(true),
     );
     for (const desc of colliders) this.world.createCollider(desc, body);
-    this.track(object, body);
+    this.track(object, body, offACar);
     return body;
   }
 
-  /** Takes over an existing body (e.g. a panel torn off its hinge); `object` must be in world space. */
-  adopt(object: THREE.Object3D, body: RAPIER.RigidBody): void {
-    this.track(object, body);
+  /** Takes over an existing body (e.g. a panel torn off its hinge); `object` must be in world space. `offACar` as for spawn. */
+  adopt(object: THREE.Object3D, body: RAPIER.RigidBody, offACar = false): void {
+    this.track(object, body, offACar);
   }
 
   /** Takes piece `body` out at once, its body and what's drawn of it (e.g. broken into new pieces). */
@@ -106,12 +116,13 @@ export class Debris {
     this.removeObject(item);
   }
 
-  private track(object: THREE.Object3D, body: RAPIER.RigidBody): void {
+  private track(object: THREE.Object3D, body: RAPIER.RigidBody, offACar: boolean): void {
     const t = body.translation();
     const r = body.rotation();
     const pos = new THREE.Vector3(t.x, t.y, t.z);
     const quat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
-    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat });
+    if (offACar) setGroups(body, OFF_A_CAR);
+    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat, offACar: offACar ? OFF_A_CAR_TIME : 0 });
     this.enforceCap();
   }
 
@@ -119,6 +130,10 @@ export class Debris {
   afterStep(): void {
     for (const item of this.items) {
       if (!item.body) continue;
+      if (item.offACar > 0) {
+        item.offACar -= PHYSICS_STEP;
+        if (item.offACar <= 0) setGroups(item.body, EVERYTHING);
+      }
       const t = item.body.translation();
       const r = item.body.rotation();
       item.prevPos.copy(item.currPos);
@@ -194,4 +209,8 @@ export class Debris {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
   }
+}
+
+function setGroups(body: RAPIER.RigidBody, groups: number): void {
+  for (let i = 0; i < body.numColliders(); i++) body.collider(i).setCollisionGroups(groups);
 }
