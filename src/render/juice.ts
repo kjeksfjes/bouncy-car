@@ -404,13 +404,14 @@ const JUICE = {
   /** A body in contact reports a hit every physics step: a car's next gouge waits this long (s), unless it's moved on by its width. */
   gougeGap: 0.25,
   /**
-   * Landings that hit the ground faster than `landingGougeFrom` m/s (into it, square to its slope:
-   * running down a steep slope is fast downward too) gouge under each tyre, `landingGouge` +
-   * `landingGougePerSpeed` × that speed across.
+   * Landings that hit grass faster than `landingTearFrom` m/s (into it, square to its slope:
+   * running down a steep slope is fast downward too) tear a rut under each tyre as it rolls on from
+   * where it struck (tyreScar wide, throwing turf along): `landingTear[0]` m long landing slowly,
+   * up to `landingTear[1]` m at `landingTearSpeed` m/s along the ground.
    */
-  landingGougeFrom: 7.5,
-  landingGouge: 0.1,
-  landingGougePerSpeed: 0.01,
+  landingTearFrom: 7.5,
+  landingTear: [1, 3] as const,
+  landingTearSpeed: 25,
   /** Sods torn out of a tyre's rut and thrown: per new piece of it, × how hard it slides. (Every gouge throws out its own.) */
   sodPerRut: 0.35,
 };
@@ -603,6 +604,8 @@ export class Juice implements CarEvents {
   private readonly lastGouge = new WeakMap<Car, { at: THREE.Vector3; radius: number; time: number }>();
   /** Each tyre's slip (m/s), slip angle (°) and locked skid (m/s), held over JUICE.tearHold. */
   private readonly heldSlip = new WeakMap<object, { slip: number; angle: number; skid: number }>();
+  /** A tyre tearing its landing rut (see JUICE.landingTear): where it struck, and how long the rut runs. */
+  private readonly landingTears = new WeakMap<object, { from: THREE.Vector3; length: number }>();
   /** How long (s) each rear tyre's drift has stayed calm (see JUICE.trackDrift); Infinity before it ever drifted. */
   private readonly trackCalm = new WeakMap<object, number>();
   /** Each tyre's load as its track presses it (see JUICE.trackLoad). */
@@ -908,9 +911,11 @@ export class Juice implements CarEvents {
       const J = JUICE;
       const p = car.position;
       const into = Math.max(0, -car.velocity.dot(this.field.normal(p.x, p.z, _n)));
-      if (into > J.landingGougeFrom && grassy(car.tyreGround)) {
+      if (into > J.landingTearFrom && grassy(car.tyreGround)) {
+        const along = Math.hypot(car.velocity.x, car.velocity.z);
+        const length = THREE.MathUtils.lerp(J.landingTear[0], J.landingTear[1], Math.min(1, along / J.landingTearSpeed));
         for (const tyre of car.tyres) {
-          if (tyre.attached && tyre.grounded) this.hole(tyre.contact, car.velocity, J.landingGouge + J.landingGougePerSpeed * into, 1.3);
+          if (tyre.attached && tyre.grounded && this.tearable(tyre.contact)) this.landingTears.set(tyre, { from: tyre.contact.clone(), length });
         }
       }
     }
@@ -988,14 +993,22 @@ export class Juice implements CarEvents {
           THREE.MathUtils.smoothstep(held.slip, J.tearSlip[0], J.tearSlip[1]),
           THREE.MathUtils.smoothstep(held.angle, J.tearAngle[0], J.tearAngle[1]),
         );
-        const torn = Math.max(sliding, THREE.MathUtils.smoothstep(held.skid, J.lockedTear[0], J.lockedTear[1]));
+        let torn = Math.max(sliding, THREE.MathUtils.smoothstep(held.skid, J.lockedTear[0], J.lockedTear[1]));
+        // Tearing its landing rut, until it has rolled its length on from where it struck.
+        const landed = this.landingTears.get(tyre);
+        if (landed && landed.from.distanceTo(tyre.contact) < landed.length) torn = 1;
+        else if (landed) this.landingTears.delete(tyre);
         // A patchy tear: streaks start and break off at random, holding longer the harder it slides;
         // never onto rock or snow under this very tyre.
         const tearing = torn > 0 && this.tearable(tyre.contact) && (torn >= 1 || (this.scars.streaking(tyre) ? Math.random() > (1 - torn) * 4 * dt : Math.random() < torn * 6 * dt));
         if (this.scars.streak(tyre, tyre.contact, car.velocity, J.tyreScar, tearing) && Math.random() < J.sodPerRut * torn) {
           this.groundBits.sods(tyre.contact, car.velocity, 1, 0.16 + 0.1 * Math.random());
         }
-      } else this.scars.streak(tyre, tyre.contact, car.velocity, J.tyreScar, false);
+      } else {
+        this.scars.streak(tyre, tyre.contact, car.velocity, J.tyreScar, false);
+        // Bounced off again before it tore its landing rut: none.
+        this.landingTears.delete(tyre);
+      }
       // A rolling tyre presses a track into sand; the rear ones only off the front ones' (see trackDrift).
       let own = tyre.front;
       if (!own) {
