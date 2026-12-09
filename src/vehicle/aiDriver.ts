@@ -47,6 +47,19 @@ const AI = {
   costTurn: 0.6,
   costTree: 6,
   /**
+   * On open ground, a heading whose turn comes within `hitClearance` m of a trunk or boulder (the
+   * body's own, see FOOTPRINT: it would hit it, not just pass close) costs `costHit` more, by how
+   * near (as costTree), looked for every `hitStep` m. Going that way, it slows to `hitSpeed` m/s
+   * `hitStop` m short of it: a knock that slow does no damage (under the car's toughness, 4.5 m/s),
+   * and it still creeps on, so up against it, it gets stuck and works its way loose. So with every
+   * heading passing too close, it still takes one that gets by.
+   */
+  hitClearance: FOOTPRINT.clearance,
+  hitStep: 1,
+  costHit: 12,
+  hitStop: 2,
+  hitSpeed: 3,
+  /**
    * Company: headings toward other cars within `companyRange` (m) cost less, nearer
    * cars pulling harder. Inside `personalSpace` (m) the pull flips to a gentle push,
    * so they run as a pack instead of ramming each other on purpose.
@@ -302,7 +315,8 @@ const AI = {
    * of them (none past the list: forestSpeed). They're looked for at the same time where it is and
    * `woodsStep` m at a time out to `woodsLook` m the way it's going, and it slows in time to be down
    * to each spot's cap there, counting on braking only `woodsBrake` m/s² (it's often in the air
-   * over the bumps, where it can neither brake nor steer). With the way it's going clear of trunks
+   * over the bumps, where it can neither brake nor steer), less what the slope down to the spot
+   * takes back (but at least brakeMin). With the way it's going clear of trunks
    * as far as it looks, a few trees about (fewer than `woodsFrom`) don't slow it: it isn't in a wood.
    * (Trees stand at most one to a 6 m cell, so a full wood has about 12 within 12 m; 4 is about a
    * tree every 10 m, measured over the map.)
@@ -384,8 +398,9 @@ const AI = {
   /** No wheel on the ground yet slower than `stillSpeed` m/s (hung up on a stump or a rock, not flying) this long → reset. */
   hungTime: 1.5,
   /**
-   * Engine dead and lying still (slower than `stillSpeed` m/s) for `brokenTime` s: ask for a new car.
-   * The new car starts afresh: whatever it was doing to get loose was the old one's.
+   * Engine dead for `brokenTime` s: ask for a new car, once a wheel is on the ground, even rolling on
+   * downhill (the new car takes its place, and can drive). The new car starts afresh: whatever it was
+   * doing to get loose was the old one's. `stillSpeed` m/s: slower counts as still (see hungTime).
    */
   stillSpeed: 1.5,
   brokenTime: 2,
@@ -537,7 +552,7 @@ export interface AiDecision {
    */
   reset: boolean;
   resetTo?: { x: number; z: number; yaw: number };
-  /** The car is wrecked (come to rest with its engine dead, or limping too slowly on lost wheels): it wants a new one. */
+  /** The car is wrecked (its engine dead, or limping too slowly on lost wheels): it wants a new one. */
   newCar?: boolean;
 }
 
@@ -745,16 +760,16 @@ export class AiDriver {
     const inTheWay = car.engineAlive && Math.abs(speed) < this.A.blockSpeed && others.some((other) => this.inFront(pos, other.position));
     this.blockedFor = inTheWay ? this.blockedFor + dt : 0;
 
-    // Engine dead and come to rest: ask for a new car (one rolling on downhill isn't still, so it keeps going).
+    // Engine dead: ask for a new car (see AI.brokenTime).
     const moving = car.velocity.length();
-    this.wrecked = !car.engineAlive && moving < this.A.stillSpeed ? this.wrecked + dt : 0;
+    this.wrecked = !car.engineAlive ? this.wrecked + dt : 0;
     // On lost wheels: a while to limp on, then a new car unless it's going well (see AI.limp).
     if (car.wheelsLost !== this.wheelsLost) {
       this.wheelsLost = car.wheelsLost;
       this.limping = 0;
     } else this.limping += dt;
     const limp = this.wheelsLost > 0 ? this.A.limp[Math.min(this.wheelsLost, this.A.limp.length) - 1] : null;
-    if (this.wrecked > this.A.brokenTime || (limp && this.limping > limp.after && moving < limp.speed)) {
+    if ((this.wrecked > this.A.brokenTime && car.groundedWheels > 0) || (limp && this.limping > limp.after && moving < limp.speed)) {
       this.wrecked = 0;
       this.manoeuvre = null;
       this.escape = 0;
@@ -883,6 +898,7 @@ export class AiDriver {
     let bestYaw = way ? way.yaw : this.routeYaw;
     let bestCost = Infinity;
     let bestTreeDist = Infinity;
+    let bestHitDist = Infinity;
     const debug = this.debug;
     if (debug) {
       debug.fan.length = 0;
@@ -894,6 +910,8 @@ export class AiDriver {
       const off = -spread + (2 * spread * i) / (candidates - 1);
       const yaw = wrapAngle(this.routeYaw + off);
       const treeDist = this.firstTreeOnTurn(pos, from, yaw, curve, look, step, clearance);
+      // Nothing comes within the hit clearance before something comes within the wider one.
+      const hitDist = !forest && treeDist < look ? this.firstTreeOnTurn(pos, from, yaw, curve, look, this.A.hitStep, Math.min(clearance, this.A.hitClearance), treeDist - step) : Infinity;
       if (recrest) this.crestCosts[i] = this.crestCost(car, pos, yaw, cruise);
       const crestCost = crests ? (this.crestCosts[i] ?? 0) : 0;
       debug?.fan.push({ yaw, clear: Math.min(treeDist, look), bumpy: crestCost > 0 });
@@ -901,6 +919,7 @@ export class AiDriver {
         Math.abs(off) * this.A.costOffRoute +
         Math.abs(wrapAngle(yaw - carYaw)) * this.A.costTurn +
         (treeDist < look ? ((look - treeDist) / look) * costTree : 0) +
+        (hitDist < look ? ((look - hitDist) / look) * this.A.costHit : 0) +
         crestCost +
         this.companyCost(yaw, company) +
         this.tabooCost(yaw);
@@ -908,6 +927,7 @@ export class AiDriver {
         bestCost = cost;
         bestYaw = yaw;
         bestTreeDist = treeDist;
+        bestHitDist = hitDist;
       }
     }
     this.doing = this.escape > 0 ? 'escaping, any way it can' : way ? 'path out of the woods' : forest ? 'to open ground' : this.routeReason;
@@ -933,7 +953,7 @@ export class AiDriver {
     const steer = THREE.MathUtils.clamp((error - turning * this.A.steerDamp) * this.A.steerGain, -1, 1);
 
     // Slow in time for what lies ahead.
-    const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, others);
+    const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, bestHitDist, others);
     let target = Math.min(cruise, limit.speed);
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
     const creep = way ? way.bend > this.A.pathBend : bestTreeDist < this.A.forestCaution;
@@ -1476,12 +1496,13 @@ export class AiDriver {
 
   /**
    * Distance along the way onto heading `yaw` (see turnOnto) to the first tree or boulder within
-   * `clearance` m of it, checked every `step` m (the cairn it's going for doesn't count), or Infinity.
+   * `clearance` m of it, checked every `step` m from `start` m on (the cairn it's going for doesn't
+   * count), or Infinity.
    */
-  private firstTreeOnTurn(pos: THREE.Vector3, from: number, yaw: number, curve: number, look: number, step: number, clearance: number): number {
+  private firstTreeOnTurn(pos: THREE.Vector3, from: number, yaw: number, curve: number, look: number, step: number, clearance: number, start = 0): number {
     let hit = Infinity;
     turnOnto(pos.x, pos.z, from, yaw, curve, step, look, (x, z, d) => {
-      if (!this.obstacles.blocking(x, z, clearance, this.cairn ?? undefined)) return false;
+      if (d < start || !this.obstacles.blocking(x, z, clearance, this.cairn ?? undefined)) return false;
       hit = d;
       return true;
     });
@@ -1504,7 +1525,7 @@ export class AiDriver {
   /**
    * The speed the trees allow (see AI.treeSpeeds): `here` of them round the car, and ahead the way
    * `velocity` goes along the ground, each spot's cap raised by what braking can take off before
-   * it's there. Spots with fewer than `from` trees don't count.
+   * it's there (on the slope down to it, see AI.woodsBrake). Spots with fewer than `from` trees don't count.
    */
   private treeLimit(pos: THREE.Vector3, velocity: THREE.Vector3, here: number, from: number): number {
     const A = this.A;
@@ -1514,9 +1535,15 @@ export class AiDriver {
     if (along < 1) return limit;
     const dx = velocity.x / along;
     const dz = velocity.z / along;
+    const here0 = this.field.quickHeight(pos.x, pos.z);
     for (let d = A.woodsStep; d <= A.woodsLook; d += A.woodsStep) {
-      const at = cap(this.obstacles.treesWithin(pos.x + dx * d, pos.z + dz * d, A.forestRadius));
-      if (at < Infinity) limit = Math.min(limit, Math.sqrt(at * at + 2 * A.woodsBrake * d));
+      const x = pos.x + dx * d;
+      const z = pos.z + dz * d;
+      const at = cap(this.obstacles.treesWithin(x, z, A.forestRadius));
+      if (at === Infinity) continue;
+      const fall = (here0 - this.field.quickHeight(x, z)) / d;
+      const a = Math.max(A.brakeMin, A.woodsBrake - GRAVITY * fall);
+      limit = Math.min(limit, Math.sqrt(at * at + 2 * a * d));
     }
     return limit;
   }
@@ -1525,12 +1552,12 @@ export class AiDriver {
    * The fastest it may go now, for what lies ahead along `yaw` (the chosen heading): each thing caps
    * the speed where it is, and it may go as fast as it can still brake down from in time, v =
    * sqrt(cap² + 2·a·d) (see AI.planStep). Caps come from crests (AI.crestGap), the bend onto `yaw`
-   * (AI.bendRun), a tree on the way `treeDist` m off and rock face or a tipping side slope on the
+   * (AI.bendRun), a trunk or boulder it would hit `hitDist` m off (AI.hitSpeed), a tree on the way `treeDist` m off and rock face or a tipping side slope on the
    * route (AI.cautiousSpeed, AI.hazardSlow, both only when it isn't going for a cairn), the trees about
    * (treeLimit, worked out a few times a second) and slower cars ahead (AI.followGap).
    * `cruise`: its speed here with nothing ahead.
    */
-  private speedLimit(car: Car, pos: THREE.Vector3, yaw: number, cruise: number, treeDist: number, others: readonly Car[]): SpeedLimit {
+  private speedLimit(car: Car, pos: THREE.Vector3, yaw: number, cruise: number, treeDist: number, hitDist: number, others: readonly Car[]): SpeedLimit {
     const A = this.A;
     const grip = car.grip;
     const dx = -Math.sin(yaw);
@@ -1559,6 +1586,8 @@ export class AiDriver {
       }
     }
 
+    // A trunk or boulder it would hit: down to a harmless knock short of it (see AI.hitStop).
+    if (hitDist < Infinity) cap(hitDist - A.hitStop, A.hitSpeed, 'tree');
     // A tree on the way, and rock face or a tipping side slope on the route (unless it's after a cairn).
     if (!this.cairn) {
       if (treeDist < Infinity) cap(treeDist - A.cautionDistance, A.cautiousSpeed * Math.pow(grip, A.gripSpeed), 'tree');
