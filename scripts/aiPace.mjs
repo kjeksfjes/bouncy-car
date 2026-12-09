@@ -1,5 +1,4 @@
-// Dev: how fast the AI gets down the mountain, against the user's best runs, logged run by run in
-// docs/ai-pace.md (see there for how to read it).
+// Dev: how fast the AI gets down the mountain, and what costs its cars integrity.
 //
 // Each biome: the game at ?dev&start=<start>&skill=<skill> in headed Chrome (the dev server must be
 // running: npm run dev), the AI cars lined up on the grid (Shift+N), and the player's car on
@@ -8,13 +7,17 @@
 // Per car: when it got 1000, 1500, 2000 and 2500 m down from the start (in between two samples,
 // interpolated), the integrity it lost, and whether it wrecked (no integrity left, or its engine
 // dead). The autopilot's car is replaced after a wreck: it counts as one car, its loss summed over
-// all of them. The raw samples go to ai-logs/pace-<time>.json (not in git); a row per biome is added to
-// docs/ai-pace.md.
+// all of them. Every physics step that costs a car integrity is recorded too (what it touched, its
+// speed, how long it had flown if it just landed, what its driver was doing), and the loss printed by cause. Wear and
+// wrecks count from SETTLED s in. Printed per biome: the cars' median time to each mark, the best
+// to the last, the median integrity lost (1 = all of it), the wrecks and the loss by cause. Runs
+// vary a lot (about ±8 % in time), so one run can't tell a small change. The raw samples and hits
+// go to ai-logs/pace-<time>.json (not in git).
 //
-// Usage: node scripts/aiPace.mjs [--skill 1] [--seconds 150] [--biomes snow,grass,desert] [--note "…"]
+// Usage: node scripts/aiPace.mjs [--skill 1] [--seconds 150] [--biomes snow,grass,desert]
 // Takes about `seconds` s of wall time per biome, plus ~10 s to load each.
 import { chromium } from '@playwright/test';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 
 const BIOMES = [
@@ -23,14 +26,9 @@ const BIOMES = [
   { name: 'desert', start: 11000 },
 ];
 const MARKS = [1000, 1500, 2000, 2500];
-/** The user's best runs (split timer, 06.12.2026; desert with mixed descents), s to each of MARKS. */
-const USER_BEST = {
-  snow: [33.6, 55.1, 82.2, 115.8],
-  grass: [62.2, 89.1, 113.9, 130.6],
-  desert: [51.4, 73.1, 89.2, 107.6],
-};
+/** Wear counts from this many s in: the grid start's pile-up isn't what a race is like. */
+const SETTLED = 15;
 const URL = 'http://localhost:5291';
-const LOG = 'docs/ai-pace.md';
 
 const args = Object.fromEntries(
   process.argv
@@ -46,7 +44,6 @@ const args = Object.fromEntries(
 const skill = Number(args.skill ?? 1);
 const seconds = Number(args.seconds ?? 150);
 const biomes = args.biomes ? BIOMES.filter((b) => args.biomes.split(',').includes(b.name)) : BIOMES;
-const note = args.note ?? '';
 
 const commit = execSync('git rev-parse --short HEAD').toString().trim();
 const dirty = execSync('git status --porcelain -- src').toString().trim() !== '';
@@ -73,9 +70,39 @@ for (const biome of biomes) {
     const update = g.traffic.update.bind(g.traffic);
     g.traffic.update = (dt, player, view) => update(dt, player, { ...view, canSee: () => true });
     const ids = new Map();
-    const pace = (window.__pace = { steps: 0, samples: [] });
+    const pace = (window.__pace = { steps: 0, samples: [], hits: [] });
     const step = g.world.step.bind(g.world);
+    // Each car as the step before left it: a car takes a hit's damage after the physics step.
+    const last = new Map();
     g.world.step = (...a) => {
+      const all = [{ car: g.car, driver: g.ai }, ...g.traffic.cars.map((t) => ({ car: t.car, driver: t.driver }))];
+      // Every step that cost a car integrity: what it touched, how fast it went, what the driver was doing.
+      for (const { car, driver } of all) {
+        const v = car.body.linvel();
+        const b = last.get(car);
+        // The last flight's length, for a while after it lands (airTime is back to 0 by the landing's hit).
+        const since = car.airTime > 0 ? 0 : (b?.since ?? 1) + 1 / 60;
+        const flight = car.airTime > 0 ? car.airTime : since < 0.25 ? (b?.flight ?? 0) : 0;
+        const now = { integrity: car.integrity, speed: Math.hypot(v.x, v.y, v.z), flight, since };
+        last.set(car, now);
+        if (!b || now.integrity >= b.integrity || ids.get(car) === undefined) continue;
+        pace.hits.push({
+          t: pace.steps / 60,
+          id: ids.get(car),
+          loss: b.integrity - now.integrity,
+          speed: b.speed,
+          after: now.speed,
+          air: now.flight,
+          touching: car.stepSample().touching.filter((c) => c.part !== 'ground' || c.surface !== 'ground').map((c) => `${c.surface}/${c.part}`),
+          forest: driver.forest,
+          doing: driver.doing,
+          down: -car.body.translation().z,
+          // A big hit: the driver's drive records from just before it (see AiTrace).
+          ...(b.integrity - now.integrity > 0.1 && driver.trace
+            ? { before: driver.trace.records.filter((r) => r.kind === 'drive' && r.t > driver.trace.now - 4) }
+            : {}),
+        });
+      }
       step(...a);
       if (++pace.steps % 60 !== 0) return;
       const cars = [{ car: g.car, name: 'autopilot' }, ...g.traffic.cars.map((t) => ({ car: t.car, name: t.name ?? t.paint }))];
@@ -94,7 +121,8 @@ for (const biome of biomes) {
   await page.keyboard.press('KeyP');
   const t0 = Date.now();
   await page.waitForFunction((s) => window.__pace.steps >= s * 60, seconds, { timeout: seconds * 6000, polling: 2000 });
-  raw.biomes[biome.name] = { start: biome.start, wallSeconds: (Date.now() - t0) / 1000, samples: await page.evaluate(() => window.__pace.samples) };
+  const { samples, hits } = await page.evaluate(() => window.__pace);
+  raw.biomes[biome.name] = { start: biome.start, wallSeconds: (Date.now() - t0) / 1000, samples, hits };
   console.log(`${biome.name}: done in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   await page.close();
 }
@@ -104,15 +132,14 @@ mkdirSync('ai-logs', { recursive: true });
 const rawFile = `ai-logs/pace-${started.toISOString().replace(/[:.]/g, '-')}.json`;
 writeFileSync(rawFile, JSON.stringify(raw));
 
-const rows = Object.entries(raw.biomes).map(([name, b]) => summarise(name, b));
-const date = started.toLocaleDateString('en-GB', { timeZone: 'Europe/Oslo' }).replace(/\//g, '.');
-const lines = rows.map(
-  (r) =>
-    `| ${date} | ${commit}${dirty ? '+' : ''} | ${skill} | ${r.name} | ${r.cars} | ${r.marks.map(clock).join(' | ')} | ${clock(r.best)} | ${versus(r.marks[3], USER_BEST[r.name][3])} | ${r.lost.toFixed(2)} | ${r.wrecks} | ${note} |`,
-);
-appendFileSync(LOG, lines.join('\n') + '\n');
-console.log(lines.join('\n'));
+console.log(`\nSkill ${skill}, ${commit}${dirty ? ' (with uncommitted changes under src/)' : ''}`);
+for (const [name, b] of Object.entries(raw.biomes)) {
+  const r = summarise(name, b);
+  console.log(`${r.name}: ${r.cars} cars; ${MARKS.map((m, i) => `${m} m ${clock(r.marks[i])}`).join(', ')}; best ${clock(r.best)}; lost ${r.lost.toFixed(2)}; wrecks ${r.wrecks}`);
+}
 console.log(`Raw samples: ${rawFile}`);
+for (const [name, b] of Object.entries(raw.biomes))
+  console.log(`\n${name}: integrity lost by cause (all cars, from ${SETTLED} s)\n${causes(b.hits.filter((h) => h.t > SETTLED))}`);
 
 /** Per biome: the cars' median time to each mark, the best to the last, median integrity lost, wrecks. */
 function summarise(name, b) {
@@ -125,9 +152,33 @@ function summarise(name, b) {
     marks: MARKS.map((_, i) => median(times.map((t) => t[i]))),
     best: Math.min(...times.map((t) => t[MARKS.length - 1] ?? Infinity)),
     // A rise is a new car (the autopilot's, after a wreck): only the drops count.
-    lost: median(cars.map((track) => track.reduce((sum, c, i) => sum + (i ? Math.max(0, track[i - 1].integrity - c.integrity) : 0), 0))),
-    wrecks: `${cars.filter((track) => track.some((c) => c.integrity <= 0 || !c.alive)).length}/${cars.length}`,
+    lost: median(cars.map((track) => track.reduce((sum, c, i) => sum + (i && c.t > SETTLED ? Math.max(0, track[i - 1].integrity - c.integrity) : 0), 0))),
+    wrecks: `${cars.filter((track) => track.some((c) => c.t > SETTLED && (c.integrity <= 0 || !c.alive))).length}/${cars.length}`,
   };
+}
+
+/**
+ * The hits' integrity loss summed by cause: what the car touched (a tree, rock, another car,
+ * or the ground: a landing after over `LANDING_AIR` s in the air, else a knock), forest mode or open
+ * ground, and speed before the hit (10 m/s bands).
+ */
+function causes(hits) {
+  const LANDING_AIR = 0.2;
+  const groups = new Map();
+  for (const h of hits) {
+    const what = ['tree', 'rock', 'metal'].find((w) => h.touching.some((c) => c.startsWith(w))) ?? (h.air > LANDING_AIR ? 'landing' : 'ground');
+    const band = `${Math.floor(h.speed / 10) * 10}–${Math.floor(h.speed / 10) * 10 + 10} m/s`;
+    const key = `${what.padEnd(8)} ${(h.forest ? 'forest' : 'open').padEnd(7)} ${band}`;
+    const g = groups.get(key) ?? { loss: 0, n: 0 };
+    g.loss += h.loss;
+    g.n++;
+    groups.set(key, g);
+  }
+  const total = hits.reduce((s, h) => s + h.loss, 0);
+  return [...groups]
+    .sort((a, b) => b[1].loss - a[1].loss)
+    .map(([k, g]) => `  ${k.padEnd(32)} ${g.loss.toFixed(2).padStart(5)} (${((g.loss / total) * 100).toFixed(0).padStart(2)} %) in ${g.n} hits`)
+    .join('\n');
 }
 
 /** When the track first got `down` m down (interpolated between samples), or null. */
@@ -153,9 +204,3 @@ function clock(s) {
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 }
 
-/** How much slower (+) or faster (−) than the user's time, in %. */
-function versus(ai, user) {
-  if (ai == null) return '–';
-  const p = ((ai - user) / user) * 100;
-  return `${p >= 0 ? '+' : '−'}${Math.abs(p).toFixed(1)} %`;
-}
