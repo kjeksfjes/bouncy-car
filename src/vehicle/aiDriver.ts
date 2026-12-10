@@ -110,7 +110,8 @@ const AI = {
   routeKeep: 0.15,
   /**
    * Speed: `cruiseSpeed` on snow, scaled by the grip under the tyres to the power `gripSpeed` (so
-   * faster on grass and rock). What lies ahead caps it (see speedLimit): down to `cautiousSpeed`
+   * faster on grass and rock), and never over the car's top speed. A top-tier or sloppy driver has
+   * no cruising speed of its own: with nothing ahead to slow for it goes flat out. What lies ahead caps it (see speedLimit): down to `cautiousSpeed`
    * (also scaled by grip) by the time a tree on the chosen path is `cautionDistance` m off; to
    * × `hazardSlow` by the time rock face or a tipping side slope on the route is `hazardDistance` m off.
    */
@@ -248,6 +249,35 @@ const AI = {
    */
   brakeMargin: 5,
   carefulMargin: 1.5,
+  /**
+   * How close to what lies ahead allows it goes: every speed limit ahead (crests, bends, trees,
+   * rock, see speedLimit) taken at this share. Where it's the terrain that holds the pace down
+   * (crests and bumps keep a car to 20–30 m/s whatever its cruising speed), this is what makes a
+   * less skilled driver slower (see TOP_TIER).
+   */
+  limitScale: 0.75,
+  /**
+   * A sloppy driver (DriverStyle.sloppy) drives as the top tier does, but more so and worse, the
+   * lower its skill (each of these × 1 − skill): it takes every limit ahead `sloppyPush` faster
+   * still (0.15: 15 %); it's `sloppyReaction` s late to brake (but eases off as soon as it means
+   * to, so it doesn't over-brake; on the throttle it's as quick as anyone), its steering (and
+   * its lining up in the air) `sloppySteerLag` of that (a longer lag in the steering just weaves);
+   * now and then it drifts off its line: every `sloppyDrift` s (between these, at random) it
+   * picks a new drift, with chance `sloppyDriftChance` one of up to `sloppySteer` of full lock
+   * either way, else none, and eases onto it over about `sloppyWobble` s; and it
+   * counts on `sloppyOverconfidence` more braking and cornering grip than it gets (0.6: 60 % more),
+   * so it comes in too fast now and then; and each time it leaves the ground it misjudges the
+   * landing, lining up as much as `sloppyLanding` rad off (picked at random each flight). Feel values.
+   */
+  sloppyPush: 0.15,
+  sloppyReaction: 0.4,
+  sloppySteerLag: 0.25,
+  sloppySteer: 0.25,
+  sloppyDrift: [2, 6] as const,
+  sloppyDriftChance: 0.5,
+  sloppyWobble: 2,
+  sloppyOverconfidence: 0.6,
+  sloppyLanding: 0.35,
   throttleBand: 1,
   brakeBand: 3,
   /**
@@ -441,7 +471,8 @@ const AI = {
  * Skill: how close to the limit a driver goes. At skill 0 it drives as AI says (careful traffic); at 1
  * as TOP_TIER says, and in between each value part way. Only the values that hold its pace down
  * change: cruising speed, how hard it counts on braking and cornering, how big a jump it accepts,
- * and how much it slows for trees, rock and side slopes.
+ * how much it slows for trees, rock and side slopes, and how close to every limit ahead it goes
+ * (limitScale: on most ground the one that tells the skills apart).
  *
  * Untuned first guesses: to be set against the player's best times (bc-099).
  */
@@ -459,11 +490,17 @@ const TOP_TIER = {
   forestCreep: 5,
   brakeMargin: 7,
   carefulMargin: 2.5,
+  limitScale: 1,
 } satisfies Partial<typeof AI>;
 
 /** How a driver drives: its skill (0..1, see TOP_TIER), its own cruising speed if set, and whether it's racing. */
 export interface DriverStyle {
   skill?: number;
+  /**
+   * Sloppy rather than careful: under top skill it makes mistakes and pushes harder (see
+   * AI.sloppyPush) instead of taking more care.
+   */
+  sloppy?: boolean;
   /** Preferred speed on snow (m/s), in place of the skill's. */
   cruiseSpeed?: number;
   /** Racing: it doesn't go out of its way for cairns (see AiDriver.racing). */
@@ -607,6 +644,7 @@ type Aim = { x: number; z: number };
 
 const _fwd = new THREE.Vector3();
 const _up = new THREE.Vector3();
+const _tiltAxis = new THREE.Vector3();
 const _n = new THREE.Vector3();
 
 /**
@@ -699,9 +737,27 @@ export class AiDriver {
   /** How long another car has stood in its way (s; see AI.blockAhead). */
   private blockedFor = 0;
 
-  /** Its tuning: the AI table at its skill (see TOP_TIER). */
+  /** Its tuning: the AI table at its skill (see TOP_TIER), the top tier's if it's sloppy. */
   private readonly A: typeof AI;
-  /** Preferred speed on snow (m/s); varies per car so traffic spreads out. */
+  /**
+   * A sloppy driver's mistakes (see AI.sloppyPush): its share of every limit ahead, how late it
+   * acts (s), how far its steering drifts, and how much more braking
+   * and grip it counts on (× this). A careful one's: 1, 0, 0, 1.
+   */
+  private readonly push: number;
+  private readonly reaction: number;
+  private readonly wobble: number;
+  /** The drift it's easing onto (−1..1 of `wobble`), where it is on the way, and seconds till it picks another. */
+  private driftTo = 0;
+  private drift = 0;
+  private driftTimer = 0;
+  private readonly overconfidence: number;
+  /** How far off it may line up a landing (rad, see AI.sloppyLanding), and this flight's error (null on the ground). */
+  private readonly misjudge: number;
+  private landTilt: THREE.Quaternion | null = null;
+  /** What it decided lately and when (its own time), for acting `reaction` s late. */
+  private readonly decided: { t: number; input: CarInput }[] = [];
+  /** Preferred speed on snow (m/s); varies per car so traffic spreads out. Infinity: none of its own, flat out (see AI.cruiseSpeed). */
   private readonly cruiseSpeed: number;
   /** Racing: cairns are only obstacles to it, never something to go for (see pickCairn). */
   racing: boolean;
@@ -711,8 +767,15 @@ export class AiDriver {
     private readonly obstacles: Obstacles,
     style: DriverStyle = {},
   ) {
-    this.A = tuningFor(style.skill ?? 0);
-    this.cruiseSpeed = style.cruiseSpeed ?? this.A.cruiseSpeed;
+    const skill = Math.min(1, Math.max(0, style.skill ?? 0));
+    this.A = tuningFor(style.sloppy ? 1 : skill);
+    const lack = style.sloppy ? 1 - skill : 0;
+    this.push = 1 + this.A.sloppyPush * lack;
+    this.reaction = this.A.sloppyReaction * lack;
+    this.wobble = this.A.sloppySteer * lack;
+    this.overconfidence = 1 + this.A.sloppyOverconfidence * lack;
+    this.misjudge = this.A.sloppyLanding * lack;
+    this.cruiseSpeed = style.cruiseSpeed ?? (style.sloppy || skill >= 1 ? Infinity : this.A.cruiseSpeed);
     this.racing = style.racing ?? false;
     this.woods = new WoodsPlanner(
       (x, z, clearance) => !obstacles.blocking(x, z, clearance),
@@ -742,13 +805,42 @@ export class AiDriver {
   /** @param others the other cars (the player's included) */
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
     this.learnFooting(dt, car);
-    const decision = this.decide(dt, car, others);
+    const decided = this.decide(dt, car, others);
+    const decision = this.reaction > 0 ? { ...decided, input: this.late(decided) } : decided;
     // In the air it holds the brake only to pitch the nose (see CarInput.airUp): what counts is
     // whether it was braking when it left the ground.
     if (car.groundedWheels > 0) this.lastBrake = decision.input.brake;
     if (this.trace && (decision.reset || decision.newCar)) this.trace.forgetStep();
     if (this.trace && (this.trace.driveDue() || decision.reset || decision.newCar)) this.traceDrive(this.trace, car, decision);
     return decision;
+  }
+
+  /**
+   * What a sloppy driver does now (see AI.sloppyReaction): the brake no further down than it
+   * decided `reaction` s ago, nor than it decides now (late to brake, quick to ease off); the
+   * throttle as it decides now; the steering (and the lining up in the air) as it decided
+   * AI.sloppySteerLag of `reaction` ago. A reset or a new car starts it afresh.
+   */
+  private late(decision: AiDecision): CarInput {
+    const q = this.decided;
+    if (decision.reset || decision.newCar) q.length = 0;
+    q.push({ t: this.time, input: decision.input });
+    while (q.length > 1 && q[1].t <= this.time - this.reaction) q.shift();
+    const steerAt = this.time - this.reaction * this.A.sloppySteerLag;
+    let steering = q[0].input;
+    for (const d of q) {
+      if (d.t > steerAt) break;
+      steering = d.input;
+    }
+    const now = decision.input;
+    const then = q[0].input;
+    return {
+      ...then,
+      throttle: now.throttle,
+      brake: Math.min(then.brake, now.brake),
+      steer: steering.steer,
+      airUp: steering.airUp,
+    };
   }
 
   /** How hard the car slowed since the step before, if it was braking hard then (see AI.brakeSeenTime), and how much of the time it's on the ground (see AI.groundShareTime). */
@@ -766,9 +858,23 @@ export class AiDriver {
     this.lastSpeed = speed;
   }
 
-  /** The braking to count on: `a` m/s², or less if that's more than it has found it gets (see AI.brakeSeenTime). */
+  /** A sloppy driver's drift off its line now (see AI.sloppySteer), `dt` s on. */
+  private wobbleNow(dt: number): number {
+    if (this.wobble === 0) return 0;
+    const A = this.A;
+    this.driftTimer -= dt;
+    if (this.driftTimer <= 0) {
+      this.driftTimer = A.sloppyDrift[0] + Math.random() * (A.sloppyDrift[1] - A.sloppyDrift[0]);
+      this.driftTo = Math.random() < A.sloppyDriftChance ? Math.random() * 2 - 1 : 0;
+    }
+    this.drift += (this.driftTo - this.drift) * Math.min(1, dt / A.sloppyWobble);
+    return this.wobble * this.drift;
+  }
+
+  /** The braking to count on: `a` m/s², or less if that's more than it has found it gets (see AI.brakeSeenTime); more if it's sloppy (see AI.sloppyOverconfidence). */
   private braking(a: number): number {
-    return this.brakeSeen === null ? a : Math.min(a, Math.max(this.A.brakeSeenMin, this.brakeSeen));
+    const found = this.brakeSeen === null ? a : Math.min(a, Math.max(this.A.brakeSeenMin, this.brakeSeen));
+    return found * this.overconfidence;
   }
 
   /** Dev: a drive record of the car and what it just decided (see AiTrace). */
@@ -857,6 +963,14 @@ export class AiDriver {
       this.madeProgress(pos);
       this.tipped = 0;
       const airUp = this.landing(pos, car.velocity) ?? undefined;
+      // A sloppy driver lines up off by this flight's error (see AI.sloppyLanding).
+      if (this.misjudge > 0) {
+        if (!this.landTilt) {
+          const across = Math.random() * Math.PI * 2;
+          this.landTilt = new THREE.Quaternion().setFromAxisAngle(_tiltAxis.set(Math.cos(across), 0, Math.sin(across)), Math.random() * this.misjudge);
+        }
+        airUp?.applyQuaternion(this.landTilt);
+      }
       this.doing = airUp ? 'in the air: lining up to land' : 'in the air: levelling';
       if (this.debug) {
         this.debug.reason = this.doing;
@@ -865,6 +979,7 @@ export class AiDriver {
       return { input: { ...idle, brake: 1, airUp }, reset: false };
     }
 
+    this.landTilt = null;
     const carYaw = Math.atan2(-_fwd.x, -_fwd.z);
     // Getting loose: backing out, then driving out, each step looked over first.
     if (this.manoeuvre) {
@@ -944,7 +1059,7 @@ export class AiDriver {
     // Faster where the tyres grip.
     const grip = car.grip;
     const gripScale = Math.pow(grip, this.A.gripSpeed);
-    const cruise = this.cruiseSpeed * gripScale;
+    const cruise = Math.min(this.cruiseSpeed * gripScale, car.cfg.engine.maxSpeed);
     // Crests cost a heading out on open ground only, worked out a few times a second.
     this.crestTimer -= dt;
     const crests = !forest && !way;
@@ -1005,10 +1120,13 @@ export class AiDriver {
     const error = THREE.MathUtils.lerp(wrapAngle(bestYaw - carYaw), slide, catching);
     // Yaw here turns toward −x from −z, as the body's spin about +y does.
     const turning = car.body.angvel().y;
-    const steer = THREE.MathUtils.clamp((error - turning * this.A.steerDamp) * this.A.steerGain, -1, 1);
+    const steer = THREE.MathUtils.clamp((error - turning * this.A.steerDamp) * this.A.steerGain + this.wobbleNow(dt), -1, 1);
 
     // Slow in time for what lies ahead.
     const limit = this.speedLimit(car, pos, bestYaw, cruise, bestTreeDist, bestHitDist, others);
+    // Taken at its skill's share (see AI.limitScale), and a sloppy driver's push (see AI.sloppyPush).
+    limit.speed *= this.A.limitScale * this.push;
+    limit.there *= this.A.limitScale * this.push;
     let target = Math.min(cruise, limit.speed);
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
     const creep = way ? way.bend > this.A.pathBend : bestTreeDist < this.A.forestCaution;
@@ -1643,7 +1761,7 @@ export class AiDriver {
       const turn = Math.abs(wrapAngle(yaw - going));
       if (turn > 0.01) {
         const room = Math.max(A.bendRoomMin, this.firstTree(pos, going, A.bendRun, 1, FOOTPRINT.clearance));
-        cap(0, Math.sqrt((A.bendGrip * grip * Math.min(A.bendRun, room)) / turn), 'bend');
+        cap(0, Math.sqrt((A.bendGrip * grip * this.overconfidence * Math.min(A.bendRun, room)) / turn), 'bend');
       }
     }
 

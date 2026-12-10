@@ -104,9 +104,9 @@ export class Traffic {
    * A race: replaces the traffic with a full line of cars across the slope beside (x, z), facing
    * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`, then race (see
    * AiDriver.racing), and they're the field until `endRace`. With a `skill` (0..1) they all drive at it, at its cruising speed; without
-   * one, each at a cruising speed of its own, as traffic does.
+   * one, each at a cruising speed of its own, as traffic does. `sloppy`: sloppy drivers rather than careful ones (see DriverStyle.sloppy).
    */
-  lineUp(x: number, z: number, skill: number | null = null): void {
+  lineUp(x: number, z: number, skill: number | null = null, sloppy = false): void {
     const T = TRAFFIC;
     for (const { car } of this.active) car.dispose();
     this.active.length = 0;
@@ -120,7 +120,7 @@ export class Traffic {
       // Out past the trees, but not for ever in a dense wood: there it stands among them.
       for (let tries = 0; tries < 8 && taken(); tries++) across += side * T.gridGap;
       _spot.set(across, this.field.height(across, z) + 1, z);
-      this.spawn(_spot.clone(), 0, 0, { racing: true, skill });
+      this.spawn(_spot.clone(), 0, 0, { racing: true, skill, sloppy });
     }
     this.waiting = true;
     this.timer = T.spawnGapMin;
@@ -222,10 +222,10 @@ export class Traffic {
    * Places a car facing `yaw` (by default roughly downhill), rolling that way at `rolling` × its
    * cruise speed (by default already going, as if mid-run).
    */
-  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, { racing = false, skill = null as number | null } = {}): void {
+  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, { racing = false, skill = null as number | null, sloppy = false } = {}): void {
     const T = TRAFFIC;
     const cruise = T.cruiseMin + Math.random() * (T.cruiseMax - T.cruiseMin);
-    const style: DriverStyle = skill === null ? { cruiseSpeed: cruise, racing } : { skill, racing };
+    const style: DriverStyle = skill === null ? { cruiseSpeed: cruise, racing } : { skill, racing, sloppy };
     const paint = newPaint(this.playerPaint, this.active.map((a) => a.paint));
     const car = this.createCar(at, yaw, paint);
     const speed = cruise * rolling;

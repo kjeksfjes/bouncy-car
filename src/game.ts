@@ -159,6 +159,8 @@ const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNO
  */
 const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
 const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
+/** ?sloppy (dev): the lined-up cars and the autopilot are sloppy drivers rather than careful ones (see DriverStyle.sloppy). */
+const SLOPPY = new URLSearchParams(location.search).has('sloppy');
 /** The skill the cars race at (see lineUp): ?skill= if given, else the top tier's, about a good player's pace (bc-099). */
 const RACE_SKILL = SKILL ?? 1;
 
@@ -314,7 +316,7 @@ export class Game {
     this.obstacles = obstacles;
     this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks);
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
-    this.ai = new AiDriver(this.field, obstacles, { skill: SKILL ?? 0 });
+    this.ai = new AiDriver(this.field, obstacles, { skill: SKILL ?? 0, sloppy: SLOPPY });
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
@@ -1325,7 +1327,7 @@ export class Game {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
-    this.traffic.lineUp(x, z, RACE_SKILL);
+    this.traffic.lineUp(x, z, RACE_SKILL, SLOPPY);
     this.setRace(new Race(-z), x);
   }
 
