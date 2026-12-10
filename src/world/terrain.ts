@@ -32,6 +32,24 @@ interface Chunk {
   props: ChunkProps;
 }
 
+/**
+ * Each chunk's drawn ground hangs a skirt this deep (m) from its rim, facing out, so where it ends
+ * the step down to the far view (sunk FAR_TILE.sink m, and coarser, so lower still in places) is
+ * closed: no sky shows through it from a raised camera. Only drawn: the colliders have none. Feel value.
+ */
+const SKIRT = {
+  depth: 6,
+  /** Points this close (m) to the rim's line are on it. */
+  eps: 1e-3,
+};
+
+/** Whether points `p` and `q` (in `vertices`) both lie on the same side of chunk (x0, z0)'s rim. */
+function onRim(vertices: Float32Array, p: number, q: number, x0: number, z0: number): boolean {
+  const on = (a: number, b: number, line: number) => Math.abs(a - line) < SKIRT.eps && Math.abs(b - line) < SKIRT.eps;
+  const [px, pz, qx, qz] = [vertices[p * 3], vertices[p * 3 + 2], vertices[q * 3], vertices[q * 3 + 2]];
+  return on(px, qx, x0) || on(px, qx, x0 + CHUNK_SIZE) || on(pz, qz, z0) || on(pz, qz, z0 + CHUNK_SIZE);
+}
+
 /** Streams terrain chunks (render mesh + trimesh collider + props) around a moving point. */
 export class Terrain {
   private readonly chunks = new Map<string, Chunk>();
@@ -416,6 +434,8 @@ export class Terrain {
     // per vertex so the ripples fade smoothly across faces.
     // The grid points' come with the data; the finer points round a hollow are worked out here.
     const firmness = new Float32Array(vertices.length / 3).fill(NaN);
+    /** The faces' edges on the chunk's rim: their two points and the face's first vertex (p, q, f), for the skirt. */
+    const skirt: number[] = [];
     firmness.set(data.firmness);
     const firmAt = (i: number) => {
       if (Number.isNaN(firmness[i])) firmness[i] = rippleFirmness(this.field.sandSoftness(vertices[i * 3], vertices[i * 3 + 2]));
@@ -474,15 +494,49 @@ export class Terrain {
       else for (let k = 0; k < 3; k++) ripples[f + k] = ripple * firmAt(indices[f + k]);
       // Nor sastrugi: the car has broken the crust there.
       sastrugis[f] = sastrugis[f + 1] = sastrugis[f + 2] = hollow ? 0 : sastrugi;
+      // A skirt down from each of its edges on the chunk's rim (see SKIRT), in its colour.
+      for (let k = 0; k < 3; k++) {
+        const p = indices[f + k];
+        const q = indices[f + ((k + 1) % 3)];
+        if (onRim(vertices, p, q, x0, z0)) skirt.push(p, q, f);
+      }
+    }
+
+    // Each rim edge p→q (counter-clockwise round its face, so the chunk lies to its left seen from
+    // above) gets two triangles hanging SKIRT.depth m below it, facing out.
+    const skirtVerts = (skirt.length / 3) * 6;
+    const all = indices.length + skirtVerts;
+    const grow = (a: Float32Array, size: number) => {
+      const out = new Float32Array(all * size);
+      out.set(a);
+      return out;
+    };
+    const allPositions = grow(positions, 3);
+    const allColors = grow(colors, 3);
+    for (let e = 0, v = indices.length; e < skirt.length; e += 3, v += 6) {
+      const [p, q, f] = [skirt[e], skirt[e + 1], skirt[e + 2]];
+      va.fromArray(vertices, p * 3);
+      vb.fromArray(vertices, q * 3);
+      const down = SKIRT.depth;
+      // (p, p↓, q) and (q, p↓, q↓).
+      const corners = [va.x, va.y, va.z, va.x, va.y - down, va.z, vb.x, vb.y, vb.z, vb.x, vb.y, vb.z, va.x, va.y - down, va.z, vb.x, vb.y - down, vb.z];
+      allPositions.set(corners, v * 3);
+      for (let k = 0; k < 6; k++) allColors.copyWithin((v + k) * 3, f * 3, f * 3 + 3);
     }
 
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('ripple', new THREE.BufferAttribute(ripples, 1));
-    geometry.setAttribute('sastrugi', new THREE.BufferAttribute(sastrugis, 1));
-    geometry.setAttribute('sand', new THREE.BufferAttribute(sands, 1));
+    geometry.setAttribute('position', new THREE.BufferAttribute(allPositions, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(allColors, 3));
+    geometry.setAttribute('ripple', new THREE.BufferAttribute(grow(ripples, 1), 1));
+    geometry.setAttribute('sastrugi', new THREE.BufferAttribute(grow(sastrugis, 1), 1));
+    geometry.setAttribute('sand', new THREE.BufferAttribute(grow(sands, 1), 1));
     geometry.computeVertexNormals();
+    // The skirt is lit as the ground it hangs from, so it reads as more of it, not as a wall.
+    const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+    for (let e = 0, v = indices.length; e < skirt.length; e += 3, v += 6) {
+      const f = skirt[e + 2];
+      for (let k = 0; k < 6; k++) normals.setXYZ(v + k, normals.getX(f), normals.getY(f), normals.getZ(f));
+    }
     geometry.computeBoundingSphere();
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.castShadow = true;
