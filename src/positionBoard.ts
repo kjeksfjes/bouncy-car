@@ -9,6 +9,8 @@ export interface Racer {
   down: number;
   /** Where it is across the slope (m, world x). */
   x: number;
+  /** Dev: who drives it (see levelName), or null. */
+  level?: string | null;
 }
 
 /**
@@ -34,11 +36,17 @@ const BOARD_MOTION = {
   fadeIn: 200,
 };
 
-/** A row on the board, its place number, and its note (a finish time, or the distance to go). */
+/** A row on the board, its place number, its driver's level (dev), and its note (a finish time, or the distance to go). */
 interface Row {
   li: HTMLLIElement;
   place: HTMLElement;
+  level: HTMLElement;
   note: HTMLElement;
+}
+
+/** An AI driver's level for the board (dev): top tier, or its kind and skill. */
+export function levelName({ skill, sloppy }: { skill: number; sloppy: boolean }): string {
+  return skill >= 1 ? 'top tier' : `${sloppy ? 'sloppy' : 'careful'} ${skill.toFixed(2)}`;
 }
 
 /**
@@ -70,10 +78,13 @@ export class PositionBoard {
     const done = !!race && !!player && race.finishTime(player.name) !== null;
     setText(this.title, !race ? 'Position' : done ? 'Results' : player ? `Position · ${toGo(Math.max(0, race.finish - player.down))} to go` : 'Position');
     this.box.classList.toggle('results', done);
+    this.box.classList.toggle('levels', racers.some((r) => r.level));
     this.order(racers);
     for (const r of racers) {
+      const row = this.rows.get(r.name)!;
       const time = race?.finishTime(r.name) ?? null;
-      setText(this.rows.get(r.name)!.note, time !== null ? clock(time) : done ? toGo(Math.max(0, race.finish - r.down)) : '');
+      setText(row.note, time !== null ? clock(time) : done ? toGo(Math.max(0, race.finish - r.down)) : '');
+      setText(row.level, r.level ?? '');
     }
   }
 
@@ -94,9 +105,10 @@ export class PositionBoard {
         const place = document.createElement('b');
         const name = document.createElement('span');
         name.textContent = r.name;
+        const level = document.createElement('em');
         const note = document.createElement('small');
-        li.append(place, document.createElement('i'), name, note);
-        row = { li, place, note };
+        li.append(place, document.createElement('i'), name, level, note);
+        row = { li, place, level, note };
         this.rows.set(r.name, row);
       }
       row.li.classList.toggle('player', r.player);

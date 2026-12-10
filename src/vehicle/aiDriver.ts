@@ -761,6 +761,8 @@ export class AiDriver {
   private readonly cruiseSpeed: number;
   /** Racing: cairns are only obstacles to it, never something to go for (see pickCairn). */
   racing: boolean;
+  /** Its skill and kind, if it was given a skill (see DriverStyle); null for traffic at a cruising speed of its own. */
+  readonly level: { skill: number; sloppy: boolean } | null;
 
   constructor(
     private readonly field: TerrainField,
@@ -777,6 +779,7 @@ export class AiDriver {
     this.misjudge = this.A.sloppyLanding * lack;
     this.cruiseSpeed = style.cruiseSpeed ?? (style.sloppy || skill >= 1 ? Infinity : this.A.cruiseSpeed);
     this.racing = style.racing ?? false;
+    this.level = style.skill === undefined ? null : { skill, sloppy: style.sloppy ?? false };
     this.woods = new WoodsPlanner(
       (x, z, clearance) => !obstacles.blocking(x, z, clearance),
       (x, z) => field.height(x, z),

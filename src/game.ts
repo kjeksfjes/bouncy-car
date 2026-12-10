@@ -48,7 +48,7 @@ import { smokeWind } from './render/smoke';
 import { StrikeFire } from './render/strikeFire';
 import { StormSparks } from './render/stormSparks';
 import { CarLabels } from './render/carLabels';
-import { PositionBoard, type Racer } from './positionBoard';
+import { levelName, PositionBoard, type Racer } from './positionBoard';
 import { Compass } from './compass';
 import { SplitTimer } from './splitTimer';
 import { clock, drawField, Race, RACE, type RaceDriver } from './race';
@@ -385,7 +385,12 @@ export class Game {
   /** The player's car and the named AI cars, for the position board. */
   private racers(): Racer[] {
     const racers: Racer[] = [{ name: 'Player', paint: COUPE_70S.look.paint, player: true, down: -this.car.position.z, x: this.car.position.x }];
-    for (const { car, name, paint } of this.traffic.cars) if (name) racers.push({ name, paint, player: false, down: -car.position.z, x: car.position.x });
+    for (const { car, driver, name, paint } of this.traffic.cars) {
+      if (!name) continue;
+      // Dev: who drives it (see levelName).
+      const level = this.devMode && driver.level ? levelName(driver.level) : null;
+      racers.push({ name, paint, player: false, down: -car.position.z, x: car.position.x, level });
+    }
     return racers;
   }
 
