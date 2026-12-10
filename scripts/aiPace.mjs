@@ -1,9 +1,9 @@
 // Dev: how fast the AI gets down the mountain, and what costs its cars integrity.
 //
 // Each biome: the game at ?dev&start=<start>&skill=<skill> in headed Chrome (the dev server must be
-// running: npm run dev), the AI cars lined up on the grid (Shift+N), and the player's car on
-// autopilot at the same skill (P). Every car is sampled once a second of game time for
-// `seconds` s; traffic is told it can see every car, so none is taken away for falling behind.
+// running: npm run dev), the controls card hidden and the sound muted, the AI cars lined up on
+// the grid (Shift+N), and the player's car on autopilot at the same skill (P). Every car is sampled once a second of game time for
+// `seconds` s; lined up, they race (see Traffic.lineUp), so none is taken away for falling behind.
 // Per car: when it got 1000, 1500, 2000 and 2500 m down from the start (in between two samples,
 // interpolated), the integrity it lost, and whether it wrecked (no integrity left, or its engine
 // dead). The autopilot's car is replaced after a wreck: it counts as one car, its loss summed over
@@ -58,6 +58,11 @@ for (const biome of biomes) {
   await page.waitForFunction(() => window.__bouncy && window.__bouncy.traffic, null, { timeout: 60000 });
   await page.waitForTimeout(4000);
   await page.click('body');
+  // Out of the way while it runs: the controls card hidden (?) and the sound muted (M), each only
+  // if it's on, as both are toggles.
+  const { legend, muted } = await page.evaluate(() => ({ legend: !window.__bouncy.hud.hidden.dev, muted: window.__bouncy.audio.muted }));
+  if (legend) await page.keyboard.press('?');
+  if (!muted) await page.keyboard.press('KeyM');
   if (!(await page.evaluate(() => window.__bouncy.devKept.grid))) {
     await page.keyboard.down('Shift');
     await page.keyboard.press('KeyN');
@@ -67,8 +72,7 @@ for (const biome of biomes) {
   await page.waitForTimeout(1500);
   await page.evaluate(() => {
     const g = window.__bouncy;
-    const update = g.traffic.update.bind(g.traffic);
-    g.traffic.update = (dt, player, view) => update(dt, player, { ...view, canSee: () => true });
+    // Each car is one entry however often it's replaced (a wreck gets a new car): known by its driver.
     const ids = new Map();
     const pace = (window.__pace = { steps: 0, samples: [], hits: [] });
     const step = g.world.step.bind(g.world);
@@ -85,10 +89,10 @@ for (const biome of biomes) {
         const flight = car.airTime > 0 ? car.airTime : since < 0.25 ? (b?.flight ?? 0) : 0;
         const now = { integrity: car.integrity, speed: Math.hypot(v.x, v.y, v.z), flight, since };
         last.set(car, now);
-        if (!b || now.integrity >= b.integrity || ids.get(car) === undefined) continue;
+        if (!b || now.integrity >= b.integrity || ids.get(driver) === undefined) continue;
         pace.hits.push({
           t: pace.steps / 60,
-          id: ids.get(car),
+          id: ids.get(driver),
           loss: b.integrity - now.integrity,
           speed: b.speed,
           after: now.speed,
@@ -105,15 +109,14 @@ for (const biome of biomes) {
       }
       step(...a);
       if (++pace.steps % 60 !== 0) return;
-      const cars = [{ car: g.car, name: 'autopilot' }, ...g.traffic.cars.map((t) => ({ car: t.car, name: t.name ?? t.paint }))];
+      const cars = [{ car: g.car, driver: g.ai, name: 'autopilot' }, ...g.traffic.cars.map((t) => ({ car: t.car, driver: t.driver, name: t.name ?? t.paint }))];
       pace.samples.push({
         t: pace.steps / 60,
-        cars: cars.map(({ car, name }) => {
-          // The player's car is one entry however often it's replaced (a wreck gets a new car).
-          if (!ids.has(car)) ids.set(car, car === g.car ? 'autopilot' : ids.size);
+        cars: cars.map(({ car, driver, name }) => {
+          if (!ids.has(driver)) ids.set(driver, driver === g.ai ? 'autopilot' : ids.size);
           const p = car.body.translation();
           const v = car.body.linvel();
-          return { id: ids.get(car), name, down: -p.z, x: p.x, speed: Math.hypot(v.x, v.y, v.z), integrity: car.integrity, alive: car.engineAlive };
+          return { id: ids.get(driver), name, down: -p.z, x: p.x, speed: Math.hypot(v.x, v.y, v.z), integrity: car.integrity, alive: car.engineAlive };
         }),
       });
     };
