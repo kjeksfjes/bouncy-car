@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
 import type { Visibility } from '../render/visibility';
-import { EVERYTHING, OFF_A_CAR } from './collisionGroups';
+import { EVERYTHING, isCar, OFF_A_CAR } from './collisionGroups';
 import { Fluids } from './fluids';
 import { Shards } from './shards';
 import type { TerrainField } from './terrainField';
@@ -31,7 +31,11 @@ const CLEANUP = {
   viewRadius: 2,
 };
 
-/** A part just come off a car passes through the cars for this long (s; see OFF_A_CAR): long enough to clear the body it came out of. Feel value. */
+/**
+ * A part just come off a car passes through the cars for at least this long (s; see OFF_A_CAR),
+ * and then until it's clear of them all: a part that comes off going as fast as the car, a door
+ * torn off into the cabin, can stay inside it for a long while. Feel value.
+ */
 const OFF_A_CAR_TIME = 0.3;
 
 interface DebrisItem {
@@ -49,8 +53,10 @@ interface DebrisItem {
   restTime: number;
   /** Seconds into the sink animation; null while still a physics body. */
   sinking: number | null;
-  /** Seconds left that it passes through the cars, just come off one (see OFF_A_CAR_TIME). */
+  /** Seconds left that it passes through the cars for sure, just come off one; then until it's clear of them (see OFF_A_CAR_TIME). */
   offACar: number;
+  /** Still passing through the cars (see offACar). */
+  passing: boolean;
 }
 
 const _p = new THREE.Vector3();
@@ -122,7 +128,7 @@ export class Debris {
     const pos = new THREE.Vector3(t.x, t.y, t.z);
     const quat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
     if (offACar) setGroups(body, OFF_A_CAR);
-    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat, offACar: offACar ? OFF_A_CAR_TIME : 0 });
+    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat, offACar: offACar ? OFF_A_CAR_TIME : 0, passing: offACar });
     this.enforceCap();
   }
 
@@ -130,9 +136,12 @@ export class Debris {
   afterStep(): void {
     for (const item of this.items) {
       if (!item.body) continue;
-      if (item.offACar > 0) {
+      if (item.passing) {
         item.offACar -= PHYSICS_STEP;
-        if (item.offACar <= 0) setGroups(item.body, EVERYTHING);
+        if (item.offACar <= 0 && !this.inACar(item.body)) {
+          setGroups(item.body, EVERYTHING);
+          item.passing = false;
+        }
       }
       const t = item.body.translation();
       const r = item.body.rotation();
@@ -141,6 +150,19 @@ export class Debris {
       item.currPos.set(t.x, t.y, t.z);
       item.currQuat.set(r.x, r.y, r.z, r.w);
     }
+  }
+
+  /** Whether any of `body`'s colliders overlaps a car's body (see isCar). */
+  private inACar(body: RAPIER.RigidBody): boolean {
+    let inside = false;
+    for (let i = 0; i < body.numColliders() && !inside; i++) {
+      const c = body.collider(i);
+      this.world.intersectionsWithShape(c.translation(), c.rotation(), c.shape, () => {
+        inside = true;
+        return false;
+      }, undefined, undefined, undefined, body, (other) => isCar(other.collisionGroups()));
+    }
+    return inside;
   }
 
   private enforceCap(): void {
