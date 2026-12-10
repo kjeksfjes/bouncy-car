@@ -51,7 +51,7 @@ import { CarLabels } from './render/carLabels';
 import { PositionBoard, type Racer } from './positionBoard';
 import { Compass } from './compass';
 import { SplitTimer } from './splitTimer';
-import { clock, drawField, Race, type RaceDriver } from './race';
+import { clock, drawField, Race, RACE, type RaceDriver } from './race';
 import { FinishLine } from './world/finishLine';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
@@ -256,6 +256,8 @@ export class Game {
   /** The race on (Shift+R, see lineUp), and its finish line; null out of one. */
   private race: Race | null = null;
   private finishLine: FinishLine | null = null;
+  /** A race's calm start under way: the AI cars honk only when blocked (see RACE.calm). */
+  private calmStart = false;
   /** Which way is downhill and where the AI cars are, along the top (see Compass). */
   private readonly compass: Compass;
   /** Dev: times the run from the start line (see SplitTimer). */
@@ -699,6 +701,8 @@ export class Game {
       // A car in its way: it leans on the horn.
       if (!this.traffic.holding && a.driver.blocked) this.audio.blocked(a.car);
     }
+
+    this.keepCalm();
 
     const cars = this.allCars;
     // Slow motion feeds physics less time: it still steps at PHYSICS_STEP (damage and the rest
@@ -1336,6 +1340,17 @@ export class Game {
     this.finishLine?.dispose();
     this.race = race;
     this.finishLine = race && new FinishLine(this.stage.scene, x, race.finish, (px, pz) => this.terrain.surfaceHeight(px, pz));
+    this.calmStart = race !== null;
+  }
+
+  /** Ends a race's calm start once it's had its time or the field has spread out (see RACE.calm), and tells the horns. */
+  private keepCalm(): void {
+    if (this.calmStart) {
+      const cars = this.allCars;
+      const spread = cars.every((a, i) => cars.every((b, j) => j <= i || a.position.distanceTo(b.position) > RACE.calmSpread));
+      if (!this.race || (this.race.clock ?? 0) > RACE.calm || spread) this.calmStart = false;
+    }
+    this.audio.setCalm(this.calmStart);
   }
 
   /** Moves the race's clock on, and tells the player their place and time as they finish. */

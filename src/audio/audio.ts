@@ -535,6 +535,11 @@ export class GameAudio implements CarEvents {
     this.engine?.setEagerHonks(eager);
   }
 
+  /** A calm start: the AI cars honk only when blocked (see AudioEngine.calm). */
+  setCalm(calm: boolean): void {
+    if (this.engine) this.engine.calm = calm;
+  }
+
   /** Slow motion (game time per real time, 1 = normal): sounds drop in pitch and stretch out. */
   setTimeScale(scale: number): void {
     this.engine?.setTimeScale(scale);
@@ -700,6 +705,11 @@ class AudioEngine {
   private enginesOff = false;
   /** Dev: AI cars honk at every pass and answer every honk, with no pause between (see HONKS). */
   private eagerHonks = false;
+  /**
+   * A calm start: the AI cars honk only when blocked (see blocked), and nobody answers; no honks
+   * at passes or bumps, answers to the player's horn aside (see Game.calmStart).
+   */
+  calm = false;
   /** The player holding the horn down, and as of the last update (to catch a new press). */
   private horn = false;
   private hornBefore = false;
@@ -870,7 +880,7 @@ class AudioEngine {
         voice.nextAnswer = voice.honk!.end + H.answer.gap;
         continue;
       }
-      if (now < voice.nextHonk) continue;
+      if (this.calm || now < voice.nextHonk) continue;
       const pattern = voice.nextPattern;
       if (!cars.some((other) => other !== car && this.passing(car, other, H.lead[pattern]))) continue;
       voice.nextHonk = now + H.gap;
@@ -946,6 +956,7 @@ class AudioEngine {
    * never stop.
    */
   private aiAnswerers(cars: readonly Car[], source: Car, pattern: HonkPattern | readonly Press[], end: number): void {
+    if (this.calm) return;
     const A = HONKS.answer;
     const now = this.ctx.currentTime;
     for (let i = 1; i < cars.length; i++) {
@@ -964,7 +975,7 @@ class AudioEngine {
     const B = HONKS.bump;
     const now = this.ctx.currentTime;
     const voice = this.voices.get(car);
-    if (!voice || car === this.player) return;
+    if (!voice || car === this.player || this.calm) return;
     if (voice.honk || voice.answer || now < voice.nextBump) return;
     voice.nextBump = now + B.gap;
     if (!this.eagerHonks && Math.random() >= B.chance) return;

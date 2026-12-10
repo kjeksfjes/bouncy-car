@@ -5,6 +5,14 @@
  */
 export const RACE = {
   distance: 3000,
+  /**
+   * Off the line the cars are bunched, passing and nudging each other, and would honk at it all:
+   * they honk only when blocked (see Audio.calm) from the line-up until `calm` s after the start,
+   * or sooner once the field has spread out, no two cars (the player's too) within `calmSpread` m.
+   * Feel values.
+   */
+  calm: 15,
+  calmSpread: 40,
   /** The skill range drawn for the field's drivers who aren't top tier (see drawField). */
   skillMin: 0.3,
   skillMax: 1,
@@ -66,6 +74,11 @@ export class Race {
 
   get started(): boolean {
     return this.time !== null;
+  }
+
+  /** Game time since the start (s), or null before it. */
+  get clock(): number | null {
+    return this.time;
   }
 
   /** The cars set off. */
