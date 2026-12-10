@@ -5,7 +5,37 @@
  */
 export const RACE = {
   distance: 3000,
+  /** The skill range drawn for the field's drivers who aren't top tier (see drawField). */
+  skillMin: 0.3,
+  skillMax: 1,
 };
+
+/** Who drives one of the race's cars: how well (0..1), and the sloppy or the careful kind (see AiDriver's DriverStyle). */
+export interface RaceDriver {
+  skill: number;
+  sloppy: boolean;
+}
+
+/**
+ * A new race's field, drawn afresh each race, in a random order along the line: a top-tier
+ * driver, a sloppy one, a careful one, and one of either kind; all but the top tier at a skill
+ * drawn between RACE.skillMin and skillMax. So each race some cars are fast but crash-prone and
+ * some tidy but slower.
+ */
+export function drawField(): RaceDriver[] {
+  const skill = () => RACE.skillMin + Math.random() * (RACE.skillMax - RACE.skillMin);
+  const field: RaceDriver[] = [
+    { skill: 1, sloppy: false },
+    { skill: skill(), sloppy: true },
+    { skill: skill(), sloppy: false },
+    { skill: skill(), sloppy: Math.random() < 0.5 },
+  ];
+  for (let i = field.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [field[i], field[j]] = [field[j], field[i]];
+  }
+  return field;
+}
 
 /** A car in the race, by its name (the names are unique), and how far down the mountain it is (m). */
 export interface Runner {

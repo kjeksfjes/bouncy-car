@@ -51,7 +51,7 @@ import { CarLabels } from './render/carLabels';
 import { PositionBoard, type Racer } from './positionBoard';
 import { Compass } from './compass';
 import { SplitTimer } from './splitTimer';
-import { clock, Race } from './race';
+import { clock, drawField, Race, type RaceDriver } from './race';
 import { FinishLine } from './world/finishLine';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout } from './world/details';
@@ -154,15 +154,15 @@ const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
 /**
  * ?skill=0..1 (dev): the lined-up cars and the autopilot drive at that skill (see AiDriver's
- * TOP_TIER), all at its cruising speed; without it the autopilot drives as traffic does, and the
- * lined-up cars at RACE_SKILL.
+ * TOP_TIER); without it the autopilot drives as traffic does, and the lined-up cars are a mixed
+ * field (see drawField).
  */
 const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
 const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
-/** ?sloppy (dev): the lined-up cars and the autopilot are sloppy drivers rather than careful ones (see DriverStyle.sloppy). */
+/** ?sloppy (dev): the autopilot, and with ?skill the lined-up cars, are sloppy drivers rather than careful ones (see DriverStyle.sloppy). */
 const SLOPPY = new URLSearchParams(location.search).has('sloppy');
-/** The skill the cars race at (see lineUp): ?skill= if given, else the top tier's, about a good player's pace (bc-099). */
-const RACE_SKILL = SKILL ?? 1;
+/** A race's drivers (see lineUp): all alike at ?skill= if given, else a mixed field drawn for the race. */
+const raceField = (): RaceDriver[] => (SKILL === null ? drawField() : drawField().map(() => ({ skill: SKILL, sloppy: SLOPPY })));
 
 const _lag = new THREE.Vector3();
 
@@ -1327,7 +1327,7 @@ export class Game {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
-    this.traffic.lineUp(x, z, RACE_SKILL, SLOPPY);
+    this.traffic.lineUp(x, z, raceField());
     this.setRace(new Race(-z), x);
   }
 

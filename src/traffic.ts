@@ -8,6 +8,7 @@ import type { Obstacles } from './world/details';
 import { newPaint } from './vehicle/carPaint';
 import { loadPaintNames, type PaintNames } from './vehicle/paintNames';
 import { clearPose } from './vehicle/clearPose';
+import type { RaceDriver } from './race';
 
 /**
  * AI traffic that comes and goes around the player. Cars only ever appear or
@@ -103,16 +104,16 @@ export class Traffic {
   /**
    * A race: replaces the traffic with a full line of cars across the slope beside (x, z), facing
    * downhill and standing still (see TRAFFIC.gridGap); they hold there until `go`, then race (see
-   * AiDriver.racing), and they're the field until `endRace`. With a `skill` (0..1) they all drive at it, at its cruising speed; without
-   * one, each at a cruising speed of its own, as traffic does. `sloppy`: sloppy drivers rather than careful ones (see DriverStyle.sloppy).
+   * AiDriver.racing), and they're the field until `endRace`. One car for each of `drivers`, in
+   * that order along the line.
    */
-  lineUp(x: number, z: number, skill: number | null = null, sloppy = false): void {
+  lineUp(x: number, z: number, drivers: readonly RaceDriver[]): void {
     const T = TRAFFIC;
     for (const { car } of this.active) car.dispose();
     this.active.length = 0;
     this.wrecks.clear();
     this.race = true;
-    for (let i = 0; i < T.maxCars; i++) {
+    for (const [i, { skill, sloppy }] of drivers.entries()) {
       // Left, right, further left, further right.
       const side = i % 2 === 0 ? -1 : 1;
       let across = x + side * T.gridGap * (Math.floor(i / 2) + 1);
