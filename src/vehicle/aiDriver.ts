@@ -235,12 +235,16 @@ const AI = {
    * Sliding (on the ground, the way it moves more than `slideFrom` rad off the way it faces, at
    * over `slideSpeed` m/s): it steers for the way it's moving instead of its heading, fully from
    * `slideFull` rad, and lets off throttle and up to `slideBrakeCut` of the brake, so the tyres'
-   * grip goes into catching the slide rather than speeding up or slowing down.
+   * grip goes into catching the slide rather than speeding up or slowing down. A driver under top
+   * skill, of either kind, is worse at it (each × 1 − skill): it notices the slide `slideLate` rad
+   * later and catches only 1 − `slideMiss` of it. Feel values.
    */
   slideFrom: 0.15,
   slideFull: 0.45,
   slideSpeed: 6,
   slideBrakeCut: 0.8,
+  slideLate: 0.15,
+  slideMiss: 0.5,
   /**
    * Allowed overspeed before braking (m/s); gravity alone keeps pushing downhill. `carefulMargin`
    * where it's taking care (something other than a crest caps it, or among many trees): the slope would carry
@@ -278,6 +282,21 @@ const AI = {
   sloppyWobble: 2,
   sloppyOverconfidence: 0.6,
   sloppyLanding: 0.35,
+  /**
+   * A careful driver under top skill is a novice too, the more so the lower its skill (each of
+   * these × 1 − skill, as for a sloppy one): it lets its speed rise by at most `noviceSpeedUp` m/s
+   * a second at skill 0 (÷ (1 − skill) above it; the engine alone gives 10 m/s², the slope more), from
+   * the speed it's at, so after slowing for anything it takes a while to get going again, and
+   * it brakes rather than let a steep slope run away with it; it looks `noviceLook` less far
+   * ahead on open ground (0.3: 30 % less), so it sees a trunk later and has to swerve harder; its
+   * steering (and its lining up in the air) is `noviceSteerLag` s late; and each time it leaves
+   * the ground it lines up for the landing as much as `noviceLanding` rad off (as sloppyLanding).
+   * Feel values.
+   */
+  noviceSpeedUp: 2.5,
+  noviceLook: 0.3,
+  noviceSteerLag: 0.12,
+  noviceLanding: 0.25,
   throttleBand: 1,
   brakeBand: 3,
   /**
@@ -472,7 +491,9 @@ const AI = {
  * as TOP_TIER says, and in between each value part way. Only the values that hold its pace down
  * change: cruising speed, how hard it counts on braking and cornering, how big a jump it accepts,
  * how much it slows for trees, rock and side slopes, and how close to every limit ahead it goes
- * (limitScale: on most ground the one that tells the skills apart).
+ * (limitScale: on most ground the one that tells the skills apart). Under top skill a careful
+ * driver is a novice besides, and a sloppy one makes mistakes (see AI.noviceSpeedUp and
+ * AI.sloppyPush).
  *
  * Untuned first guesses: to be set against the player's best times (bc-099).
  */
@@ -739,24 +760,37 @@ export class AiDriver {
   private readonly A: typeof AI;
   /**
    * A sloppy driver's mistakes (see AI.sloppyPush): its share of every limit ahead, how late it
-   * acts (s), how far its steering drifts, and how much more braking
-   * and grip it counts on (× this). A careful one's: 1, 0, 0, 1.
+   * brakes and steers (s), how far its steering drifts, and how much more braking
+   * and grip it counts on (× this). A careful one's: 1, 0 and its novice steering lag (see
+   * AI.noviceSteerLag), 0, 1.
    */
   private readonly push: number;
-  private readonly reaction: number;
+  private readonly brakeLag: number;
+  private readonly steerLag: number;
   private readonly wobble: number;
   /** The drift it's easing onto (−1..1 of `wobble`), where it is on the way, and seconds till it picks another. */
   private driftTo = 0;
   private drift = 0;
   private driftTimer = 0;
   private readonly overconfidence: number;
-  /** How far off it may line up a landing (rad, see AI.sloppyLanding), and this flight's error (null on the ground). */
+  /** How far off it may line up a landing (rad, see AI.sloppyLanding and AI.noviceLanding), and this flight's error (null on the ground). */
   private readonly misjudge: number;
   private landTilt: THREE.Quaternion | null = null;
-  /** What it decided lately and when (its own time), for acting `reaction` s late. */
+  /** What it decided lately and when (its own time), for acting `brakeLag` and `steerLag` s late. */
   private readonly decided: { t: number; input: CarInput }[] = [];
   /** Preferred speed on snow (m/s), by its skill. Infinity: none of its own, flat out (see AI.cruiseSpeed). */
   private readonly cruiseSpeed: number;
+  /**
+   * A novice's speed limit and how fast it may rise (m/s², see AI.noviceSpeedUp; Infinity: as fast
+   * as the car goes), null till its first look round.
+   */
+  private readonly speedUp: number;
+  private pace: number | null = null;
+  /** How much less far it looks ahead on open ground (see AI.noviceLook). */
+  private readonly shortSight: number;
+  /** How much later it notices a slide (rad), and how much of it it catches (see AI.slideLate). */
+  private readonly slideLate: number;
+  private readonly slideCatch: number;
   /** Racing: cairns are only obstacles to it, never something to go for (see pickCairn). */
   racing: boolean;
   /** Its skill and kind (see DriverStyle). */
@@ -769,12 +803,20 @@ export class AiDriver {
   ) {
     const skill = Math.min(1, Math.max(0, style.skill ?? 0));
     this.A = tuningFor(style.sloppy ? 1 : skill);
-    const lack = style.sloppy ? 1 - skill : 0;
-    this.push = 1 + this.A.sloppyPush * lack;
-    this.reaction = this.A.sloppyReaction * lack;
-    this.wobble = this.A.sloppySteer * lack;
-    this.overconfidence = 1 + this.A.sloppyOverconfidence * lack;
-    this.misjudge = this.A.sloppyLanding * lack;
+    // How far short of the top tier it falls: by mistakes if it's sloppy, as a novice if careful.
+    const lack = 1 - skill;
+    const sloppy = style.sloppy ? lack : 0;
+    const novice = style.sloppy ? 0 : lack;
+    this.push = 1 + this.A.sloppyPush * sloppy;
+    this.brakeLag = this.A.sloppyReaction * sloppy;
+    this.steerLag = this.brakeLag * this.A.sloppySteerLag + this.A.noviceSteerLag * novice;
+    this.wobble = this.A.sloppySteer * sloppy;
+    this.overconfidence = 1 + this.A.sloppyOverconfidence * sloppy;
+    this.misjudge = this.A.sloppyLanding * sloppy + this.A.noviceLanding * novice;
+    this.speedUp = novice > 0 ? this.A.noviceSpeedUp / novice : Infinity;
+    this.shortSight = 1 - this.A.noviceLook * novice;
+    this.slideLate = this.A.slideLate * lack;
+    this.slideCatch = 1 - this.A.slideMiss * lack;
     this.cruiseSpeed = style.sloppy || skill >= 1 ? Infinity : this.A.cruiseSpeed;
     this.racing = style.racing ?? false;
     this.level = { skill, sloppy: style.sloppy ?? false };
@@ -807,7 +849,7 @@ export class AiDriver {
   update(dt: number, car: Car, others: readonly Car[]): AiDecision {
     this.learnFooting(dt, car);
     const decided = this.decide(dt, car, others);
-    const decision = this.reaction > 0 ? { ...decided, input: this.late(decided) } : decided;
+    const decision = this.steerLag > 0 ? { ...decided, input: this.late(decided) } : decided;
     // In the air it holds the brake only to pitch the nose (see CarInput.airUp): what counts is
     // whether it was braking when it left the ground.
     if (car.groundedWheels > 0) this.lastBrake = decision.input.brake;
@@ -817,24 +859,27 @@ export class AiDriver {
   }
 
   /**
-   * What a sloppy driver does now (see AI.sloppyReaction): the brake no further down than it
-   * decided `reaction` s ago, nor than it decides now (late to brake, quick to ease off); the
-   * throttle as it decides now; the steering (and the lining up in the air) as it decided
-   * AI.sloppySteerLag of `reaction` ago. A reset or a new car starts it afresh.
+   * What a late driver does now (see AI.sloppyReaction and AI.noviceSteerLag): the brake no
+   * further down than it decided `brakeLag` s ago, nor than it decides now (late to brake, quick
+   * to ease off); the throttle as it decides now; the steering (and the lining up in the air) as
+   * it decided `steerLag` s ago. A reset or a new car starts it afresh.
    */
   private late(decision: AiDecision): CarInput {
     const q = this.decided;
     if (decision.reset || decision.newCar) q.length = 0;
     q.push({ t: this.time, input: decision.input });
-    while (q.length > 1 && q[1].t <= this.time - this.reaction) q.shift();
-    const steerAt = this.time - this.reaction * this.A.sloppySteerLag;
-    let steering = q[0].input;
-    for (const d of q) {
-      if (d.t > steerAt) break;
-      steering = d.input;
-    }
+    while (q.length > 1 && q[1].t <= this.time - Math.max(this.brakeLag, this.steerLag)) q.shift();
+    const decidedAgo = (lag: number): CarInput => {
+      let input = q[0].input;
+      for (const d of q) {
+        if (d.t > this.time - lag) break;
+        input = d.input;
+      }
+      return input;
+    };
     const now = decision.input;
-    const then = q[0].input;
+    const then = decidedAgo(this.brakeLag);
+    const steering = decidedAgo(this.steerLag);
     return {
       ...then,
       throttle: now.throttle,
@@ -964,7 +1009,7 @@ export class AiDriver {
       this.madeProgress(pos);
       this.tipped = 0;
       const airUp = this.landing(pos, car.velocity) ?? undefined;
-      // A sloppy driver lines up off by this flight's error (see AI.sloppyLanding).
+      // A sloppy or novice driver lines up off by this flight's error (see AI.sloppyLanding).
       if (this.misjudge > 0) {
         if (!this.landTilt) {
           const across = Math.random() * Math.PI * 2;
@@ -1041,7 +1086,7 @@ export class AiDriver {
 
     const company = this.companyBearings(pos, others);
     const forest = this.forest;
-    const look = forest ? this.A.forestLook : Math.min(this.A.lookMax, this.A.lookBase + Math.max(0, speed) * this.A.lookPerSpeed);
+    const look = forest ? this.A.forestLook : Math.min(this.A.lookMax, this.A.lookBase + Math.max(0, speed) * this.A.lookPerSpeed) * this.shortSight;
     const step = forest ? this.A.forestStep : this.A.sampleStep;
     let clearance = forest ? this.A.forestTreeClearance : this.A.clearance + Math.max(0, speed) * this.A.clearancePerSpeed;
     // Already that close to a trunk: what it has, less a step, so headings into it are blocked and those away clear.
@@ -1117,7 +1162,8 @@ export class AiDriver {
 
     // Sliding: catch it first, steering the way it's moving (see AI.slideFrom).
     const slide = level > this.A.slideSpeed ? wrapAngle(Math.atan2(-v.x, -v.z) - carYaw) : 0;
-    const catching = Math.abs(slide) < Math.PI / 2 ? THREE.MathUtils.smoothstep(Math.abs(slide), this.A.slideFrom, this.A.slideFull) : 0;
+    const catching =
+      Math.abs(slide) < Math.PI / 2 ? THREE.MathUtils.smoothstep(Math.abs(slide), this.A.slideFrom + this.slideLate, this.A.slideFull + this.slideLate) * this.slideCatch : 0;
     const error = THREE.MathUtils.lerp(wrapAngle(bestYaw - carYaw), slide, catching);
     // Yaw here turns toward −x from −z, as the body's spin about +y does.
     const turning = car.body.angvel().y;
@@ -1132,6 +1178,12 @@ export class AiDriver {
     // Among many trees: slowly, creeping past a trunk close ahead or round a bend in its path.
     const creep = way ? way.bend > this.A.pathBend : bestTreeDist < this.A.forestCaution;
     if (forest) target = Math.min(target, creep ? this.A.forestCreep : this.A.forestSpeed * gripScale);
+    // A novice picks up speed gently, from the speed it's at (see AI.noviceSpeedUp).
+    if (this.speedUp < Infinity) {
+      const going = Math.max(0, speed);
+      this.pace = Math.min(target, Math.min(this.pace ?? going, going + this.A.throttleBand) + this.speedUp * dt);
+      target = this.pace;
+    }
     // Crests keep the usual margin, as gravity pulls it on past them.
     const careful = forest || (limit.speed < cruise && limit.why !== 'crest');
     const margin = careful ? this.A.carefulMargin : this.A.brakeMargin;
