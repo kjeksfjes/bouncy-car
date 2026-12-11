@@ -37,6 +37,7 @@ import { CactusBreaks } from './world/cactusBreaks';
 import { DeadTreeBreaks } from './world/deadTreeBreaks';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
+import { TreeSway } from './world/treeSway';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { DustDevils } from './render/dustDevils';
 import { Sandstorm } from './world/sandstorm';
@@ -242,6 +243,8 @@ export class Game {
   private readonly birds: Birds;
   /** Leaves and twigs shaken out of the trees cars hit. */
   private readonly litter: Litter;
+  /** Living trees swaying from the cars' knocks. */
+  private readonly treeSway: TreeSway;
   /** Falling snow round the camera. */
   private readonly snowfall: Snowfall;
   /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
@@ -345,6 +348,7 @@ export class Game {
       call: (at) => this.audio.birdCall(at),
     });
     this.litter = new Litter(this.stage.scene, this.trees, ground);
+    this.treeSway = new TreeSway(this.trees, (tree) => this.terrain.props.modelHeight(tree));
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
     this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
@@ -765,6 +769,7 @@ export class Game {
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);
+    this.treeSway.update(gt, this.allCars);
     this.snowClock += gt;
     this.sandstorm.update(gt, -this.car.position.z);
     const wind = this.windNow();

@@ -6,6 +6,7 @@ import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
 import { DEAD_TREE, OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
+import { swayingDepthMaterial, swayTrees } from './treeSway';
 import { buildCactus, CACTUS_PLANS, cactusArms, cactusStump } from './cactus';
 import type { EnvGrid } from './environment';
 
@@ -768,12 +769,23 @@ export class PropScatter {
     roughness: 0.85,
   });
 
+  /** The trees' shadows, swaying as they do (see swayTrees). */
+  private readonly depthMaterial = swayingDepthMaterial();
+
   constructor(
     private readonly trees: TreeLayout,
     private readonly world: RAPIER.World,
     private readonly groundHeight: (x: number, z: number) => number,
   ) {
     cutSightLine(this.material);
+    swayTrees(this.material);
+  }
+
+  /** The height of `tree`'s model at scale 1 (m), for bending it (see TreeSway). */
+  modelHeight(tree: Tree): number {
+    const geometry = this.geometries[kindOf(tree)];
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    return geometry.boundingBox!.max.y;
   }
 
   populate(x0: number, z0: number, size: number, env: EnvGrid, body: RAPIER.RigidBody): ChunkProps {
@@ -837,6 +849,7 @@ export class PropScatter {
     for (const [kind, list] of matrices) {
       const mesh = new THREE.InstancedMesh(this.geometries[kind], this.material, list.length);
       list.forEach((mat, i) => mesh.setMatrixAt(i, mat));
+      mesh.customDepthMaterial = this.depthMaterial;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.computeBoundingSphere();
