@@ -44,9 +44,9 @@ interface Row {
   note: HTMLElement;
 }
 
-/** An AI driver's level for the board (dev): top tier, or its kind and skill. */
-export function levelName({ skill, sloppy }: { skill: number; sloppy: boolean }): string {
-  return skill >= 1 ? 'top tier' : `${sloppy ? 'sloppy' : 'careful'} ${skill.toFixed(2)}`;
+/** An AI driver's level for the board (dev): top tier, or how bold and precise it is. */
+export function levelName({ bold, precise }: { bold: number; precise: number }): string {
+  return bold >= 1 && precise >= 1 ? 'top tier' : `bold ${bold.toFixed(2)} · precise ${precise.toFixed(2)}`;
 }
 
 /**

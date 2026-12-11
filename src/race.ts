@@ -13,31 +13,31 @@ export const RACE = {
    */
   calm: 15,
   calmSpread: 40,
-  /** The skill range drawn for the field's drivers who aren't top tier (see drawField). */
-  skillMin: 0.3,
-  skillMax: 1,
-};
+  /**
+   * The field's drivers besides the top tier (see drawField), how bold and precise each is drawn
+   * between these [min, max]. Feel values.
+   */
+  reckless: { bold: [0.8, 1], precise: [0.2, 0.7] },
+  timid: { bold: [0.2, 0.7], precise: [0.8, 1] },
+  anyone: { bold: [0.2, 1], precise: [0.2, 1] },
+} as const;
 
-/** Who drives one of the race's cars: how well (0..1), and the sloppy or the careful kind (see AiDriver's DriverStyle). */
+/** Who drives one of the race's cars: how bold and how precise (each 0..1, see AiDriver's DriverStyle). */
 export interface RaceDriver {
-  skill: number;
-  sloppy: boolean;
+  bold: number;
+  precise: number;
 }
 
 /**
  * A new race's field, drawn afresh each race, in a random order along the line: a top-tier
- * driver, a sloppy one, a careful one, and one of either kind; all but the top tier at a skill
- * drawn between RACE.skillMin and skillMax. So each race some cars are fast but crash-prone and
- * some tidy but slower.
+ * driver, a reckless one, a timid one and anyone (see RACE.reckless). So each race some cars
+ * are fast but crash-prone and some tidy but slower.
  */
 export function drawField(): RaceDriver[] {
-  const skill = () => RACE.skillMin + Math.random() * (RACE.skillMax - RACE.skillMin);
-  const field: RaceDriver[] = [
-    { skill: 1, sloppy: false },
-    { skill: skill(), sloppy: true },
-    { skill: skill(), sloppy: false },
-    { skill: skill(), sloppy: Math.random() < 0.5 },
-  ];
+  type Range = readonly [number, number];
+  const between = ([min, max]: Range) => min + Math.random() * (max - min);
+  const draw = (kind: { bold: Range; precise: Range }): RaceDriver => ({ bold: between(kind.bold), precise: between(kind.precise) });
+  const field: RaceDriver[] = [{ bold: 1, precise: 1 }, draw(RACE.reckless), draw(RACE.timid), draw(RACE.anyone)];
   for (let i = field.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [field[i], field[j]] = [field[j], field[i]];

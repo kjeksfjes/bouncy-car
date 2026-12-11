@@ -42,16 +42,16 @@ const TRAFFIC = {
   /** A car spawned rolling is going this fast (m/s, at random between these), as if mid-run. */
   rollingSpeed: [20, 31] as const,
   /**
-   * In free ride each car's driver is drawn at random: sloppy with `sloppyChance`, else careful,
-   * at a skill between `skill` [min, max] (see DriverStyle), so some crash and some don't. A car
-   * spawned behind the player (as most are: ahead is mostly in view) only ever comes into sight
-   * by catching up, so its skill is drawn from `behindSkill`: the faster drivers. Measured against
-   * a top-tier autopilot on snow, careful drivers under about 0.7 and sloppy ones about 0.5 fell
+   * In free ride each car's driver is drawn at random: how bold and how precise, each between
+   * `bold` and `precise` [min, max] (see DriverStyle), so some crash and some don't, some are fast
+   * and some slow. A car spawned behind the player (as most are: ahead is mostly in view) only
+   * ever comes into sight by catching up, so its boldness is drawn from `behindBold`: the faster
+   * drivers. Measured against a top-tier autopilot on snow, drivers less bold than about 0.7 fell
    * further behind until they were removed, unseen. Feel values.
    */
-  skill: [0, 1] as const,
-  behindSkill: [0.7, 1] as const,
-  sloppyChance: 0.5,
+  bold: [0, 1] as const,
+  precise: [0, 1] as const,
+  behindBold: [0.7, 1] as const,
   /** Underground by more than this (m) = fell through unloaded ground. */
   underground: 3,
   /**
@@ -123,7 +123,7 @@ export class Traffic {
     this.active.length = 0;
     this.wrecks.clear();
     this.race = true;
-    for (const [i, { skill, sloppy }] of drivers.entries()) {
+    for (const [i, { bold, precise }] of drivers.entries()) {
       // Left, right, further left, further right.
       const side = i % 2 === 0 ? -1 : 1;
       let across = x + side * T.gridGap * (Math.floor(i / 2) + 1);
@@ -131,7 +131,7 @@ export class Traffic {
       // Out past the trees, but not for ever in a dense wood: there it stands among them.
       for (let tries = 0; tries < 8 && taken(); tries++) across += side * T.gridGap;
       _spot.set(across, this.field.height(across, z) + 1, z);
-      this.spawn(_spot.clone(), 0, 0, { racing: true, skill, sloppy });
+      this.spawn(_spot.clone(), 0, 0, { racing: true, bold, precise });
     }
     this.waiting = true;
     this.timer = T.spawnGapMin;
@@ -254,9 +254,9 @@ export class Traffic {
   }
 }
 
-/** A free-ride driver, drawn at random: a faster one for a car spawned `behind` the player (see TRAFFIC.skill). */
+/** A free-ride driver, drawn at random: a bolder one for a car spawned `behind` the player (see TRAFFIC.bold). */
 function drawDriver(behind: boolean): DriverStyle {
   const T = TRAFFIC;
-  const [min, max] = behind ? T.behindSkill : T.skill;
-  return { skill: THREE.MathUtils.randFloat(min, max), sloppy: Math.random() < T.sloppyChance };
+  const [boldMin, boldMax] = behind ? T.behindBold : T.bold;
+  return { bold: THREE.MathUtils.randFloat(boldMin, boldMax), precise: THREE.MathUtils.randFloat(...T.precise) };
 }

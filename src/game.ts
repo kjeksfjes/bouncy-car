@@ -152,17 +152,22 @@ const _gale = new THREE.Vector3();
 /** ?snow=0..1 holds the snowfall at that strength (for looking at it). */
 const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
+/** A dev URL parameter 0..1, or null if it isn't given. */
+const unitParam = (name: string): number | null => {
+  const value = new URLSearchParams(location.search).get(name);
+  return value === null ? null : THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+};
 /**
- * ?skill=0..1 (dev): the lined-up cars and the autopilot drive at that skill (see AiDriver's
- * TOP_TIER); without it the autopilot is a careful driver at skill 0, and the lined-up cars are
- * a mixed field (see drawField).
+ * ?bold=0..1 and ?precise=0..1 (dev, see AiDriver's DriverStyle; ?skill=0..1 sets both): the
+ * lined-up cars and the autopilot drive so, the one not given at 1. Without either, the
+ * autopilot is a top-tier driver and the lined-up cars a mixed field (see drawField).
  */
-const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
-const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
-/** ?sloppy (dev): the autopilot, and with ?skill the lined-up cars, are sloppy drivers rather than careful ones (see DriverStyle.sloppy). */
-const SLOPPY = new URLSearchParams(location.search).has('sloppy');
-/** A race's drivers (see lineUp): all alike at ?skill= if given, else a mixed field drawn for the race. */
-const raceField = (): RaceDriver[] => (SKILL === null ? drawField() : drawField().map(() => ({ skill: SKILL, sloppy: SLOPPY })));
+const SKILL = unitParam('skill');
+const BOLD = unitParam('bold') ?? SKILL;
+const PRECISE = unitParam('precise') ?? SKILL;
+const STYLE = { bold: BOLD ?? 1, precise: PRECISE ?? 1 };
+/** A race's drivers (see lineUp): all alike if ?bold, ?precise or ?skill is given, else a mixed field drawn for the race. */
+const raceField = (): RaceDriver[] => (BOLD === null && PRECISE === null ? drawField() : drawField().map(() => ({ ...STYLE })));
 
 const _lag = new THREE.Vector3();
 
@@ -318,7 +323,7 @@ export class Game {
     this.obstacles = obstacles;
     this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks);
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
-    this.ai = new AiDriver(this.field, obstacles, { skill: SKILL ?? 0, sloppy: SLOPPY });
+    this.ai = new AiDriver(this.field, obstacles, STYLE);
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));

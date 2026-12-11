@@ -1,8 +1,8 @@
 // Dev: how fast the AI gets down the mountain, and what costs its cars integrity.
 //
-// Each biome: the game at ?dev&start=<start>&skill=<skill> in headed Chrome (the dev server must be
+// Each biome: the game at ?dev&start=<start>&bold=<bold>&precise=<precise> in headed Chrome (the dev server must be
 // running: npm run dev), the controls card hidden and the sound muted, the AI cars lined up on
-// the grid (Shift+N), and the player's car on autopilot at the same skill (P). Every car is sampled once a second of game time for
+// the grid (Shift+N), and the player's car on autopilot driving the same (P). Every car is sampled once a second of game time for
 // `seconds` s; lined up, they race (see Traffic.lineUp), so none is taken away for falling behind.
 // Per car: when it got 1000, 1500, 2000 and 2500 m down from the start (in between two samples,
 // interpolated), the integrity it lost, and whether it wrecked (no integrity left, or its engine
@@ -14,8 +14,8 @@
 // vary a lot (about ±8 % in time), so one run can't tell a small change. The raw samples and hits
 // go to ai-logs/pace-<time>.json (not in git).
 //
-// Usage: node scripts/aiPace.mjs [--skill 1] [--sloppy] [--seconds 150] [--biomes snow,grass,desert]
-// (--sloppy: sloppy drivers rather than careful ones, see DriverStyle.sloppy)
+// Usage: node scripts/aiPace.mjs [--bold 1] [--precise 1] [--seconds 150] [--biomes snow,grass,desert]
+// (how bold and precise the drivers are, see DriverStyle)
 // Takes about `seconds` s of wall time per biome, plus ~10 s to load each.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -42,8 +42,8 @@ const args = Object.fromEntries(
       return [k, v.join(' ')];
     }),
 );
-const skill = Number(args.skill ?? 1);
-const sloppy = 'sloppy' in args;
+const bold = Number(args.bold ?? 1);
+const precise = Number(args.precise ?? 1);
 const seconds = Number(args.seconds ?? 150);
 const biomes = args.biomes ? BIOMES.filter((b) => args.biomes.split(',').includes(b.name)) : BIOMES;
 
@@ -52,11 +52,11 @@ const dirty = execSync('git status --porcelain -- src').toString().trim() !== ''
 const started = new Date();
 
 const browser = await chromium.launch({ channel: 'chrome', headless: false });
-const raw = { skill, sloppy, seconds, commit, dirty, started: started.toISOString(), biomes: {} };
+const raw = { bold, precise, seconds, commit, dirty, started: started.toISOString(), biomes: {} };
 for (const biome of biomes) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => console.error(`${biome.name}: page error: ${e.message}`));
-  await page.goto(`${URL}/?dev&start=${biome.start}&skill=${skill}${sloppy ? '&sloppy' : ''}`);
+  await page.goto(`${URL}/?dev&start=${biome.start}&bold=${bold}&precise=${precise}`);
   await page.waitForFunction(() => window.__bouncy && window.__bouncy.traffic, null, { timeout: 60000 });
   await page.waitForTimeout(4000);
   await page.click('body');
@@ -137,7 +137,7 @@ mkdirSync('ai-logs', { recursive: true });
 const rawFile = `ai-logs/pace-${started.toISOString().replace(/[:.]/g, '-')}.json`;
 writeFileSync(rawFile, JSON.stringify(raw));
 
-console.log(`\nSkill ${skill}${sloppy ? ' sloppy' : ''}, ${commit}${dirty ? ' (with uncommitted changes under src/)' : ''}`);
+console.log(`\nBold ${bold}, precise ${precise}, ${commit}${dirty ? ' (with uncommitted changes under src/)' : ''}`);
 for (const [name, b] of Object.entries(raw.biomes)) {
   const r = summarise(name, b);
   console.log(`${r.name}: ${r.cars} cars; ${MARKS.map((m, i) => `${m} m ${clock(r.marks[i])}`).join(', ')}; best ${clock(r.best)}; lost ${r.lost.toFixed(2)}; wrecks ${r.wrecks}`);
