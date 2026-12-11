@@ -154,8 +154,8 @@ const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
 /**
  * ?skill=0..1 (dev): the lined-up cars and the autopilot drive at that skill (see AiDriver's
- * TOP_TIER); without it the autopilot drives as traffic does, and the lined-up cars are a mixed
- * field (see drawField).
+ * TOP_TIER); without it the autopilot is a careful driver at skill 0, and the lined-up cars are
+ * a mixed field (see drawField).
  */
 const SKILL_PARAM = new URLSearchParams(location.search).get('skill');
 const SKILL = SKILL_PARAM === null ? null : THREE.MathUtils.clamp(Number(SKILL_PARAM) || 0, 0, 1);
@@ -388,7 +388,7 @@ export class Game {
     for (const { car, driver, name, paint } of this.traffic.cars) {
       if (!name) continue;
       // Dev: who drives it (see levelName).
-      const level = this.devMode && driver.level ? levelName(driver.level) : null;
+      const level = this.devMode ? levelName(driver.level) : null;
       racers.push({ name, paint, player: false, down: -car.position.z, x: car.position.x, level });
     }
     return racers;

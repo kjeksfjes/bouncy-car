@@ -493,7 +493,7 @@ const TOP_TIER = {
   limitScale: 1,
 } satisfies Partial<typeof AI>;
 
-/** How a driver drives: its skill (0..1, see TOP_TIER), its own cruising speed if set, and whether it's racing. */
+/** How a driver drives: its skill (0..1, see TOP_TIER), the sloppy or the careful kind, and whether it's racing. */
 export interface DriverStyle {
   skill?: number;
   /**
@@ -501,8 +501,6 @@ export interface DriverStyle {
    * AI.sloppyPush) instead of taking more care.
    */
   sloppy?: boolean;
-  /** Preferred speed on snow (m/s), in place of the skill's. */
-  cruiseSpeed?: number;
   /** Racing: it doesn't go out of its way for cairns (see AiDriver.racing). */
   racing?: boolean;
 }
@@ -757,12 +755,12 @@ export class AiDriver {
   private landTilt: THREE.Quaternion | null = null;
   /** What it decided lately and when (its own time), for acting `reaction` s late. */
   private readonly decided: { t: number; input: CarInput }[] = [];
-  /** Preferred speed on snow (m/s); varies per car so traffic spreads out. Infinity: none of its own, flat out (see AI.cruiseSpeed). */
+  /** Preferred speed on snow (m/s), by its skill. Infinity: none of its own, flat out (see AI.cruiseSpeed). */
   private readonly cruiseSpeed: number;
   /** Racing: cairns are only obstacles to it, never something to go for (see pickCairn). */
   racing: boolean;
-  /** Its skill and kind, if it was given a skill (see DriverStyle); null for traffic at a cruising speed of its own. */
-  readonly level: { skill: number; sloppy: boolean } | null;
+  /** Its skill and kind (see DriverStyle). */
+  readonly level: { skill: number; sloppy: boolean };
 
   constructor(
     private readonly field: TerrainField,
@@ -777,9 +775,9 @@ export class AiDriver {
     this.wobble = this.A.sloppySteer * lack;
     this.overconfidence = 1 + this.A.sloppyOverconfidence * lack;
     this.misjudge = this.A.sloppyLanding * lack;
-    this.cruiseSpeed = style.cruiseSpeed ?? (style.sloppy || skill >= 1 ? Infinity : this.A.cruiseSpeed);
+    this.cruiseSpeed = style.sloppy || skill >= 1 ? Infinity : this.A.cruiseSpeed;
     this.racing = style.racing ?? false;
-    this.level = style.skill === undefined ? null : { skill, sloppy: style.sloppy ?? false };
+    this.level = { skill, sloppy: style.sloppy ?? false };
     this.woods = new WoodsPlanner(
       (x, z, clearance) => !obstacles.blocking(x, z, clearance),
       (x, z) => field.height(x, z),

@@ -39,9 +39,19 @@ const TRAFFIC = {
   despawnDistance: 220,
   /** Hidden wrecks (dead engine) are removed sooner. */
   wreckDespawnDistance: 60,
-  /** Per-car cruise speed range (m/s), so some overtake the player and some fall behind. */
-  cruiseMin: 20,
-  cruiseMax: 31,
+  /** A car spawned rolling is going this fast (m/s, at random between these), as if mid-run. */
+  rollingSpeed: [20, 31] as const,
+  /**
+   * In free ride each car's driver is drawn at random: sloppy with `sloppyChance`, else careful,
+   * at a skill between `skill` [min, max] (see DriverStyle), so some crash and some don't. A car
+   * spawned behind the player (as most are: ahead is mostly in view) only ever comes into sight
+   * by catching up, so its skill is drawn from `behindSkill`: the faster drivers. Measured against
+   * a top-tier autopilot on snow, careful drivers under about 0.7 and sloppy ones about 0.5 fell
+   * further behind until they were removed, unseen. Feel values.
+   */
+  skill: [0, 1] as const,
+  behindSkill: [0.7, 1] as const,
+  sloppyChance: 0.5,
   /** Underground by more than this (m) = fell through unloaded ground. */
   underground: 3,
   /**
@@ -196,7 +206,8 @@ export class Traffic {
       this.timer = T.retryDelay;
       return;
     }
-    this.spawn(spot);
+    // Behind: uphill of the player (downhill runs along −Z).
+    this.spawn(spot, undefined, undefined, drawDriver(spot.z > player.z));
     this.timer = T.spawnGapMin + Math.random() * (T.spawnGapMax - T.spawnGapMin);
   }
 
@@ -220,16 +231,14 @@ export class Traffic {
   }
 
   /**
-   * Places a car facing `yaw` (by default roughly downhill), rolling that way at `rolling` × its
-   * cruise speed (by default already going, as if mid-run).
+   * Places a car facing `yaw` (by default roughly downhill), rolling that way at `rolling` × a
+   * TRAFFIC.rollingSpeed (by default already going, as if mid-run), driven as `style` says.
    */
-  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, { racing = false, skill = null as number | null, sloppy = false } = {}): void {
+  private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, style: DriverStyle): void {
     const T = TRAFFIC;
-    const cruise = T.cruiseMin + Math.random() * (T.cruiseMax - T.cruiseMin);
-    const style: DriverStyle = skill === null ? { cruiseSpeed: cruise, racing } : { skill, racing, sloppy };
     const paint = newPaint(this.playerPaint, this.active.map((a) => a.paint));
     const car = this.createCar(at, yaw, paint);
-    const speed = cruise * rolling;
+    const speed = THREE.MathUtils.randFloat(...T.rollingSpeed) * rolling;
     car.body.setLinvel({ x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed }, true);
     this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, style), paint, name: null });
     this.nameCars();
@@ -243,4 +252,11 @@ export class Traffic {
       a.name = this.names.nameOf(a.paint, new Set(this.active.map((o) => o.name).filter((n) => n !== null)));
     }
   }
+}
+
+/** A free-ride driver, drawn at random: a faster one for a car spawned `behind` the player (see TRAFFIC.skill). */
+function drawDriver(behind: boolean): DriverStyle {
+  const T = TRAFFIC;
+  const [min, max] = behind ? T.behindSkill : T.skill;
+  return { skill: THREE.MathUtils.randFloat(min, max), sloppy: Math.random() < T.sloppyChance };
 }
