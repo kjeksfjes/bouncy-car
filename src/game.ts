@@ -15,6 +15,7 @@ import { GroundSection } from './render/groundSection';
 import { PointerOrbit } from './render/pointerOrbit';
 import { SightCut } from './render/sightCut';
 import { Juice } from './render/juice';
+import { LensDirt } from './render/lensDirt';
 import { Stage } from './render/stage';
 import { Visibility } from './render/visibility';
 import { Traffic } from './traffic';
@@ -228,6 +229,8 @@ export class Game {
   private readonly map: MapCamera;
   private readonly audio = new GameAudio();
   private readonly juice: Juice;
+  /** What the spray leaves stuck on the camera's lens (see LensDirt). */
+  private readonly lensDirt: LensDirt;
   /** Whether the first frame has drawn the glass shards' warm-up (see Shards.warmUp). */
   private warmedUp = false;
   /** Last sane position of the player's car, where N respawns if the physics blew up. */
@@ -373,6 +376,9 @@ export class Game {
       ground,
       this.clods,
     );
+    this.lensDirt = new LensDirt(this.stage.camera);
+    this.juice.lens = this.lensDirt;
+    this.stage.lens = this.lensDirt;
     this.boulders = new Boulders(this.world, this.stage.scene, this.field, this.terrain, this.debris, (at, velocity, radius, ground) => {
       this.juice.uproot(at, velocity, radius, ground);
       this.clods.burst(at, velocity, radius, ground);
@@ -649,6 +655,8 @@ export class Game {
       if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
       else location.reload();
     }
+    // Dev: splash the camera's lens with everything that sticks to it (4).
+    if (this.devMode && this.input.consume('Digit4')) this.lensDirt.splash();
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
       const colliders = this.colliderView.toggle();
@@ -782,6 +790,9 @@ export class Game {
       camera.update(dt, this.car.model.root, this.car.velocity, false, this.timeScale);
     }
     this.view.update(this.stage.camera, this.stage.viewDistance);
+    // Photo mode's and the map's cameras are other cameras: the lens's dirt waits for its own.
+    this.lensDirt.visible = !this.photoMode && !this.mapView;
+    this.lensDirt.update(gt);
     this.debris.update(gt, pos, this.view, alpha);
     this.cacti.update(gt);
     this.deadTrees.update(gt);
@@ -1252,6 +1263,8 @@ export class Game {
     if (this.mapView) return this.setMapView(false);
     this.cameraMode = CAMERA_MODES[(CAMERA_MODES.indexOf(this.cameraMode) + 1) % CAMERA_MODES.length];
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
+    // Another camera, a clean lens.
+    this.lensDirt.clear();
   }
 
   /** P toggles the autopilot; Shift+P toggles its debug view (switching the autopilot on if needed). */

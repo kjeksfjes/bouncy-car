@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { LensDirt } from './lensDirt';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { createSunFlare } from './sunFlare';
 import { stormFront } from './stormFront';
@@ -602,9 +603,12 @@ export class Stage {
     const G = GLARE;
     this.camera.getWorldDirection(_view);
     const toward = THREE.MathUtils.smoothstep(_view.dot(SUN_DIR), Math.cos(G.outer), Math.cos(G.inner));
-    const into = toward > 0 && this.sunAbove(groundAt) ? toward : 0;
+    const above = this.sunAbove(groundAt);
+    const into = toward > 0 && above ? toward : 0;
     // Behind cloud there's no sun to glare.
-    const goal = EXPOSURE * (1 - G.depth * into * (1 - this.overcast) * (1 - this.dustTint) * (1 - this.sunHidden));
+    const clear = (1 - this.overcast) * (1 - this.dustTint) * (1 - this.sunHidden);
+    this.sunShining = above ? clear : 0;
+    const goal = EXPOSURE * (1 - G.depth * into * clear);
     const now = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = goal + (now - goal) * Math.exp(-dt / (goal < now ? G.darken : G.recover));
   }
@@ -619,8 +623,14 @@ export class Stage {
     return true;
   }
 
+  /** What's stuck on the camera's lens, drawn over the picture (see LensDirt). */
+  lens: LensDirt | null = null;
+  /** How strongly the sun shines on the camera now (0 hidden by the ground, cloud or dust .. 1 clear: see expose). */
+  sunShining = 0;
+
   render(): void {
     this.renderer.render(this.scene, this.camera);
+    this.lens?.draw(this.renderer, this.sunShining);
   }
 
   /**

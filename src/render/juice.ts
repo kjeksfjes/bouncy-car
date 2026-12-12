@@ -12,7 +12,8 @@ import type { TerrainField } from '../world/terrainField';
 import { BODY_MARKS, GroundScars, RUBBER_MARKS, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
-import { Particles } from './particles';
+import { LENS, type LensDirt } from './lensDirt';
+import { Particles, type LensWatch } from './particles';
 import { Sparks } from './sparks';
 import { activeDesertLook } from './desertLook';
 import { SUN_DIR } from './stage';
@@ -446,6 +447,13 @@ const _across = new THREE.Vector3();
 const _out = new THREE.Vector3();
 const _slide = new THREE.Vector3();
 const _fwd = new THREE.Vector3();
+const _lensForward = new THREE.Vector3();
+const _lensEye = new THREE.Vector3();
+const _lensLastEye = new THREE.Vector3();
+const _lensLastForward = new THREE.Vector3();
+const _lensAt = new THREE.Vector3();
+/** A clod's tag (see Emission.tag): soil or turf, wet enough to leave mud on the lens. */
+const MUDDY = 1;
 const _smearAt = new THREE.Vector3();
 const _rut: SnowRut = { depth: 0, tread: 0, ragged: 0, wet: 0 };
 const _dentAlong = new THREE.Vector3();
@@ -624,6 +632,11 @@ export class Juice implements CarEvents {
   private readonly trackLoad = new WeakMap<object, number>();
   /** Seconds of game time so far. */
   private time = 0;
+  /** The camera's lens, which spray flying into it sticks to (see LensDirt), if there is one. */
+  lens: LensDirt | null = null;
+  /** Each kind of spray watched for flying into the lens, with what it leaves there (see watchLens). */
+  private lensPools: { pool: Particles; watch: LensWatch }[] = [];
+  private lensSeen = false;
 
   constructor(
     scene: THREE.Scene,
@@ -757,6 +770,7 @@ export class Juice implements CarEvents {
 
   update(dt: number, cars: readonly Car[], halfHeight: number): void {
     this.time += dt;
+    this.watchLens();
     const P = JUICE.sand.plume;
     this.plumeWind.set(DESERT_WIND.x, 0, DESERT_WIND.y).multiplyScalar(P.wind).lerp(this.stormWind, this.sandstorm);
     this.tracks.flatten(this.stormDust);
@@ -1649,8 +1663,9 @@ export class Juice implements CarEvents {
     const r = Math.random();
     const powder = (color: THREE.Color, scale: number, alpha: number, life: number) =>
       this.snow.emit({ position: at, velocity, size: size * scale * (1 + Math.random() * 0.8), grow: 1, life: life * (0.8 + Math.random() * 0.6), color, alpha });
-    const clod = (color: THREE.Color) =>
-      this.clods.emit({ position: at, velocity, size: 0.07 + Math.random() * 0.07, grow: 0, life: 0.7 + Math.random() * 0.5, color, alpha: 1 });
+    // Soil and turf are wet enough to leave mud on the camera's lens (see watchLens); stone chips aren't.
+    const clod = (color: THREE.Color, tag = 0) =>
+      this.clods.emit({ position: at, velocity, size: 0.07 + Math.random() * 0.07, grow: 0, life: 0.7 + Math.random() * 0.5, color, alpha: 1, tag });
     if (ground === 'snow') {
       const J = JUICE;
       this.powder.emit({
@@ -1665,8 +1680,8 @@ export class Juice implements CarEvents {
       this.ice.emit(at, velocity, Math.floor(JUICE.iceCrystals + Math.random()));
     }
     // Turf bits are the grass they were torn from.
-    else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? this.field.groundColour(at.x, at.z, _turfTint) : COLOR.soil) : powder(COLOR.grassDust, 1, 0.3, 0.9);
-    else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
+    else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? this.field.groundColour(at.x, at.z, _turfTint) : COLOR.soil, MUDDY) : powder(COLOR.grassDust, 1, 0.3, 0.9);
+    else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil, MUDDY) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
     else if (ground === 'sand') {
       this.sandTint(at);
       this.emitSand(at, velocity, size / 0.25);
@@ -1691,6 +1706,36 @@ export class Juice implements CarEvents {
   }
 
   // --- Helpers
+
+  /**
+   * Watches the spray for what flies into the camera's lens this frame (see Particles.lens): snow
+   * and soil or turf (tagged MUDDY) leave spots; stone chips, sand and dust nothing.
+   */
+  private watchLens(): void {
+    if (this.lensPools.length === 0) {
+      const watch = (hit: LensWatch['hit']): LensWatch => ({
+        eye: this.camera.position,
+        forward: _lensForward,
+        lastEye: _lensLastEye,
+        lastForward: _lensLastForward,
+        depth: LENS.reach,
+        hit,
+      });
+      this.lensPools = [
+        { pool: this.clods, watch: watch((x, y, z, tag) => tag === MUDDY && this.lens?.hit('dirt', _lensAt.set(x, y, z))) },
+        { pool: this.powder, watch: watch((x, y, z) => this.lens?.hit('snow', _lensAt.set(x, y, z))) },
+      ];
+    }
+    const on = this.lens?.visible ?? false;
+    // Where the camera was last frame (where it is, the first time or after a jump to another camera).
+    const fresh = !this.lensSeen || _lensLastEye.distanceTo(this.camera.position) > LENS.cut;
+    _lensLastEye.copy(fresh ? this.camera.position : _lensEye);
+    _lensLastForward.copy(fresh ? this.camera.getWorldDirection(_lensForward) : _lensForward);
+    this.camera.getWorldDirection(_lensForward);
+    _lensEye.copy(this.camera.position);
+    this.lensSeen = true;
+    for (const { pool, watch } of this.lensPools) pool.lens = on ? watch : null;
+  }
 
   /** Whole particles to emit now for `amount` (fractions carry over per emitter). */
   private take(emitter: object, amount: number): number {

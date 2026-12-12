@@ -82,6 +82,24 @@ export interface Emission {
   life: number;
   color: THREE.Color;
   alpha: number;
+  /** What it is, for whoever watches the particles (see LensWatch): a number of their own; 0 if not given. */
+  tag?: number;
+}
+
+/**
+ * Watching for particles flying into the camera's lens (see Particles.lens): each one that passes
+ * through the plane `depth` m in front of `eye` (looking along `forward`, a unit vector) toward it
+ * goes to `hit`, with where it crossed, its tag (see Emission.tag) and its colour. Where it was is
+ * measured from where the camera was (`lastEye`, `lastForward`): a camera driving into hanging
+ * powder meets it as surely as powder flying into the camera.
+ */
+export interface LensWatch {
+  eye: THREE.Vector3;
+  forward: THREE.Vector3;
+  lastEye: THREE.Vector3;
+  lastForward: THREE.Vector3;
+  depth: number;
+  hit: (x: number, y: number, z: number, tag: number, r: number, g: number, b: number) => void;
 }
 
 /** How far (m) a particle moves sideways before the ground under it is looked up again (see Particles.ground). */
@@ -227,6 +245,8 @@ const FRAGMENT = /* glsl */ `
  * gravity and drag, settling on the analytic terrain, fading out over life.
  */
 export class Particles {
+  /** Watching for particles flying into the camera's lens this update, or not (null). */
+  lens: LensWatch | null = null;
   private count = 0;
   private readonly position: Float32Array;
   private readonly velocity: Float32Array;
@@ -246,6 +266,8 @@ export class Particles {
   private readonly alpha: Float32Array;
   private readonly baseAlpha: Float32Array;
   private readonly tint: Float32Array;
+  /** Each particle's tag (see Emission.tag). */
+  private readonly tag: Uint8Array;
   /** With `grainy`: each particle's own random shift of its grains. */
   private readonly seed?: Float32Array;
   private readonly geometry: THREE.BufferGeometry | THREE.InstancedBufferGeometry;
@@ -273,6 +295,7 @@ export class Particles {
     this.alpha = new Float32Array(n);
     this.baseAlpha = new Float32Array(n);
     this.tint = new Float32Array(n * 3);
+    this.tag = new Uint8Array(n);
     if (opts.grainy) {
       if (opts.sort) throw new Error('grainy particles are not sorted');
       this.seed = new Float32Array(n);
@@ -348,6 +371,7 @@ export class Particles {
     this.age[i] = 0;
     this.life[i] = e.life;
     this.baseAlpha[i] = e.alpha;
+    this.tag[i] = e.tag ?? 0;
     this.rested[i] = -1;
     if (this.seed) this.seed[i] = Math.random();
     this.lookUpGround(i);
@@ -388,6 +412,7 @@ export class Particles {
     const rested = this.rested;
     const ground = this.ground;
     const groundAt = this.groundAt;
+    const lens = this.lens;
     let i = 0;
     while (i < this.count) {
       this.age[i] += dt;
@@ -398,6 +423,9 @@ export class Particles {
       const o = i * 3;
       const v = this.velocity;
       const pos = this.position;
+      const x0 = pos[o];
+      const y0 = pos[o + 1];
+      const z0 = pos[o + 2];
       v[o] = airX + (v[o] - airX) * keep;
       v[o + 1] = airY + (v[o + 1] - g - airY) * keep;
       v[o + 2] = airZ + (v[o + 2] - airZ) * keep;
@@ -418,6 +446,18 @@ export class Particles {
           v[o + 1] = 0;
           v[o + 2] *= 0.3;
           if (rested[i] < 0) rested[i] = 0;
+        }
+      }
+      if (lens) {
+        const f = lens.forward;
+        const e0 = lens.lastEye;
+        const f0 = lens.lastForward;
+        const before = (x0 - e0.x) * f0.x + (y0 - e0.y) * f0.y + (z0 - e0.z) * f0.z;
+        const after = (pos[o] - lens.eye.x) * f.x + (pos[o + 1] - lens.eye.y) * f.y + (pos[o + 2] - lens.eye.z) * f.z;
+        if (before > lens.depth && after <= lens.depth) {
+          const t = (before - lens.depth) / (before - after);
+          const tint = this.tint;
+          lens.hit(x0 + (pos[o] - x0) * t, y0 + (pos[o + 1] - y0) * t, z0 + (pos[o + 2] - z0) * t, this.tag[i], tint[o], tint[o + 1], tint[o + 2]);
         }
       }
       this.size[i] += this.grow[i] * dt * (1 + swell * this.age[i]);
@@ -481,6 +521,7 @@ export class Particles {
     this.life[i] = this.life[last];
     this.alpha[i] = this.alpha[last];
     this.baseAlpha[i] = this.baseAlpha[last];
+    this.tag[i] = this.tag[last];
     this.rested[i] = this.rested[last];
     this.ground[i] = this.ground[last];
     this.groundAt[i * 2] = this.groundAt[last * 2];
