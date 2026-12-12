@@ -379,8 +379,8 @@ const JUICE = {
    * Torn turf (see GroundScars). Only a tyre in a real slide tears the grass: its sideways slip,
    * held over `tearHold` s (bumps and body roll only spike it), past `tearSlip[0]` m/s, and its
    * slip angle past `tearAngle[0]`°, now and then; past both upper ends all the time. A wheel
-   * locked by the handbrake skids along instead: it tears from `lockedTear[0]` m/s (held the same
-   * way), all the time from `lockedTear[1]`. It leaves a rut `tyreScar` m wide.
+   * locked by the handbrake skids along instead, and a spinning one churns: it tears from
+   * `lockedTear[0]` m/s of skid or spin (held the same way), all the time from `lockedTear[1]`. It leaves a rut `tyreScar` m wide.
    */
   tearSlip: [3.5, 7.5],
   tearAngle: [12, 25],
@@ -987,7 +987,8 @@ export class Juice implements CarEvents {
       const angle = rolling ? THREE.MathUtils.radToDeg(Math.atan2(tyre.slip, Math.abs(car.forwardSpeed))) : 0;
       held.slip += ((rolling ? tyre.slip : 0) - held.slip) * hold;
       held.angle += (angle - held.angle) * hold;
-      held.skid += ((rolling && tyre.locked ? Math.hypot(car.forwardSpeed, tyre.slip) : 0) - held.skid) * hold;
+      const skid = !rolling ? 0 : tyre.locked ? Math.hypot(car.forwardSpeed, tyre.slip) : Math.abs(tyre.spin);
+      held.skid += (skid - held.skid) * hold;
       if (onGrass && rolling) {
         const sliding = Math.min(
           THREE.MathUtils.smoothstep(held.slip, J.tearSlip[0], J.tearSlip[1]),

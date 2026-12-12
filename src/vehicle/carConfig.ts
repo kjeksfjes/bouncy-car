@@ -32,6 +32,11 @@ export interface CarConfig {
     /** Height of the suspension top mount. */
     mountY: number;
     drive: 'rear' | 'front' | 'all';
+    /**
+     * With all-wheel drive, the rear wheels' share of the engine's push, the rest going to the
+     * front: over half, the rear breaks loose first on throttle (see tire.spinInertia).
+     */
+    rearShare: number;
   };
 
   suspension: {
@@ -55,6 +60,14 @@ export interface CarConfig {
      * little under its peak grip. Its friction works against the whole slip, along and across alike.
      */
     lockedSlide: number;
+    /**
+     * How hard a driven wheel is to spin up (kg·m²: the wheel and the drivetrain behind it, as felt
+     * at the wheel). Push the tyre can't put down spins the wheel up past the ground, the lighter
+     * the faster; spinning, the tyre slides (`lockedSlide` of its grip, along its slip), so it has
+     * little grip left sideways: the car's end steps out. It grips again once the wheel has slowed
+     * back to the ground's speed.
+     */
+    spinInertia: number;
     rollingResistance: number;
     /** 0 = tyre forces act at the CoM height (no roll), 1 = at the contact patch (full roll). */
     rollInfluence: number;
@@ -406,6 +419,8 @@ export const COUPE_70S: CarConfig = {
     mountY: -0.227,
     // AWD is an arcade liberty: rear-only traction (≈ rear load × mu) can't climb out of dips.
     drive: 'all',
+    // By feel: enough rear bias that throttle in a turn swings the rear out, the front still pulling.
+    rearShare: 0.65,
   },
 
   suspension: {
@@ -424,6 +439,8 @@ export const COUPE_70S: CarConfig = {
     // By feel: holds the car on the slopes (rear load × 1.2 × 0.85 ≈ 7.6 kN against ≈5.4 kN of slope
     // pull at 18°), while the rear still swings out when it locks at speed.
     lockedSlide: 0.85,
+    // By feel: a wheel and its share of a drivetrain in a low gear.
+    spinInertia: 2,
     rollingResistance: 0.015,
     rollInfluence: 0.45,
     // By feel: snow stays the arcade baseline (real packed snow would be far slipperier), and the

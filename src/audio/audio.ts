@@ -414,11 +414,13 @@ class CarVoice {
     const slide = wilder(blended, slideWildness(car.slip, speed));
     this.tyreRoll.set(roll, speed, level, pitch, now);
     this.tyreSlide.set(slide, car.slip, level, pitch, now);
-    // The squeal follows the tyre sliding hardest, by its own slip and load: one rear wheel
-    // sliding while the others grip squeals as hard as it slides, not averaged down by them.
+    // The squeal follows the tyre sliding hardest, by its own slip (sideways and spinning) and
+    // load: one rear wheel sliding while the others grip squeals as hard as it slides, not
+    // averaged down by them.
+    const slipOf = (tyre: TyreState) => Math.hypot(tyre.slip, tyre.spin);
     let hardest: TyreState | undefined;
-    for (const tyre of car.tyres) if (tyre.attached && tyre.grounded && tyre.slip > (hardest?.slip ?? -1)) hardest = tyre;
-    if (hardest) this.squeal.set(hardest.slip, hardest.roll, hardest.load, MIX.tyres * this.level * g.stone, pitch, now);
+    for (const tyre of car.tyres) if (tyre.attached && tyre.grounded && (!hardest || slipOf(tyre) > slipOf(hardest))) hardest = tyre;
+    if (hardest) this.squeal.set(slipOf(hardest), hardest.roll, hardest.load, MIX.tyres * this.level * g.stone, pitch, now);
     else this.squeal.set(0, 0, 0, 0, pitch, now);
     scrapeGrains(this.ctx, this.noise, this.panner, roll.grains, speed, level, pitch, dt, now);
     scrapeGrains(this.ctx, this.noise, this.panner, slide.grains, car.slip, level, pitch, dt, now, slide.full);

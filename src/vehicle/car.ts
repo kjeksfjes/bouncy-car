@@ -66,6 +66,11 @@ export interface TyreState {
   readonly contact: THREE.Vector3;
   /** Sideways slip speed (m/s). */
   readonly slip: number;
+  /**
+   * How much faster its tread runs than the ground under it (m/s, + forward): a driven wheel
+   * spinning, the engine pushing harder than the tyre can grip; 0 rolling (see tire.spinInertia).
+   */
+  readonly spin: number;
   /** Rolling speed along the tyre (m/s, unsigned). */
   readonly roll: number;
   /** What this tyre carries, as a share of a quarter of the car's weight: 1 standing still on four wheels. */
@@ -97,6 +102,7 @@ interface Wheel extends TyreState {
   spinSpeed: number;
   contact: THREE.Vector3;
   slip: number;
+  spin: number;
   roll: number;
   load: number;
   visual: WheelVisual;
@@ -315,7 +321,7 @@ export class Car {
   braking = false;
   /** Headlights on (L switches them); a new car starts with them on. */
   headlightsOn = true;
-  /** Average sideways slip of the grounded tyres (m/s). */
+  /** Average slip of the grounded tyres, sideways and spinning (m/s). */
   slip = 0;
   /** What the tyres carry together, in car weights: 1 standing still, more in compressions, less over crests. */
   tyreLoad = 0;
@@ -440,6 +446,7 @@ export class Car {
           spinSpeed: 0,
           contact: new THREE.Vector3(),
           slip: 0,
+          spin: 0,
           roll: 0,
           load: 0,
           locked: false,
@@ -496,18 +503,28 @@ export class Car {
 
     // Throttle/brake intent. Pressing against the direction of travel brakes first.
     const E = cfg.engine;
-    let drive = 0;
     // How hard it brakes, 0..1: the pedal pressed against the way it's going.
     let braking = 0;
+    let ahead = 0;
+    let back = 0;
     if (input.throttle > 0) {
       if (forwardSpeed < -1) braking = input.throttle;
-      else if (this.engineAlive) drive += input.throttle * E.force * Math.max(0, 1 - forwardSpeed / E.maxSpeed);
+      else if (this.engineAlive) ahead = input.throttle;
     }
     if (input.brake > 0) {
       if (forwardSpeed > 1 || input.holdStill) braking = input.brake;
-      else if (this.engineAlive) drive -= input.brake * E.reverseForce * Math.max(0, 1 + forwardSpeed / E.reverseMaxSpeed);
+      else if (this.engineAlive) back = input.brake;
     }
-    const drivenCount = this.wheels.filter((w) => w.attached && w.driven).length;
+    // The engine's push (N, + forward) at a wheel whose tread runs at `v` (m/s, + forward): the
+    // faster, the less, so a spinning wheel runs out of push as it speeds up.
+    const driveAt = (v: number) =>
+      ahead * E.force * Math.max(0, 1 - v / E.maxSpeed) - back * E.reverseForce * Math.max(0, 1 + v / E.reverseMaxSpeed);
+    // Each driven wheel's share of the push: the axles' shares (see wheels.rearShare), split
+    // between their wheels still on; an axle with none left passes its share to the other.
+    const drivenFront = this.wheels.filter((w) => w.attached && w.driven && w.front).length;
+    const drivenRear = this.wheels.filter((w) => w.attached && w.driven && !w.front).length;
+    const rearShare = drivenFront === 0 ? 1 : drivenRear === 0 ? 0 : cfg.wheels.rearShare;
+    const shareOf = (w: Wheel) => (!w.driven ? 0 : w.front ? (1 - rearShare) / drivenFront : rearShare / drivenRear);
 
     const Su = cfg.suspension;
     const Ti = cfg.tire;
@@ -548,6 +565,7 @@ export class Car {
       if (!hit) {
         wheel.grounded = false;
         wheel.locked = false;
+        wheel.spin = 0;
         wheel.compression = 0;
         // Let the wheel droop back to full extension smoothly.
         wheel.suspLen += (Su.restLength - wheel.suspLen) * Math.min(1, dt * 12);
@@ -613,11 +631,32 @@ export class Car {
         fLat = (-vLat * mEff) / dt;
         fLong = (-vLong * mEff) / dt;
         maxF *= Ti.lockedSlide;
+        wheel.spin = 0;
       } else {
         // Front tyres plough in loose sand and deep snow: the car runs wide.
         const grip = (wheel.front ? Ti.gripFront * (1 - Sd.frontPlough * loose - Sn.frontPlough * deepSnow) : Ti.gripRear) * surfaceGrip;
         fLat = (-vLat * mEff * grip) / dt;
-        fLong = wheel.driven && drivenCount > 0 ? drive / drivenCount : 0;
+        // The brakes hold a spinning wheel to the ground's speed.
+        if (braking > 0) wheel.spin = 0;
+        const push = shareOf(wheel) * driveAt(vLong + wheel.spin);
+        // Push it can't put down spins the wheel up (or, spinning, on), the tyre's pull back on it slowing it.
+        const spinUp = (radius * radius * dt) / Ti.spinInertia;
+        if (wheel.spin === 0) {
+          // Rolling: it puts down as much push as its grip has room for beside what it holds sideways.
+          const room = Math.sqrt(Math.max(0, maxF * maxF - fLat * fLat));
+          fLong = THREE.MathUtils.clamp(push, -room, room);
+          wheel.spin = (push - fLong) * spinUp;
+        } else {
+          // Spinning: the tyre slides, its friction against its slip, the tread running past the
+          // ground and sideways alike, so the faster it spins, the less it holds sideways.
+          const slide = maxF * Ti.lockedSlide;
+          const slipping = Math.hypot(vLat, wheel.spin);
+          fLong = (slide * wheel.spin) / slipping;
+          fLat = Math.sign(fLat) * Math.min(Math.abs(fLat), (slide * Math.abs(vLat)) / slipping);
+          // Slowed back to the ground's speed, it rolls again.
+          const spin = wheel.spin + (push - fLong) * spinUp;
+          wheel.spin = spin * wheel.spin > 0 ? spin : 0;
+        }
         if (braking > 0) fLong -= Math.sign(vLong) * Math.min((E.brakeForce / 4) * braking, stopLong);
         // Rolling resistance, much more in sand: the tyres sink and push it ahead.
         const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft) + snowRolling;
@@ -644,8 +683,8 @@ export class Car {
       _imp.copy(_rg).multiplyScalar(fLat * dt).addScaledVector(_wf, fLong * dt);
       this.body.applyImpulseAtPoint(_imp, _pt, true);
 
-      wheel.spinSpeed = handbrake ? 0 : vLong / radius;
-      slipSum += Math.abs(vLat);
+      wheel.spinSpeed = handbrake ? 0 : (vLong + wheel.spin) / radius;
+      slipSum += Math.hypot(vLat, wheel.spin);
       wheel.contact.copy(_contact);
       wheel.slip = Math.abs(vLat);
       wheel.roll = Math.abs(vLong);
