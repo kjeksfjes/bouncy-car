@@ -38,6 +38,8 @@ import { DeadTreeBreaks } from './world/deadTreeBreaks';
 import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { TreeSway } from './world/treeSway';
+import { BendingTrees } from './world/bendingTrees';
+import { plantGrove } from './world/grove';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { DustDevils } from './render/dustDevils';
 import { Sandstorm } from './world/sandstorm';
@@ -98,6 +100,8 @@ const AI_STREAM_RADIUS = 1;
 
 /** Dev only: ?nohood (see newCar). */
 const NO_HOOD = import.meta.env.DEV && new URLSearchParams(location.search).has('nohood');
+/** ?grove (dev): a grove of every species at every size just down the mountain from the start, to try the trees out (see plantGrove). */
+const GROVE = import.meta.env.DEV && new URLSearchParams(location.search).has('grove');
 
 /**
  * The weather: it snows as hard as `strength` × the biome's snowfall where the camera is (full at
@@ -245,6 +249,8 @@ export class Game {
   private readonly litter: Litter;
   /** Living trees swaying from the cars' knocks. */
   private readonly treeSway: TreeSway;
+  /** Living trees bending over under the cars pushing through them, grown ones once hit hard enough. */
+  private readonly bendingTrees: BendingTrees;
   /** Falling snow round the camera. */
   private readonly snowfall: Snowfall;
   /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
@@ -321,6 +327,7 @@ export class Game {
     // The desert's descents chosen last time (dev: O switches, on reload).
     this.field = new TerrainField(seed, terrain, storedDescentStyle());
     this.trees = new TreeLayout(this.field);
+    if (GROVE) plantGrove(this.trees, startX, -start);
     this.rocks = new RockLayout(this.field, this.trees);
     const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
     this.obstacles = obstacles;
@@ -349,6 +356,14 @@ export class Game {
     });
     this.litter = new Litter(this.stage.scene, this.trees, ground);
     this.treeSway = new TreeSway(this.trees, (tree) => this.terrain.props.modelHeight(tree));
+    this.bendingTrees = new BendingTrees(
+      this.world,
+      this.trees,
+      this.terrain.props,
+      this.treeSway,
+      (tree) => this.terrain.props.modelHeight(tree),
+      (x, z) => this.field.height(x, z),
+    );
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
     this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
@@ -727,11 +742,12 @@ export class Game {
       const bodies = cars.map((car) => car.body);
       this.cacti.beforeStep(bodies);
       this.deadTrees.beforeStep(bodies);
+      this.bendingTrees.beforeStep(cars, PHYSICS_STEP);
       this.world.step(this.events, HULL_HOOKS);
       this.events.drainContactForceEvents((e) => {
-        // A boulder knocked loose, a cactus broken or a dead tree snapped takes its share of the hit
-        // (see Boulders, CactusBreaks, DeadTreeBreaks).
-        const force = this.deadTrees.contact(e, this.cacti.contact(e, this.boulders.contact(e)));
+        // A boulder knocked loose, a cactus broken, a dead tree snapped or a living one given way
+        // takes its share of the hit (see Boulders, CactusBreaks, DeadTreeBreaks, BendingTrees).
+        const force = this.bendingTrees.contact(e, this.deadTrees.contact(e, this.cacti.contact(e, this.boulders.contact(e))));
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
@@ -739,6 +755,7 @@ export class Game {
       this.boulders.afterStep();
       this.cacti.afterStep();
       this.deadTrees.afterStep();
+      this.bendingTrees.afterStep();
       this.debris.afterStep();
       this.accumulator -= PHYSICS_STEP;
     }
@@ -769,7 +786,8 @@ export class Game {
     this.clods.update(gt);
     this.birds.update(gt, this.stage.camera.position, pos, this.allCars);
     this.litter.update(gt, this.stage.camera.position, this.allCars);
-    this.treeSway.update(gt, this.allCars);
+    this.bendingTrees.update();
+    this.treeSway.update(gt, this.allCars, this.stage.camera.position);
     this.snowClock += gt;
     this.sandstorm.update(gt, -this.car.position.z);
     const wind = this.windNow();

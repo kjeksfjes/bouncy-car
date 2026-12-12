@@ -9,7 +9,8 @@ import { hash2, makeNoise, mulberry32, smoothstep } from './noise';
 import type { ChunkProps } from './props';
 import type { TerrainField } from './terrainField';
 import type { LandmarkLayout, Varde } from './landmarks';
-import type { TreeLayout } from './trees';
+import { isYoung, type Tree, type TreeLayout } from './trees';
+import { squeezeUnderCars, squeezingDepthMaterial } from './treeSway';
 
 /**
  * Small-scale detail: boulders (solid; the AI steers around them like trees), shrubs and grass
@@ -236,20 +237,32 @@ export class RockLayout {
 
 /** Trees, boulders and tors together: what the AI and the traffic spawner keep clear of. */
 export class Obstacles {
+  /** The same, but going through young trees (see passingYoung). */
+  private passing: Obstacles | null = null;
+
+  /** @param skipTree trees left out, as if they weren't there */
   constructor(
     private readonly trees: TreeLayout,
     private readonly rocks: RockLayout,
     private readonly landmarks: LandmarkLayout,
+    private readonly skipTree?: (tree: Tree) => boolean,
   ) {}
 
-  /** Whether a tree, a boulder or a tor comes within `clearance` of (x, z); `except` a varde to leave out (one the AI means to hit). */
-  /** How many trees stand within `radius` m of (x, z): how thick the woods are there. */
-  treesWithin(x: number, z: number, radius: number): number {
-    return this.trees.countWithin(x, z, radius);
+  /** The same obstacles for a driver who goes through young trees (see isYoung): they aren't in its way. */
+  passingYoung(): Obstacles {
+    return (this.passing ??= new Obstacles(this.trees, this.rocks, this.landmarks, isYoung));
   }
 
+  /** How many trees stand within `radius` m of (x, z): how thick the woods are there. */
+  treesWithin(x: number, z: number, radius: number): number {
+    return this.trees.countWithin(x, z, radius, this.skipTree);
+  }
+
+  /** Whether a tree, a boulder or a tor comes within `clearance` of (x, z); `except` a varde to leave out (one the AI means to hit). */
   blocking(x: number, z: number, clearance: number, except?: Varde): boolean {
-    return this.trees.blocking(x, z, clearance) !== null || this.rocks.blocking(x, z, clearance) !== null || this.landmarks.blocking(x, z, clearance, except);
+    return (
+      this.trees.blocking(x, z, clearance, this.skipTree) !== null || this.rocks.blocking(x, z, clearance) !== null || this.landmarks.blocking(x, z, clearance, except)
+    );
   }
 }
 
@@ -411,6 +424,9 @@ export class DetailScatter {
     grassSteppe: buildGrass(GROUND.grassSteppe, TUSSOCK_ROOT),
   };
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  /** Shrubs' own, squeezing together under a car running over them (see squeezeUnderCars), shadows too. */
+  private readonly shrubMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  private readonly shrubDepth = squeezingDepthMaterial();
   /** Grass blades are single triangles: seen from both sides. */
   private readonly bladeMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: THREE.DoubleSide });
   private readonly patch: NoiseFunction2D;
@@ -423,6 +439,7 @@ export class DetailScatter {
   ) {
     this.patch = makeNoise(field.seed + 45);
     this.rockMaterial = this.material;
+    squeezeUnderCars(this.shrubMaterial);
   }
 
   /** The bedded boulder with this collider, if it is one. */
@@ -522,7 +539,7 @@ export class DetailScatter {
       // Not growing through a trunk or a boulder.
       if (this.trees.blocking(x, z, 0.8) || this.rocks.blocking(x, z, 0.5) || this.rocks.scarred(x, z, 0.5)) return;
       const k = S.minScale + r() * (S.maxScale - S.minScale);
-      this.put(group(this.geometries[dry ? 'shrubDry' : 'shrub'], this.material, true), x, z, k, k * (0.8 + 0.4 * r()), r());
+      this.put(group(this.geometries[dry ? 'shrubDry' : 'shrub'], this.shrubMaterial, true), x, z, k, k * (0.8 + 0.4 * r()), r());
     });
     this.scatter(x0, z0, size, GRASS.cell, 61, (x, z, r) => {
       const e = sample(x, z);
@@ -546,6 +563,7 @@ export class DetailScatter {
       matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
       mesh.castShadow = shadow;
       mesh.receiveShadow = true;
+      if (material === this.shrubMaterial) mesh.customDepthMaterial = this.shrubDepth;
       mesh.computeBoundingSphere();
       built.set(matrices, mesh);
       return mesh;

@@ -284,7 +284,7 @@ export class Car {
   private readonly lights: CarLights;
   /** The lower-body box and its uncrushed shape: its ends follow the crumple zones in. */
   private readonly lowerCollider: RAPIER.Collider;
-  private readonly lowerHull: { center: THREE.Vector3; half: THREE.Vector3 };
+  readonly lowerHull: { center: THREE.Vector3; half: THREE.Vector3 };
   /**
    * The lower box a second time, for the terrain alone: where the suspension carries the body,
    * while lowerCollider sinks with the drawn car into sand and snow and meets everything else

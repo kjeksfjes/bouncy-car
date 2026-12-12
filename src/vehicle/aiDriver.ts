@@ -293,6 +293,12 @@ const AI = {
    * Feel value.
    */
   timidSpeedUp: 2.5,
+  /**
+   * A driver at least this bold (see DriverStyle.bold) drives through young trees (see isYoung:
+   * they bend and break under a car) as if they weren't there, slowing for them no more than for
+   * open ground; a less bold one steers round them as round any tree. Feel value.
+   */
+  youngThrough: 0.5,
   throttleBand: 1,
   brakeBand: 3,
   /**
@@ -792,14 +798,18 @@ export class AiDriver {
   /** How bold and precise it is (see DriverStyle). */
   readonly level: { bold: number; precise: number };
 
+  /** What's in its way: young trees aren't, to a bold driver (see AI.youngThrough). */
+  private readonly obstacles: Obstacles;
+
   constructor(
     private readonly field: TerrainField,
-    private readonly obstacles: Obstacles,
+    obstacles: Obstacles,
     style: DriverStyle,
   ) {
     const bold = THREE.MathUtils.clamp(style.bold, 0, 1);
     const precise = THREE.MathUtils.clamp(style.precise, 0, 1);
     this.A = tuningFor(bold);
+    this.obstacles = bold >= this.A.youngThrough ? obstacles.passingYoung() : obstacles;
     const timid = 1 - bold;
     const sloppy = 1 - precise;
     this.push = 1 + this.A.sloppyPush * sloppy;
@@ -816,7 +826,7 @@ export class AiDriver {
     this.racing = style.racing ?? false;
     this.level = { bold, precise };
     this.woods = new WoodsPlanner(
-      (x, z, clearance) => !obstacles.blocking(x, z, clearance),
+      (x, z, clearance) => !this.obstacles.blocking(x, z, clearance),
       (x, z) => field.height(x, z),
       (x, z) => this.open(x, z),
     );

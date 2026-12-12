@@ -76,6 +76,22 @@ export interface Tree {
   oak: boolean;
 }
 
+/**
+ * Young living trees (see isLiving) smaller than `upTo`: they bend well over under a car (see
+ * BendingTrees), so a bold driver goes through them (see AiDriver).
+ */
+export const YOUNG = { upTo: 0.6 };
+
+/** Whether `tree` is a living tree: spruce, pine or broadleaf, not a great oak. */
+export function isLiving(tree: Tree): boolean {
+  return !tree.oak && (tree.species === 'spruce' || tree.species === 'pine' || tree.species === 'broadleaf');
+}
+
+/** Whether `tree` is a young tree (see YOUNG). */
+export function isYoung(tree: Tree): boolean {
+  return isLiving(tree) && tree.scale < YOUNG.upTo;
+}
+
 /** A car touches a tree when one of its body's circles (FOOTPRINT) comes within this much more than touching (m). */
 const TOUCH_MARGIN = 0.15;
 
@@ -97,6 +113,8 @@ export class TreeLayout {
   private readonly lostLimbs = new Map<string, number>();
   /** Broken cacti: where their stumps were broken, by treeKey (see fell). */
   private readonly cuts = new Map<string, TrunkBreak>();
+  /** Cells whose tree is set by hand (see plant), by cellKey: null for none. */
+  private readonly planted = new Map<number, Tree | null>();
 
   constructor(private readonly field: TerrainField) {}
 
@@ -120,7 +138,34 @@ export class TreeLayout {
     return cached !== undefined ? cached : this.place(cellX, cellZ);
   }
 
+  /**
+   * Sets the tree of the cell with (x, z) in by hand, for trying trees out (see plantGrove): a
+   * `species` tree of `scale` standing at (x, z), or with no species, none. Before the chunk there
+   * is built.
+   */
+  plant(x: number, z: number, species: Species | null, scale = 1): void {
+    const cellX = Math.floor(x / TREE_CELL);
+    const cellZ = Math.floor(z / TREE_CELL);
+    const tree: Tree | null = species && {
+      x,
+      y: this.field.height(x, z) - 0.2,
+      z,
+      scale,
+      yaw: hash2(cellX, cellZ, this.field.seed + 15) * Math.PI * 2,
+      species,
+      snow: 0,
+      radius: SPECIES[species].radius * scale,
+      reach: SPECIES[species].radius * scale,
+      oak: false,
+      shape: 0,
+    };
+    this.planted.set(cellKey(cellX, cellZ), tree);
+    this.cache.delete(cellKey(cellX, cellZ));
+  }
+
   private place(cellX: number, cellZ: number, grid?: EnvGrid): Tree | null {
+    const planted = this.planted.get(cellKey(cellX, cellZ));
+    if (planted !== undefined) return planted;
     const seed = this.field.seed;
     let tree: Tree | null = null;
     const x = (cellX + hash2(cellX, cellZ, seed + 11)) * TREE_CELL;
@@ -246,27 +291,27 @@ export class TreeLayout {
     this.cache.clear();
   }
 
-  /** How many trees stand within `radius` m of (x, z) (by their middles). */
-  countWithin(x: number, z: number, radius: number): number {
+  /** How many trees stand within `radius` m of (x, z) (by their middles), but those `skip` says to leave out. */
+  countWithin(x: number, z: number, radius: number, skip?: (tree: Tree) => boolean): number {
     let n = 0;
     for (let cz = Math.floor((z - radius) / TREE_CELL); cz <= Math.floor((z + radius) / TREE_CELL); cz++) {
       for (let cx = Math.floor((x - radius) / TREE_CELL); cx <= Math.floor((x + radius) / TREE_CELL); cx++) {
         const t = this.inCell(cx, cz);
-        if (t && Math.hypot(t.x - x, t.z - z) <= radius) n++;
+        if (t && Math.hypot(t.x - x, t.z - z) <= radius && !skip?.(t)) n++;
       }
     }
     return n;
   }
 
-  /** Nearest tree whose trunk (or a cactus's arms: see Tree.reach) comes within `clearance` of (x, z), or null. */
-  blocking(x: number, z: number, clearance: number): Tree | null {
+  /** Nearest tree whose trunk (or a cactus's arms: see Tree.reach) comes within `clearance` of (x, z), or null; but those `skip` says to leave out. */
+  blocking(x: number, z: number, clearance: number, skip?: (tree: Tree) => boolean): Tree | null {
     const reach = clearance + MAX_REACH;
     let best: Tree | null = null;
     let bestGap = Infinity;
     for (let cz = Math.floor((z - reach) / TREE_CELL); cz <= Math.floor((z + reach) / TREE_CELL); cz++) {
       for (let cx = Math.floor((x - reach) / TREE_CELL); cx <= Math.floor((x + reach) / TREE_CELL); cx++) {
         const t = this.inCell(cx, cz);
-        if (!t) continue;
+        if (!t || skip?.(t)) continue;
         const gap = Math.hypot(t.x - x, t.z - z) - t.reach;
         if (gap < clearance && gap < bestGap) {
           best = t;

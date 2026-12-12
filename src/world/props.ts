@@ -5,7 +5,7 @@ import { createNoise3D } from 'simplex-noise';
 import { cutSightLine, sightBlockers } from '../render/sightCut';
 import { mulberry32 } from './noise';
 import { blendedField, chain, surfaceNets, type Segment } from './sdfMesh';
-import { DEAD_TREE, OAK, SPECIES, TREE_CELL, type Tree, type TreeLayout } from './trees';
+import { DEAD_TREE, isLiving, isYoung, OAK, SPECIES, TREE_CELL, treeKey, type Tree, type TreeLayout } from './trees';
 import { swayingDepthMaterial, swayTrees } from './treeSway';
 import { buildCactus, CACTUS_PLANS, cactusArms, cactusStump } from './cactus';
 import type { EnvGrid } from './environment';
@@ -758,6 +758,9 @@ export class PropScatter {
   readonly cacti = new Map<number, StandingCactus>();
   /** Dead trees standing (not snapped) in the loaded chunks, by the handle of each of their colliders, trunk and limbs (see DeadTreeBreaks). */
   readonly deadTrees = new Map<number, StandingDeadTree>();
+  /** Grown living trees standing in the loaded chunks: their trunks' colliders by treeKey, and the trees by collider handle (see BendingTrees). */
+  readonly grown = new Map<string, RAPIER.Collider>();
+  readonly grownTrees = new Map<number, Tree>();
   /** Broken cacti's stumps standing in the loaded chunks, by their collider's handle (see CactusBreaks). */
   readonly stumps = new Map<number, Tree>();
   /** Broken cacti's stumps' geometry, by shape and height. */
@@ -799,6 +802,7 @@ export class PropScatter {
     const cacti: { tree: Tree; kind: TreeKind; index: number; collider: RAPIER.Collider; arms: RAPIER.Collider[][] }[] = [];
     const stumps: number[] = [];
     const dead: { tree: Tree; kind: TreeKind; index: number; handle: number; limbs: RAPIER.Collider[][] }[] = [];
+    const grown: { tree: Tree; collider: RAPIER.Collider }[] = [];
     // Cells don't align with chunk edges (64 / 9), so scan one extra and keep what falls inside.
     for (let gz = 0; gz <= size / TREE_CELL; gz++) {
       for (let gx = 0; gx <= size / TREE_CELL; gx++) {
@@ -825,13 +829,17 @@ export class PropScatter {
                   ? DEAD_SNAP / 2
                   : DEAD_TREE.halfHeight
                 : SPECIES[t.species].halfHeight) * t.scale;
+        // A young tree has no trunk to hit: it bends over under a car (see BendingTrees).
+        if (isYoung(t)) continue;
         const collider = this.world.createCollider(
           // Slippery bark (averaged with the car body's 0.2): a car pressed against a trunk slides
           // off it instead of hanging there.
           RAPIER.ColliderDesc.cylinder(halfHeight, t.radius).setTranslation(t.x, t.y + halfHeight, t.z).setFriction(TRUNK_FRICTION),
           body,
         );
-        if (t.species === 'cactus' && t.cut === undefined) {
+        if (isLiving(t)) {
+          grown.push({ tree: t, collider });
+        } else if (t.species === 'cactus' && t.cut === undefined) {
           cacti.push({ tree: t, kind, index: matrices.get(kind)!.length - 1, collider, arms: this.cactusArms(t, q, body) });
         } else if (t.species === 'cactus') {
           this.stumps.set(collider.handle, t);
@@ -861,6 +869,10 @@ export class PropScatter {
       this.deadTrees.set(d.handle, { ...standing, limb: -1 });
       d.limbs.forEach((colliders, k) => colliders.forEach((c) => this.deadTrees.set(c.handle, { ...standing, limb: k })));
     }
+    for (const g of grown) {
+      this.grown.set(treeKey(g.tree), g.collider);
+      this.grownTrees.set(g.collider.handle, g.tree);
+    }
     for (const c of cacti) {
       const standing: StandingCactus = { tree: c.tree, mesh: meshes.get(c.kind)!, index: c.index, matrix: matrices.get(c.kind)![c.index], collider: c.collider, arms: c.arms };
       for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.set(collider.handle, standing);
@@ -872,6 +884,11 @@ export class PropScatter {
       // Tree geometry and the material are shared across chunks; the instance buffers and the oaks'
       // draped feet are the chunk's own.
       dispose: () => {
+        for (const g of grown) {
+          const key = treeKey(g.tree);
+          if (this.grown.get(key) === g.collider) this.grown.delete(key);
+          this.grownTrees.delete(g.collider.handle);
+        }
         for (const c of cacti) for (const collider of [c.collider, ...c.arms.flat()]) this.cacti.delete(collider.handle);
         for (const handle of stumps) {
           this.stumps.delete(handle);
