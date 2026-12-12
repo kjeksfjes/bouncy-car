@@ -238,8 +238,10 @@ const CRUSH_AFTER_HINGE = 15;
 export class Car {
   /**
    * Wheels that spin past their grip (see tire.spinInertia) and a rear-biased, harder-pushing
-   * launch (see wheels.rearShare, wheels.launch), for every car. Dev: off (Shift+T), the push is
-   * split evenly between the driven wheels and they always grip, to compare.
+   * launch (see wheels.rearShare, wheels.launch), for every car, with what a spinning wheel does
+   * to its surroundings (spray, squeal, torn turf: they follow TyreState.spin) and the rubber the
+   * tyres leave on rock (see JUICE.rubber). Dev: off (Shift+T), the push is split evenly between
+   * the driven wheels and they always grip, and the tyres leave no rubber, to compare.
    */
   static wheelspin = true;
 

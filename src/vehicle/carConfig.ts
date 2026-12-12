@@ -427,8 +427,9 @@ export const COUPE_70S: CarConfig = {
     drive: 'all',
     // By feel: enough rear bias that throttle in a turn swings the rear out, the front still pulling.
     rearShare: 0.65,
-    // By feel: rear-wheel drive pulling away, all-wheel drive by about 30 km/h.
-    launch: { rearShare: 1, push: 1.4, until: 8 },
+    // By feel: rear-wheel drive pulling away, its rear wheels spinning hard, all-wheel drive by
+    // about 45 km/h.
+    launch: { rearShare: 1, push: 1.6, until: 12 },
   },
 
   suspension: {

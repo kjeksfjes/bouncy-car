@@ -233,6 +233,20 @@ export const BODY_MARKS: ScarLook = {
   sand: { slope: 14, shade: 0.93, wander: 0.02, fade: 0.25, endFade: 0.4, storm: 0.6 },
 };
 
+/**
+ * Rubber a tyre leaves on rock, skidding, spinning or sliding hard (see JUICE.rubber): flat dark
+ * marks, the ground's colour darkened by `shade` at full strength (the streak's depth: fainter the
+ * lighter the slide), without the sand tracks' lean (`slope` 0), fading out over `fade` m at their
+ * edges and `endFade` m at their ends. Their own ring (≈1 km of marks). Feel values.
+ */
+export const RUBBER_MARKS: ScarLook = {
+  ...SAND_TRACKS,
+  capacity: 20_000,
+  segment: 0.4,
+  taper: 0.3,
+  sand: { slope: 0, shade: 0.45, wander: 0.04, fade: 0.05, endFade: 0.5, storm: 0 },
+};
+
 /** How a splat is shaped (see GroundScars.splat). */
 export interface SplatShape {
   /** Outline points round it; each `ragged` (±, share) further in or out, smoothed with its neighbours. */

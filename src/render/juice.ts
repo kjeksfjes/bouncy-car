@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
-import type { Car, CarEvents, ContactSurface, Grind, GroundTouch } from '../vehicle/car';
+import { Car, type CarEvents, type ContactSurface, type Grind, type GroundTouch } from '../vehicle/car';
 import { SNOW_KINDS, type SnowKind, type SnowPack } from '../world/biome';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
@@ -9,7 +9,7 @@ import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
 import type { TerrainField } from '../world/terrainField';
-import { BODY_MARKS, GroundScars, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
+import { BODY_MARKS, GroundScars, RUBBER_MARKS, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { Particles } from './particles';
@@ -226,11 +226,14 @@ const JUICE = {
     shadowReach: 150,
   },
   /**
-   * Tyre spray, particles per second per tyre: per m/s of sideways slip past `sprayFromSlip` (under
-   * it a standing tyre's creep, from the solver or the slope's pull, would puff now and then).
+   * Tyre spray, particles per second per tyre: per m/s of slip (sideways, and a wheel spinning)
+   * past `sprayFromSlip` (under it a standing tyre's creep, from the solver or the slope's pull,
+   * would puff now and then). A spinning wheel throws it back off its tread, `spinThrow` of its
+   * spin's speed.
    */
   sprayPerSlip: 9,
   sprayFromSlip: 0.3,
+  spinThrow: 0.3,
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
   /** Screen shake (trauma 0..1) per m/s of impact severity / landing speed. */
@@ -386,6 +389,13 @@ const JUICE = {
   tearAngle: [12, 25],
   lockedTear: [4, 8],
   tearHold: 0.3,
+  /**
+   * Rubber marks on rock (see RUBBER_MARKS), `width` m wide: a tyre skidding locked or spinning,
+   * from `skid[0]` m/s (held as the turf's, over `tearHold`), full strength from `skid[1]`; or
+   * sliding sideways from `slip[0]` m/s and `angle[0]`°, full from both `[1]`s. Under `from`
+   * strength, none.
+   */
+  rubber: { width: 0.22, skid: [1, 4], slip: [1.5, 4], angle: [6, 15], from: 0.1 },
   tyreScar: 0.25,
   /** Ground tears only where at least this share of it shows grass or dirt (see TerrainField.softShare). */
   tearableFrom: 0.6,
@@ -596,6 +606,8 @@ export class Juice implements CarEvents {
   private readonly marks: GroundScars;
   /** Ruts in snow, the tyres' and the body's (see JUICE.snowRut). */
   private readonly snowTracks: GroundScars;
+  /** Rubber the tyres leave on rock (see JUICE.rubber). */
+  private readonly rubber: GroundScars;
   /** Each body box's smear under way: its eased middle and width (see JUICE.bodyMarks.ease). */
   private readonly smears = new WeakMap<object, { at: THREE.Vector3; width: number }>();
   /** Thrown sand still in the air: where and when it lands, and the splat it leaves (see settleSand). */
@@ -650,6 +662,12 @@ export class Juice implements CarEvents {
       surfaceHeight,
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       BODY_MARKS,
+    );
+    this.rubber = new GroundScars(
+      scene,
+      surfaceHeight,
+      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      RUBBER_MARKS,
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
@@ -759,6 +777,7 @@ export class Juice implements CarEvents {
     this.tracks.update();
     this.marks.update();
     this.snowTracks.update();
+    this.rubber.update();
     this.laySplats();
     this.splats.update();
     this.snow.update(dt, halfHeight);
@@ -930,9 +949,11 @@ export class Juice implements CarEvents {
   private tyreSpray(dt: number, car: Car): void {
     const speed = Math.abs(car.forwardSpeed);
     const boost = car.lastInput.handbrake || car.lastInput.parkingBrake ? 1.5 : 1;
+    _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     for (const tyre of car.tyres) {
       if (!tyre.attached || !tyre.grounded) continue;
-      const rate = (Math.max(0, tyre.slip - JUICE.sprayFromSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
+      const slip = Math.hypot(tyre.slip, tyre.spin);
+      const rate = (Math.max(0, slip - JUICE.sprayFromSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
       const n = this.take(tyre, rate * dt);
       if (n === 0 || this.isRock(tyre.contact)) continue;
       const ground = this.groundAt(tyre.contact);
@@ -943,9 +964,9 @@ export class Juice implements CarEvents {
       }
       _p.copy(tyre.contact).setY(tyre.contact.y + 0.1);
       for (let i = 0; i < n; i++) {
-        _v.copy(car.velocity).multiplyScalar(0.35);
+        _v.copy(car.velocity).multiplyScalar(0.35).addScaledVector(_fwd, -tyre.spin * JUICE.spinThrow);
         _v.x += (Math.random() - 0.5) * 3;
-        _v.y += 1 + Math.random() * (1 + tyre.slip * 0.3);
+        _v.y += 1 + Math.random() * (1 + slip * 0.3);
         _v.z += (Math.random() - 0.5) * 3;
         this.emitGround(pickGround(), _p, _v, 0.25);
       }
@@ -989,6 +1010,16 @@ export class Juice implements CarEvents {
       held.angle += (angle - held.angle) * hold;
       const skid = !rolling ? 0 : tyre.locked ? Math.hypot(car.forwardSpeed, tyre.slip) : Math.abs(tyre.spin);
       held.skid += (skid - held.skid) * hold;
+      // Rubber on rock, as dark as it skids, spins or slides (with the wheelspin: see Car.wheelspin).
+      const R = J.rubber;
+      const rubber =
+        Car.wheelspin && rolling && this.isHard(tyre.contact)
+          ? Math.max(
+              THREE.MathUtils.smoothstep(held.skid, R.skid[0], R.skid[1]),
+              Math.min(THREE.MathUtils.smoothstep(held.slip, R.slip[0], R.slip[1]), THREE.MathUtils.smoothstep(held.angle, R.angle[0], R.angle[1])),
+            )
+          : 0;
+      this.rubber.streak(tyre, tyre.contact, car.velocity, R.width, rubber > R.from, rubber);
       if (onGrass && rolling) {
         const sliding = Math.min(
           THREE.MathUtils.smoothstep(held.slip, J.tearSlip[0], J.tearSlip[1]),
