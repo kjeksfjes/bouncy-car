@@ -236,6 +236,13 @@ const CONTACT_TOUCH_DIST = 0.02;
 const CRUSH_AFTER_HINGE = 15;
 
 export class Car {
+  /**
+   * Wheels that spin past their grip (see tire.spinInertia) and a rear-biased, harder-pushing
+   * launch (see wheels.rearShare, wheels.launch), for every car. Dev: off (Shift+T), the push is
+   * split evenly between the driven wheels and they always grip, to compare.
+   */
+  static wheelspin = true;
+
   readonly body: RAPIER.RigidBody;
   readonly model: CarModel;
   private readonly colliders = new Map<number, RAPIER.Collider>();
@@ -519,11 +526,17 @@ export class Car {
     // faster, the less, so a spinning wheel runs out of push as it speeds up.
     const driveAt = (v: number) =>
       ahead * E.force * Math.max(0, 1 - v / E.maxSpeed) - back * E.reverseForce * Math.max(0, 1 + v / E.reverseMaxSpeed);
-    // Each driven wheel's share of the push: the axles' shares (see wheels.rearShare), split
-    // between their wheels still on; an axle with none left passes its share to the other.
+    // Each driven wheel's share of the push: the axles' shares (see wheels.rearShare, and
+    // wheels.launch starting out), split between their wheels still on; an axle with none left
+    // passes its share to the other.
+    const W = cfg.wheels;
     const drivenFront = this.wheels.filter((w) => w.attached && w.driven && w.front).length;
     const drivenRear = this.wheels.filter((w) => w.attached && w.driven && !w.front).length;
-    const rearShare = drivenFront === 0 ? 1 : drivenRear === 0 ? 0 : cfg.wheels.rearShare;
+    const spins = Car.wheelspin;
+    const underway = THREE.MathUtils.smoothstep(Math.abs(forwardSpeed), 0, W.launch.until);
+    const rearShare =
+      drivenFront === 0 ? 1 : drivenRear === 0 ? 0 : spins ? THREE.MathUtils.lerp(W.launch.rearShare, W.rearShare, underway) : drivenRear / (drivenFront + drivenRear);
+    const launchPush = spins ? THREE.MathUtils.lerp(W.launch.push, 1, underway) : 1;
     const shareOf = (w: Wheel) => (!w.driven ? 0 : w.front ? (1 - rearShare) / drivenFront : rearShare / drivenRear);
 
     const Su = cfg.suspension;
@@ -638,10 +651,14 @@ export class Car {
         fLat = (-vLat * mEff * grip) / dt;
         // The brakes hold a spinning wheel to the ground's speed.
         if (braking > 0) wheel.spin = 0;
-        const push = shareOf(wheel) * driveAt(vLong + wheel.spin);
+        const push = shareOf(wheel) * launchPush * driveAt(vLong + wheel.spin);
         // Push it can't put down spins the wheel up (or, spinning, on), the tyre's pull back on it slowing it.
         const spinUp = (radius * radius * dt) / Ti.spinInertia;
-        if (wheel.spin === 0) {
+        if (!spins) {
+          // Dev: it puts all of it down, as far as its grip goes (see the friction circle below).
+          fLong = push;
+          wheel.spin = 0;
+        } else if (wheel.spin === 0) {
           // Rolling: it puts down as much push as its grip has room for beside what it holds sideways.
           const room = Math.sqrt(Math.max(0, maxF * maxF - fLat * fLat));
           fLong = THREE.MathUtils.clamp(push, -room, room);
