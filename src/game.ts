@@ -39,7 +39,6 @@ import { Birds } from './world/birds';
 import { Litter } from './world/litter';
 import { TreeSway } from './world/treeSway';
 import { BendingTrees } from './world/bendingTrees';
-import { plantGrove } from './world/grove';
 import { SAND_GRIT, Snowfall } from './render/snowfall';
 import { DustDevils } from './render/dustDevils';
 import { Sandstorm } from './world/sandstorm';
@@ -100,8 +99,6 @@ const AI_STREAM_RADIUS = 1;
 
 /** Dev only: ?nohood (see newCar). */
 const NO_HOOD = import.meta.env.DEV && new URLSearchParams(location.search).has('nohood');
-/** ?grove (dev): a grove of every species at every size just down the mountain from the start, to try the trees out (see plantGrove). */
-const GROVE = import.meta.env.DEV && new URLSearchParams(location.search).has('grove');
 
 /**
  * The weather: it snows as hard as `strength` × the biome's snowfall where the camera is (full at
@@ -327,7 +324,6 @@ export class Game {
     // The desert's descents chosen last time (dev: O switches, on reload).
     this.field = new TerrainField(seed, terrain, storedDescentStyle());
     this.trees = new TreeLayout(this.field);
-    if (GROVE) plantGrove(this.trees, startX, -start);
     this.rocks = new RockLayout(this.field, this.trees);
     const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
     this.obstacles = obstacles;

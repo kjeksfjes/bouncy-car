@@ -42,6 +42,17 @@ const SWAY = {
   bentCurve: 0.5,
   squeeze: 0.2,
   reach: 0.6,
+  /**
+   * A shrub a car drives into is pushed over the way the car goes (see squeezeUnderCars): from
+   * when the car's leading face reaches its near side (`reach` m from its foot at scale 1) till the
+   * face is as far past it, leaning over to `lie` (rad from upright), its parts keeping their height
+   * above its foot as a length; it lies so while under the car, rising back up over `rise` m once
+   * the car's trailing face has passed it. Not at all if the car's underside clears its top
+   * (`top` m at scale 1). Feel values.
+   */
+  push: { lie: 1.3, reach: 0.7, rise: 1.5, top: 1 },
+  /** A car goes the way it moves faster than this (m/s) along its length; slower, the way it last went. */
+  pushFrom: 0.3,
   cars: 4,
   max: 12,
 };
@@ -54,7 +65,8 @@ type Swaying = keyof typeof SWAY.species;
  * height), its model's height (m at scale 1) and how far above a car's underside its parts are
  * squeezed (m; 0: none, a grown tree); and how far over it's tipped at its foot (rad toward x and z). And the cars'
  * undersides: each one's middle (world m; w its half length, 0 for an unused slot), and its
- * forward (level, unit: x and z), its rise per m forward and its half width.
+ * forward (level, unit: x and z), its rise per m forward and its half width; and the way it goes
+ * along its length (1 forward, −1 backing).
  * Set every frame by TreeSway; every material given the sway (see swayTrees) reads them.
  */
 const uniforms = {
@@ -63,6 +75,7 @@ const uniforms = {
   swayTips: { value: Array.from({ length: SWAY.max }, () => new THREE.Vector2()) },
   swayCars: { value: Array.from({ length: SWAY.cars }, () => new THREE.Vector4()) },
   swayCarAxes: { value: Array.from({ length: SWAY.cars }, () => new THREE.Vector4()) },
+  swayCarWays: { value: Array.from({ length: SWAY.cars }, () => 1) },
 };
 
 /**
@@ -80,6 +93,7 @@ export function swayTrees(material: THREE.Material): void {
     shader.uniforms.swayTips = uniforms.swayTips;
     shader.uniforms.swayCars = uniforms.swayCars;
     shader.uniforms.swayCarAxes = uniforms.swayCarAxes;
+    shader.uniforms.swayCarWays = uniforms.swayCarWays;
     shader.vertexShader = replaceOnce(
       replaceOnce(
         shader.vertexShader,
@@ -136,7 +150,55 @@ ${squeezeGlsl('swayReach')}
 }
 
 /** The cars' undersides' uniforms, declared (see uniforms). */
-const CAR_UNIFORMS = `uniform vec4 swayCars[${SWAY.cars}];\nuniform vec4 swayCarAxes[${SWAY.cars}];`;
+const CAR_UNIFORMS = `uniform vec4 swayCars[${SWAY.cars}];\nuniform vec4 swayCarAxes[${SWAY.cars}];\nuniform float swayCarWays[${SWAY.cars}];`;
+
+/**
+ * GLSL pushing an instance's vertex (`transformed`, in its model's frame) over the way a car goes,
+ * driving into it or over it (see SWAY.push): the part at height h above its foot moves h·sin(lean)
+ * ahead and comes down to h·cos(lean). The instance stands on its foot, its origin.
+ */
+function pushOverGlsl(): string {
+  const P = SWAY.push;
+  const f = (x: number) => x.toFixed(2);
+  return /* glsl */ `
+	{
+		mat4 pushInstance = modelMatrix * instanceMatrix;
+		vec3 pushFoot = pushInstance[3].xyz;
+		float pushNear = ${f(P.reach)} * length(pushInstance[0].xyz);
+		float pushTop = ${f(P.top)} * length(pushInstance[1].xyz);
+		float pushLean = 0.0;
+		vec2 pushWay = vec2(0.0);
+		for (int c = 0; c < ${SWAY.cars}; c++) {
+			vec4 pushCar = swayCars[c];
+			vec4 pushAxes = swayCarAxes[c];
+			if (pushCar.w <= 0.0) continue;
+			vec2 pushRel = pushFoot.xz - pushCar.xz;
+			float pushAlong = dot(pushRel, pushAxes.xy);
+			// Its foot ahead of the car's middle the way the car goes (m), and off its centre line.
+			float pushAhead = pushAlong * swayCarWays[c];
+			float pushAcross = abs(dot(pushRel, vec2(-pushAxes.y, pushAxes.x)));
+			float pushClear = pushCar.y + pushAlong * pushAxes.z - pushFoot.y;
+			float lean = ${f(P.lie)}
+				* smoothstep(0.0, 2.0 * pushNear, pushCar.w + pushNear - pushAhead)
+				* (1.0 - smoothstep(0.0, ${f(P.rise)}, -pushCar.w - pushAhead))
+				* (1.0 - smoothstep(pushAxes.w, pushAxes.w + pushNear, pushAcross))
+				* (1.0 - smoothstep(0.6 * pushTop, pushTop, pushClear));
+			if (lean > pushLean) {
+				pushLean = lean;
+				pushWay = pushAxes.xy * swayCarWays[c];
+			}
+		}
+		if (pushLean > 0.0) {
+			vec3 pushWorld = (pushInstance * vec4(transformed, 1.0)).xyz;
+			float pushHeight = pushWorld.y - pushFoot.y;
+			if (pushHeight > 0.0) {
+				pushWorld.xz += pushWay * pushHeight * sin(pushLean);
+				pushWorld.y = pushFoot.y + pushHeight * cos(pushLean);
+				transformed = (inverse(pushInstance) * vec4(pushWorld, 1.0)).xyz;
+			}
+		}
+	}`;
+}
 
 /**
  * GLSL squeezing an instance's vertex (`transformed`, in its model's frame) together under the
@@ -171,8 +233,9 @@ function squeezeGlsl(reach: string): string {
 }
 
 /**
- * Squeezes the instances drawn with `material` together under the cars' undersides over them, all
- * of each (see SWAY.squeeze): shrubs run over. The undersides are TreeSway's.
+ * Pushes the instances drawn with `material` over the way a car driving into them goes (see
+ * SWAY.push), and squeezes them together under the cars' undersides over them, all of each (see
+ * SWAY.squeeze): shrubs run over. The cars are TreeSway's.
  */
 export function squeezeUnderCars(material: THREE.Material): void {
   const before = material.onBeforeCompile;
@@ -180,10 +243,11 @@ export function squeezeUnderCars(material: THREE.Material): void {
     before.call(material, shader, renderer);
     shader.uniforms.swayCars = uniforms.swayCars;
     shader.uniforms.swayCarAxes = uniforms.swayCarAxes;
+    shader.uniforms.swayCarWays = uniforms.swayCarWays;
     shader.vertexShader = replaceOnce(
       replaceOnce(shader.vertexShader, 'void main() {', `${CAR_UNIFORMS}\nvoid main() {`, 'Squeeze under cars'),
       '#include <begin_vertex>',
-      `#include <begin_vertex>\n#ifdef USE_INSTANCING${squeezeGlsl(LYING_REACH.toFixed(1))}\n#endif`,
+      `#include <begin_vertex>\n#ifdef USE_INSTANCING${pushOverGlsl()}${squeezeGlsl(LYING_REACH.toFixed(1))}\n#endif`,
       'Squeeze under cars',
     );
   };
@@ -233,6 +297,8 @@ export class TreeSway {
   private readonly touched = new Map<Car, Set<string>>();
   /** Each car's velocity last frame: by the time it touches, a knock has already slowed it. */
   private readonly velocities = new Map<Car, THREE.Vector3>();
+  /** The way each car last went along its length, faster than SWAY.pushFrom (1 forward, −1 backing). */
+  private readonly ways = new Map<Car, number>();
 
   /** @param modelHeight the height of `tree`'s model at scale 1 (m) */
   constructor(
@@ -276,6 +342,7 @@ export class TreeSway {
     }
     for (const car of this.touched.keys()) if (!cars.includes(car)) this.touched.delete(car);
     for (const car of this.velocities.keys()) if (!cars.includes(car)) this.velocities.delete(car);
+    for (const car of this.ways.keys()) if (!cars.includes(car)) this.ways.delete(car);
     if (dt > 0) this.spring(dt);
     this.publish(cars, focus);
   }
@@ -391,6 +458,7 @@ export class TreeSway {
 
     const undersides = uniforms.swayCars.value;
     const axes = uniforms.swayCarAxes.value;
+    const ways = uniforms.swayCarWays.value;
     let c = 0;
     const nearest = cars.length <= SWAY.cars ? cars : [...cars].sort((a, b) => a.position.distanceToSquared(focus) - b.position.distanceToSquared(focus));
     for (const car of nearest) {
@@ -403,6 +471,10 @@ export class TreeSway {
       if (level < 1e-3) continue;
       undersides[c].set(_middle.x, _middle.y, _middle.z, half.z);
       axes[c].set(_forward.x / level, _forward.z / level, _forward.y / level, half.x);
+      const v = car.velocity;
+      const speed = (v.x * _forward.x + v.z * _forward.z) / level;
+      if (Math.abs(speed) > SWAY.pushFrom) this.ways.set(car, Math.sign(speed));
+      ways[c] = this.ways.get(car) ?? 1;
       c++;
     }
     for (; c < SWAY.cars; c++) undersides[c].w = 0;

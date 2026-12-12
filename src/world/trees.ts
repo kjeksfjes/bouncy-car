@@ -113,8 +113,6 @@ export class TreeLayout {
   private readonly lostLimbs = new Map<string, number>();
   /** Broken cacti: where their stumps were broken, by treeKey (see fell). */
   private readonly cuts = new Map<string, TrunkBreak>();
-  /** Cells whose tree is set by hand (see plant), by cellKey: null for none. */
-  private readonly planted = new Map<number, Tree | null>();
 
   constructor(private readonly field: TerrainField) {}
 
@@ -138,34 +136,7 @@ export class TreeLayout {
     return cached !== undefined ? cached : this.place(cellX, cellZ);
   }
 
-  /**
-   * Sets the tree of the cell with (x, z) in by hand, for trying trees out (see plantGrove): a
-   * `species` tree of `scale` standing at (x, z), or with no species, none. Before the chunk there
-   * is built.
-   */
-  plant(x: number, z: number, species: Species | null, scale = 1): void {
-    const cellX = Math.floor(x / TREE_CELL);
-    const cellZ = Math.floor(z / TREE_CELL);
-    const tree: Tree | null = species && {
-      x,
-      y: this.field.height(x, z) - 0.2,
-      z,
-      scale,
-      yaw: hash2(cellX, cellZ, this.field.seed + 15) * Math.PI * 2,
-      species,
-      snow: 0,
-      radius: SPECIES[species].radius * scale,
-      reach: SPECIES[species].radius * scale,
-      oak: false,
-      shape: 0,
-    };
-    this.planted.set(cellKey(cellX, cellZ), tree);
-    this.cache.delete(cellKey(cellX, cellZ));
-  }
-
   private place(cellX: number, cellZ: number, grid?: EnvGrid): Tree | null {
-    const planted = this.planted.get(cellKey(cellX, cellZ));
-    if (planted !== undefined) return planted;
     const seed = this.field.seed;
     let tree: Tree | null = null;
     const x = (cellX + hash2(cellX, cellZ, seed + 11)) * TREE_CELL;

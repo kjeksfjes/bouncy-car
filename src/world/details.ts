@@ -64,9 +64,31 @@ const SHRUBS = {
   edge: 0.3,
   edgeBand: 0.08,
   open: 0.008,
-  /** Size multiplier range. */
-  minScale: 0.7,
-  maxScale: 1.3,
+  /** Size multiplier range, and the height's own spread on top (× 1 ± `stretch`). */
+  minScale: 0.55,
+  maxScale: 1.45,
+  stretch: 0.15,
+  /**
+   * The shapes a shrub grows in, one geometry each (per colour): leafy clumps (count from..to,
+   * radius from..to m) spread up to `spread` m around the middle, `squash`ed in height, each further
+   * clump `rise` m higher than the one before (a taller, upright bush).
+   */
+  forms: [
+    /** Round bush. */
+    { clumps: [3, 4], radius: [0.4, 0.55], spread: 0.45, squash: 0.8, rise: 0 },
+    /** Low spreading mat. */
+    { clumps: [5, 7], radius: [0.25, 0.4], spread: 0.85, squash: 0.55, rise: 0 },
+    /** Upright, clumps stacked. */
+    { clumps: [2, 3], radius: [0.28, 0.38], spread: 0.2, squash: 1, rise: 0.18 },
+    /** Lopsided: one big clump with small ones off to a side. */
+    { clumps: [2, 3], radius: [0.25, 0.6], spread: 0.6, squash: 0.85, rise: 0 },
+    /** Small tuft. */
+    { clumps: [2, 3], radius: [0.22, 0.32], spread: 0.25, squash: 0.9, rise: 0.05 },
+  ],
+  /** How far each form's tint strays from the base colour (hue, saturation, lightness, ±). */
+  tint: { hue: 0.035, saturation: 0.08, lightness: 0.05 },
+  /** Share of clumps drawn in the dark colour all over (the rest only on their undersides). */
+  darkClumps: 0.3,
 };
 
 const GRASS = {
@@ -322,27 +344,42 @@ export function rockGeometry(shape: RockShape, rock: Rock): THREE.BufferGeometry
   return rock.snowy ? shape.snowy : rock.sandstone ? shape.sandstone : shape.geometry;
 }
 
-/** A shrub: a few leafy clumps, ≈1 m tall, `light` and `dark` (faces turned down, and one clump). */
-function buildShrub(light: THREE.Color, dark: THREE.Color): THREE.BufferGeometry {
-  const parts = [
-    { r: 0.55, x: 0, y: 0.45, z: 0 },
-    { r: 0.42, x: 0.45, y: 0.35, z: 0.15 },
-    { r: 0.4, x: -0.35, y: 0.33, z: -0.3 },
-  ].map((p, i) => {
-    const g = new THREE.IcosahedronGeometry(p.r, 0).toNonIndexed();
-    g.scale(1, 0.8, 1).translate(p.x, p.y, p.z);
+/** One shrub per form in SHRUBS.forms, in `light` and `dark`, each tinted its own way (`seed`). */
+function buildShrubs(light: THREE.Color, dark: THREE.Color, seed: number): THREE.BufferGeometry[] {
+  return SHRUBS.forms.map((form, i) => buildShrub(form, light, dark, mulberry32(seed + i * 31)));
+}
+
+/** A shrub of leafy clumps in the given form, `light` and `dark` (faces turned down, and some clumps), tinted at random. */
+function buildShrub(form: (typeof SHRUBS.forms)[number], light: THREE.Color, dark: THREE.Color, random: () => number): THREE.BufferGeometry {
+  const T = SHRUBS.tint;
+  const spread = (x: number) => (random() * 2 - 1) * x;
+  const [h, s, l] = [spread(T.hue), spread(T.saturation), spread(T.lightness)];
+  const tintedLight = light.clone().offsetHSL(h, s, l);
+  const tintedDark = dark.clone().offsetHSL(h, s, l);
+  const count = form.clumps[0] + Math.floor(random() * (form.clumps[1] - form.clumps[0] + 1));
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < count; i++) {
+    // The first clump is the biggest and sits in the middle; the others gather around it.
+    const r = i === 0 ? form.radius[1] : form.radius[0] + random() * (form.radius[1] - form.radius[0]);
+    const a = random() * Math.PI * 2;
+    const d = i === 0 ? 0 : form.spread * Math.sqrt(random());
+    const g = new THREE.IcosahedronGeometry(r, 0).toNonIndexed();
+    g.rotateY(random() * Math.PI * 2)
+      .scale(1, form.squash, 1)
+      .translate(Math.cos(a) * d, r * form.squash * 0.8 + form.rise * i, Math.sin(a) * d);
     g.deleteAttribute('uv');
     g.computeVertexNormals();
+    const darkClump = i > 0 && random() < SHRUBS.darkClumps;
     const n = g.getAttribute('normal');
     const colours = new Float32Array(n.count * 3);
     const c = new THREE.Color();
     for (let f = 0; f < n.count; f += 3) {
-      c.copy(n.getY(f) < -0.1 || i === 2 ? dark : light);
+      c.copy(n.getY(f) < -0.1 || darkClump ? tintedDark : tintedLight);
       for (let k = 0; k < 3; k++) c.toArray(colours, (f + k) * 3);
     }
     g.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-    return g;
-  });
+    parts.push(g);
+  }
   const merged = mergeGeometries(parts);
   merged.computeVertexNormals();
   return merged;
@@ -382,7 +419,7 @@ function buildGrass(tip: THREE.Color, root: THREE.Color = new THREE.Color(GROUND
   return g;
 }
 
-type DetailKind = 'shrub' | 'shrubDry' | 'grass' | 'grassDry' | 'grassSteppe';
+type DetailKind = 'grass' | 'grassDry' | 'grassSteppe';
 
 /** A rock shape: its geometry (and snowy twin), and its hull points (unit size). */
 export interface RockShape {
@@ -417,13 +454,13 @@ export class DetailScatter {
   /** Bedded boulders in the loaded chunks, by collider handle. */
   private readonly bedded = new Map<number, BeddedRock>();
   private readonly geometries: Record<DetailKind, THREE.BufferGeometry> = {
-    shrub: buildShrub(SHRUB, SHRUB_DARK),
-    shrubDry: buildShrub(SHRUB_STEPPE, SHRUB_STEPPE_DARK),
     grass: buildGrass(GROUND.grass),
     grassDry: buildGrass(GROUND.grassDry),
     grassSteppe: buildGrass(GROUND.grassSteppe, TUSSOCK_ROOT),
   };
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  /** Shrubs, one geometry per form (see SHRUBS.forms): green, and dried out in the steppe. */
+  private readonly shrubs = { green: buildShrubs(SHRUB, SHRUB_DARK, 71), dry: buildShrubs(SHRUB_STEPPE, SHRUB_STEPPE_DARK, 89) };
   /** Shrubs' own, squeezing together under a car running over them (see squeezeUnderCars), shadows too. */
   private readonly shrubMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
   private readonly shrubDepth = squeezingDepthMaterial();
@@ -539,7 +576,9 @@ export class DetailScatter {
       // Not growing through a trunk or a boulder.
       if (this.trees.blocking(x, z, 0.8) || this.rocks.blocking(x, z, 0.5) || this.rocks.scarred(x, z, 0.5)) return;
       const k = S.minScale + r() * (S.maxScale - S.minScale);
-      this.put(group(this.geometries[dry ? 'shrubDry' : 'shrub'], this.shrubMaterial, true), x, z, k, k * (0.8 + 0.4 * r()), r());
+      const forms = this.shrubs[dry ? 'dry' : 'green'];
+      const shape = forms[Math.floor(r() * forms.length)];
+      this.put(group(shape, this.shrubMaterial, true), x, z, k, k * (1 + (r() * 2 - 1) * S.stretch), r());
     });
     this.scatter(x0, z0, size, GRASS.cell, 61, (x, z, r) => {
       const e = sample(x, z);
