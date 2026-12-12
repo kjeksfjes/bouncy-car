@@ -792,6 +792,7 @@ export class Game {
     this.view.update(this.stage.camera, this.stage.viewDistance);
     // Photo mode's and the map's cameras are other cameras: the lens's dirt waits for its own.
     this.lensDirt.visible = !this.photoMode && !this.mapView;
+    this.lensDirt.downhill = this.field.biome.distance(pos.z);
     this.lensDirt.update(gt);
     this.debris.update(gt, pos, this.view, alpha);
     this.cacti.update(gt);

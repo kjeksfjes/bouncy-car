@@ -146,6 +146,9 @@ const BIOME = {
  */
 export const DESERT_ZONE = { steppe: BIOME.steppeStart, desert: BIOME.desertStart };
 
+/** Where the thaw begins (m downhill): the snow starts breaking up. */
+export const THAW_START = BIOME.thawStart;
+
 /**
  * The desert's prevailing wind, the way it blows (horizontal, unit): diagonally across and down
  * the slope. Sand settles on the faces it leaves behind (lee sides); the dunes' crests run across it.
