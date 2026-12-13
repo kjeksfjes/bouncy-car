@@ -56,6 +56,7 @@
       #hud.photo .panel > :not(#modes), #hud.photo #autopilot, #hud.photo #slow:not(.flash) { display: none; }
       #hud.photo > #legend { display: block; }
       #hud.photo > #toast { display: block; }
+      #hud.photo > #hint { display: flex; }
       /*
        * The dashboard, bottom right in the position board's column (its right edge and width): a
        * speedometer (see Speedometer) in the board's inks, the car's integrity as an arc round its
@@ -93,14 +94,18 @@
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
       }
       #prompt.visible { display: flex; }
-      /* At the start, in the bottom left corner: how to find the controls, until you've driven a little or paused. */
+      /*
+       * In the bottom left corner: at the start how to find the controls, until you've driven a
+       * little or paused; in photo mode with its card hidden, its keys for a moment (see Hud).
+       */
       #hint {
-        position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+        position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 18px; padding: 7px 12px;
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--soft); font: 400 15px/1 'Barlow Semi Condensed', system-ui, sans-serif;
         opacity: 0; transition: opacity 0.6s;
       }
       #hint.visible { opacity: 1; }
+      #hint > span { display: flex; align-items: center; gap: 8px; }
       /* Dev: where the car is, on one line under the dial, running out to the left. */
       #where, #splits { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
       /* Dev: the split timer's line under it (see SplitTimer). */
@@ -188,10 +193,9 @@
       #inspect .row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
       #inspect .swatch { width: 14px; height: 10px; border-radius: 2px; }
       /*
-       * Controls cards (photo mode's while paused, the dev shortcuts), kin to the position
-       * board: square, dark ink on the same light glass, Barlow Semi Condensed, an uppercase
-       * heading; a bar of the profile colour at its left marks what's on (as the pause card's
-       * chosen setting), a wider one what's worth knowing.
+       * Controls cards (photo mode's, the dev shortcuts): square, dark ink on light glass, Barlow
+       * Semi Condensed, an uppercase heading; a bar of the profile colour at its left marks what's
+       * on (as the pause card's chosen setting).
        */
       /* The controls cards' and the pause card's inks. */
       .legend, #paused, #prompt, #hint {
@@ -255,13 +259,14 @@
       #paused .page { grid-area: 1 / 1; }
       #paused .page:not(.open) { visibility: hidden; height: 0; overflow: hidden; }
       #paused .groups { margin-top: 0; }
-      /* What you can do while paused, first and on one line: each how, then what it does. */
-      #paused .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
-      #paused .now > span { display: flex; align-items: center; gap: 4px; }
-      #paused .now kbd { margin-right: 3px; }
-      #paused .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
-      #paused .now .how kbd { margin: 0 1px 0 0; }
-      #paused .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
+      /* The pause and photo mode cards' first actions, on one line: each how, then what it does. */
+      :is(#paused, #legend) .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
+      :is(#paused, #legend) .now > span { display: flex; align-items: center; gap: 4px; }
+      :is(#paused, #legend) .now kbd { margin-right: 3px; }
+      :is(#paused, #legend) .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
+      :is(#paused, #legend) .now .how kbd { margin: 0 1px 0 0; }
+      :is(#paused, #legend) .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
+      #legend .now { margin: 10px 0 12px; }
       #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
       /*
@@ -311,6 +316,8 @@
       :is(.legend, #paused) .actions { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
       :is(.legend, #paused) .actions li { display: flex; align-items: center; gap: 8px; min-height: 22px; white-space: nowrap; }
       :is(.legend, #paused) .how-to { order: 2; display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 16px; color: var(--soft); }
+      /* A key held through a mouse move (⇧-drag), kept together as one. */
+      .legend .how-to .held { display: flex; align-items: center; gap: 1px; }
       :is(.legend, #paused) .how-to .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
       :is(.legend, #paused) .aside { order: 1; font-size: 13px; color: var(--faint); }
       /* One of a few modes (photo mode's camera), or a dev setting that stays on until switched off: in slate while it's on. */
@@ -325,18 +332,6 @@
         content: ''; flex: none; width: 8px; height: 9px; margin-right: -3px; transform: translateY(-4px);
         border-left: 1.5px solid rgb(29 39 51 / 0.3); border-bottom: 1.5px solid rgb(29 39 51 / 0.3);
       }
-      /* A key worth knowing about, set apart in its card behind a bar of the profile colour. */
-      .legend .feature {
-        display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 7px 10px;
-        background: rgb(255 255 255 / 0.6); border-left: 5px solid rgb(var(--profile));
-      }
-      .legend .feature > kbd { font-size: 13px; padding: 2px 8px; }
-      .legend .feature strong { display: block; font-weight: 500; }
-      .legend .feature small { display: block; margin-top: 2px; font-size: 13px; color: var(--soft); }
-      .legend .feature small kbd { min-width: 0; padding: 0 4px; font-size: 11px; line-height: 14px; }
-      /* A few keys worth knowing about, a row each, their names lined up. */
-      .legend .feature.keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; }
-      .legend .feature.keys > kbd { justify-self: center; }
       /* Dev: the Go to form, top middle. */
       #goto { left: 50%; bottom: auto; top: 108px; transform: translateX(-50%); opacity: 1; pointer-events: auto; z-index: 2; }
       #goto[hidden] { display: none; }
@@ -383,7 +378,7 @@
     <div id="app"></div>
     <div id="loading">Building mountain…</div>
     <div id="hud">
-      <div id="hint"><kbd>Esc</kbd>pause and controls</div>
+      <div id="hint"></div>
       <div id="toast"></div>
       <div id="ai-reason"></div>
       <div id="inspect"></div>
@@ -460,10 +455,14 @@
           <h2>Photo mode</h2>
         </header>
         <p class="how">The camera is yours</p>
+        <p class="now">
+          <span><kbd>Esc</kbd>Leave photo mode</span>
+          <span><kbd>Enter</kbd>Play and pause</span>
+        </p>
         <ul class="actions">
           <li>Orbit round the point<span class="how-to">Drag</span></li>
           <li>Turn the camera<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Arrows</span></li>
-          <li>Pan<span class="how-to"><kbd data-key="shift">⇧</kbd>-drag<span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
+          <li>Pan<span class="how-to"><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span><span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
           <li>Forward and back<span class="how-to">Scroll<span class="or">or</span><kbd>↑</kbd><kbd>↓</kbd></span></li>
           <li>Zoom the lens<span class="how-to"><kbd data-key="shift">⇧</kbd> Scroll</span></li>
         </ul>
@@ -473,10 +472,6 @@
           <li data-lock="look">Look at the car<span class="how-to"><kbd>2</kbd></span></li>
           <li data-lock="follow">Follow the car<span class="how-to"><kbd>3</kbd></span></li>
         </ul>
-        <div class="feature keys">
-          <kbd>Esc</kbd><strong>Play and pause</strong>
-          <kbd>C</kbd><strong>Back to your view</strong>
-        </div>
         <footer><kbd>?</kbd> hide controls</footer>
       </div>
       <div id="dev-legend" class="legend" aria-label="Dev shortcuts">

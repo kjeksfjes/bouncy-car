@@ -23,6 +23,16 @@ const SLOW_FLASH_MS = 1500;
 const HIDDEN_KEY = { dev: 'bouncy-car:dev-controls-hidden', photo: 'bouncy-car:photo-controls-hidden' };
 /** How far the car goes (m, as the crow flies from where it was first seen) before the start's hint goes. */
 const HINT_GONE_AFTER = 150;
+/**
+ * How long photo mode's hint shows (ms) on getting into photo mode with its card hidden (not on
+ * hiding it: its keys were just in front of you).
+ */
+const PHOTO_HINT_MS = 5000;
+/** The hints: at the start, and photo mode's. */
+const HINTS = {
+  start: '<span><kbd>Esc</kbd>pause and controls</span>',
+  photo: '<span><kbd>Esc</kbd>leave photo mode</span><span><kbd>Enter</kbd>play and pause</span><span><kbd>?</kbd>controls</span>',
+};
 type Card = keyof typeof HIDDEN_KEY;
 
 /**
@@ -47,6 +57,10 @@ export class Hud {
   private readonly legend = document.getElementById('legend')!;
   private readonly devLegend = document.getElementById('dev-legend')!;
   private readonly hint = document.getElementById('hint')!;
+  private hintShows: keyof typeof HINTS | null = null;
+  /** Whether photo mode's hint is still up (see PHOTO_HINT_MS). */
+  private photoHintUp = false;
+  private photoHintTimer: number | undefined;
   /** Where the car was first seen, for the hint (see HINT_GONE_AFTER); null once it's gone. */
   private hintFrom: THREE.Vector3 | null | undefined;
   private readonly goto = document.getElementById('goto') as HTMLFormElement;
@@ -197,7 +211,18 @@ export class Hud {
   setPhotoMode(on: boolean): void {
     document.getElementById('hud')!.classList.toggle('photo', on);
     this.photo = on;
+    if (on) this.flashPhotoHint();
     this.showLegend();
+  }
+
+  /** Puts photo mode's hint up for a moment (it shows only with the card hidden). */
+  private flashPhotoHint(): void {
+    this.photoHintUp = true;
+    clearTimeout(this.photoHintTimer);
+    this.photoHintTimer = window.setTimeout(() => {
+      this.photoHintUp = false;
+      this.showLegend();
+    }, PHOTO_HINT_MS);
   }
 
   /**
@@ -218,11 +243,18 @@ export class Hud {
   /**
    * One card at a time in the bottom left corner: at the start a hint of where the controls are
    * (until the car has gone a little way, or the game is paused); in photo mode its own controls,
-   * with how to play on and get out again; in dev mode the dev shortcuts (but not in photo mode).
-   * Each card stays hidden once ? hid it.
+   * with how to get out and play on (or, with it hidden, its keys as a hint for a moment); in dev
+   * mode the dev shortcuts (but not in photo mode). Each card stays hidden once ? hid it.
    */
   private showLegend(): void {
-    this.hint.classList.toggle('visible', !this.devMode && !this.photo && !this.pausedNow && this.hintFrom !== null);
+    // In photo mode with its card hidden, the hint tells its keys instead, for a moment.
+    const photoHint = this.photo && this.hidden.photo && this.photoHintUp;
+    const start = !this.devMode && !this.photo && !this.pausedNow && this.hintFrom !== null;
+    // The words stay as they were while it fades out.
+    const shows = photoHint ? 'photo' : start ? 'start' : null;
+    if (shows && shows !== this.hintShows) this.hint.innerHTML = HINTS[shows];
+    if (shows) this.hintShows = shows;
+    this.hint.classList.toggle('visible', shows !== null);
     this.legend.classList.toggle('visible', this.photo && !this.hidden.photo);
     this.devLegend.classList.toggle('visible', this.devMode && !this.hidden.dev);
   }

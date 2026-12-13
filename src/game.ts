@@ -501,8 +501,15 @@ export class Game {
       this.slowMotion = true;
       this.hud.flashSlowMotion();
     }
-    // Esc pauses and resumes, in photo mode too: the action plays on as seen from the photo camera.
-    if (this.input.consume('Escape')) this.togglePause();
+    // Esc pauses and resumes; in photo mode it leaves it, back to the game paused. There Enter plays
+    // and pauses instead: the action plays on as seen from the photo camera.
+    if (this.input.consume('Escape')) {
+      if (this.photoMode) {
+        this.setPhotoMode(false);
+        if (!this.paused) this.togglePause();
+      } else this.togglePause();
+    }
+    if (this.photoMode && this.input.consume('Enter')) this.togglePause();
     // Paused, the card's keys: its tabs and settings (see PauseMenu).
     if (this.paused && !this.photoMode) this.pauseMenu.keys(this.input);
     // ? (by the character, wherever it sits on the keyboard): in photo mode or dev mode it hides and
