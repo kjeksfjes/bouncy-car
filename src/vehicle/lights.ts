@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
-import { GRAVITY, PHYSICS_STEP } from '../constants';
+import { GRAVITY } from '../constants';
 import type { Debris } from '../world/debris';
 import type { TerrainField } from '../world/terrainField';
 import type { Crush } from './crush';
@@ -85,15 +85,21 @@ interface Fixture extends LightFixtureDef {
   dent: THREE.Vector3;
   /** Car-local socket position now (crushed and dented): where the wire is tied. */
   socketNow: THREE.Vector3;
-  /** Dangling state, world space: Verlet position pair, the socket's last position, and the wire. */
+  /**
+   * Dangling state (see CarLights.update): the lamp's position (world), its velocity relative to
+   * its socket, the socket's position and velocity at the last update (world), and the wire.
+   */
   pos: THREE.Vector3;
-  prev: THREE.Vector3;
+  vel: THREE.Vector3;
   socketPrev: THREE.Vector3;
+  socketVel: THREE.Vector3;
   wire: HangingWire | null;
   /** Re-hang at rest on the next update (after a teleport). */
   snap: boolean;
-  /** The socket's previous position isn't known yet (first update after dropping out). */
+  /** The socket's previous position isn't known yet (first update after dropping out or re-hanging). */
   fresh: boolean;
+  /** Its velocity isn't known either (after a teleport): the next update only measures it. */
+  unmeasured: boolean;
   /** Seconds spent dangling. */
   hangTime: number;
   /** Damage taken since it started dangling; the wire has its own budget (lightWireHp). */
@@ -313,11 +319,13 @@ export class CarLights {
         dent: new THREE.Vector3(),
         socketNow: (def.socket ?? def.group).position.clone(),
         pos: new THREE.Vector3(),
-        prev: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
         socketPrev: new THREE.Vector3(),
+        socketVel: new THREE.Vector3(),
         wire: null,
         snap: false,
         fresh: false,
+        unmeasured: false,
         hangTime: 0,
         wireDamage: 0,
         tension: 0,
@@ -472,7 +480,7 @@ export class CarLights {
       const dealt = damage * (1 - d / T.lightReach);
       if (f.state === 'dangling') {
         f.wireDamage += dealt;
-        if (f.wireDamage >= T.lightWireHp) this.rip(f, f.pos.clone().sub(f.prev).divideScalar(PHYSICS_STEP));
+        if (f.wireDamage >= T.lightWireHp) this.rip(f, f.socketVel.clone().add(f.vel));
         continue;
       }
       f.damage += dealt;
@@ -481,7 +489,14 @@ export class CarLights {
     }
   }
 
-  /** Swings dangling fixtures; call every frame after the car root is placed. */
+  /**
+   * Swings dangling fixtures; call every frame after the car root is placed.
+   *
+   * The swing is worked out relative to the socket, not in the world: what moves the lamp is how
+   * the socket's velocity changes (the car braking, turning, bouncing), never how fast it goes.
+   * In the world a fast car's socket moves tens of centimetres a frame, and the frames' uneven
+   * lengths alone put the lamp centimetres off its wire each frame: it shook at speed.
+   */
   update(frameDt: number): void {
     const T = this.tuning;
     const dt = Math.min(frameDt, MAX_DT);
@@ -491,52 +506,64 @@ export class CarLights {
       if (f.state !== 'dangling') continue;
       const socket = this.root.localToWorld(_w.copy(f.socketNow));
       if (f.snap) {
-        // After a teleport: hang straight down, at rest.
+        // After a teleport: hang straight down, at rest, and measure the socket's velocity anew.
         f.pos.copy(socket).y -= T.wireLength;
-        f.prev.copy(f.pos);
-        f.socketPrev.copy(socket);
+        f.vel.set(0, 0, 0);
+        f.fresh = true;
+        f.unmeasured = true;
         f.snap = false;
       }
       // The drop happens mid-physics, where the root sits at the physics pose; from here on it's
-      // the interpolated pose, so the socket's speed is measured between updates only.
+      // the interpolated pose, so the socket's velocity is measured between updates only. The
+      // lamp moves on with the socket at first, as it would over the frame.
       if (f.fresh) {
+        f.pos.addScaledVector(f.socketVel, dt);
         f.socketPrev.copy(socket);
         f.fresh = false;
+        f.group.position.copy(f.pos);
+        f.wire!.set(socket, this.tieOf(f), T.wireLength);
+        continue;
       }
+      // The socket's change of velocity, taken off the lamp's velocity relative to it: the jolt
+      // the wire's other end gives (over the real frame time: the socket moved over all of it).
+      _v.subVectors(socket, f.socketPrev).divideScalar(frameDt);
+      if (f.unmeasured) f.unmeasured = false;
+      else f.vel.sub(_w2.subVectors(_v, f.socketVel));
+      f.socketVel.copy(_v);
       f.hangTime += dt;
-      // Verlet: velocity is implicit in pos − prev; drag bleeds it off.
-      _v.subVectors(f.pos, f.prev).multiplyScalar(Math.max(0, 1 - T.wireDrag * dt));
-      f.prev.copy(f.pos);
-      f.pos.add(_v);
-      f.pos.y -= GRAVITY * dt * dt;
+      // Air drag on the lamp's velocity through the air (the socket's plus its own): it trails
+      // back in the wind, steadily, and its swing dies down.
+      f.vel.addScaledVector(_v.add(f.vel), -Math.min(1, T.wireDrag * dt));
+      f.vel.y -= GRAVITY * dt;
+      _d.subVectors(f.pos, f.socketPrev).addScaledVector(f.vel, dt);
       // The wire only pulls, it doesn't push. How far it has to pull the lamp back this step is
-      // its pull, as an acceleration: ≈ g hanging still, far more when the car yanks it.
-      _d.subVectors(f.pos, socket);
+      // its pull, as an acceleration: ≈ g hanging still, far more when the car yanks it. Its
+      // velocity outward along the wire goes with it.
       const len = _d.length();
       let pull = 0;
       if (len > T.wireLength) {
         pull = (len - T.wireLength) / (dt * dt);
-        f.pos.copy(socket).addScaledVector(_d, T.wireLength / len);
+        _d.multiplyScalar(T.wireLength / len);
+        const out = f.vel.dot(_d) / T.wireLength;
+        if (out > 0) f.vel.addScaledVector(_d, -out / T.wireLength);
       }
+      f.pos.addVectors(socket, _d);
       f.tension += (pull - f.tension) * (1 - Math.exp(-dt / TENSION_SMOOTHING));
       // Pushed out of the body (or the snow), it rests against it like a contact: a position fix,
-      // and its velocity heading into the surface (relative to the body there, which the socket's
-      // move this step stands for) is dropped. Otherwise the moving car ran into it again every
-      // frame, pushing it out near the box's edges through a different face each time, and the
-      // lamp jumped about its socket.
+      // and its velocity heading into the surface (relative to the body there, which its velocity
+      // is) is dropped. Otherwise the car ran into it again every frame, pushing it out near the
+      // box's edges through a different face each time, and the lamp jumped about its socket.
       _v.copy(f.pos);
       this.keepOutside(f);
       _d.subVectors(f.pos, _v);
       if (_d.lengthSq() > 1e-12) {
-        f.prev.add(_d);
         _d.normalize();
-        const v = _w2.subVectors(f.pos, f.prev);
-        const into = (v.x - (socket.x - f.socketPrev.x)) * _d.x + (v.y - (socket.y - f.socketPrev.y)) * _d.y + (v.z - (socket.z - f.socketPrev.z)) * _d.z;
-        if (into < 0) f.prev.copy(f.pos).sub(v.addScaledVector(_d, -into));
+        const into = f.vel.dot(_d);
+        if (into < 0) f.vel.addScaledVector(_d, -into);
       }
       f.socketPrev.copy(socket);
       if (f.hangTime > WIRE_GRACE && f.tension > T.wireTearAccel) {
-        this.rip(f, _v.subVectors(f.pos, f.prev).divideScalar(dt).clone());
+        this.rip(f, f.socketVel.clone().add(f.vel));
         continue;
       }
 
@@ -620,7 +647,9 @@ export class CarLights {
       this.rip(f, v);
       return;
     }
-    f.prev.copy(f.pos).addScaledVector(v, -PHYSICS_STEP);
+    // Its velocity relative to the socket: the pop, and the car's turning between them.
+    f.socketVel.copy(velocityAt(socket));
+    f.vel.subVectors(v, f.socketVel);
     f.socketPrev.copy(socket);
     // Hangs lens-out along the wire to start with; from here on it turns with the swing.
     f.wireDir.subVectors(f.pos, socket).normalize();
