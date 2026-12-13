@@ -7,6 +7,9 @@
     <link rel="icon" href="data:," />
     <style>
       :root {
+        /* The panels' rounded corners: the cards, and the one-line ones (the hint, the new-car prompt). */
+        --radius: 16px;
+        --radius-line: 10px;
         --ink: #1d2733;
         --panel: rgb(255 255 255 / 0.72);
         --ok: #4caf7a;
@@ -90,7 +93,7 @@
       #dial .lamp.on { display: inline; }
       #dial .lamp-count { fill: var(--bad); font-size: 12px; font-weight: 500; dominant-baseline: central; }
       #prompt {
-        order: -1; align-self: center; display: none; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 12px;
+        order: -1; align-self: center; display: none; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 12px; border-radius: var(--radius-line);
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
       }
       #prompt.visible { display: flex; }
@@ -99,7 +102,7 @@
        * little or paused; in photo mode with its card hidden, its keys for a moment (see Hud).
        */
       #hint {
-        position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 18px; padding: 7px 12px;
+        position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 18px; padding: 7px 12px; border-radius: var(--radius-line);
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--soft); font: 400 15px/1 'Barlow Semi Condensed', system-ui, sans-serif;
         opacity: 0; transition: opacity 0.6s;
@@ -205,7 +208,7 @@
         --cap: rgb(29 39 51 / 0.3);
       }
       .legend {
-        position: absolute; left: 16px; bottom: 16px; padding: 12px 14px 10px;
+        position: absolute; left: 16px; bottom: 16px; padding: 12px 14px 10px; border-radius: var(--radius);
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif;
         opacity: 0; transform: translateY(6px); transition: opacity 0.25s, transform 0.25s; display: block;
@@ -238,14 +241,14 @@
       .legend footer kbd { margin: 0 5px; }
       .legend footer kbd:first-child { margin-left: 0; }
       /*
-       * Paused (not in photo mode): a panel at the left side, its tabs on its top, as tall as the
+       * Paused (not in photo mode): a rounded panel at the left side, its tabs atop, as tall as the
        * open one needs (but no lower than the screen), so the middle of the scene stays in view. Of
        * the controls cards' glass, the word extra bold in the profile colour, and its pages (see
        * PauseMenu): what you can do while paused, all the controls in groups (scrolling, if the
        * screen is too low for them), and the settings. It takes clicks while it shows.
        */
       #paused {
-        position: absolute; top: 56px; left: 16px; width: 360px; max-height: calc(100% - 72px); box-sizing: border-box;
+        position: absolute; top: 16px; left: 16px; width: 360px; max-height: calc(100% - 32px); box-sizing: border-box; border-radius: var(--radius);
         display: flex; flex-direction: column; transform: translateX(-8px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
         padding: 14px 16px 12px; background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif; white-space: nowrap;
@@ -262,7 +265,7 @@
       }
       #paused .page:not(.open) { display: none; }
       /* The photo mode card's first actions, on one line: each how, then what it does. */
-      #legend .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
+      #legend .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; border-radius: 6px; background: rgb(var(--profile) / 0.07); }
       #legend .now > span { display: flex; align-items: center; gap: 4px; }
       #legend .now kbd { margin-right: 3px; }
       #legend .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
@@ -272,26 +275,29 @@
       #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
       /*
-       * Its tabs on its top edge, of the card's glass: each a shape behind its label leaning out at
-       * its sides, its top corners rounded (a rounded box tipped back in perspective, so it narrows
-       * upward), each overlapping the next a little, the others solid so an edge behind doesn't show
-       * through; the open one joined to the card and in front, its label in the card's ink, the
-       * others fainter.
+       * Its tabs: a segmented toggle along its top, inside it, the open one on a sliding thumb (at
+       * --at, the open tab's index, see PauseMenu). The corners nest: the toggle sits `inset` in
+       * from the card's edge with the card's radius less that, and the thumb likewise inside it, so
+       * the curves run parallel.
        */
-      #paused .tabs { display: flex; position: absolute; bottom: 100%; left: 6px; }
-      #paused .tabs span {
-        position: relative; z-index: 0; padding: 9px 20px 7px calc(20px + 0.06em); color: var(--soft); cursor: pointer;
-        font: 600 14px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+      #paused { --inset: 6px; --pad: 3px; }
+      #paused .tabs {
+        position: relative; display: flex; margin: calc(var(--inset) - 14px) calc(var(--inset) - 16px) 14px; padding: var(--pad);
+        border-radius: calc(var(--radius) - var(--inset)); background: rgb(29 39 51 / 0.07);
       }
-      #paused .tabs span::before {
-        content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 7px 7px 0 0;
-        background: rgb(228 233 239);
-        transform: perspective(24px) rotateX(5deg); transform-origin: bottom;
+      #paused .tabs::before {
+        content: ''; position: absolute; top: var(--pad); bottom: var(--pad); width: calc((100% - 2 * var(--pad)) / 3);
+        left: calc(var(--pad) + var(--at, 0) * (100% - 2 * var(--pad)) / 3);
+        border-radius: calc(var(--radius) - var(--inset) - var(--pad)); background: #fff; box-shadow: 0 1px 3px rgb(29 39 51 / 0.15);
+        transition: left 0.2s ease;
+      }
+      #paused .tabs span {
+        position: relative; flex: 1 1 0; padding: 8px 0 7px; text-align: center; color: var(--soft); cursor: pointer;
+        font: 600 13px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+        transition: color 0.2s;
       }
       #paused .tabs span:hover { color: var(--ink); }
-      #paused .tabs .open { z-index: 1; color: var(--ink); cursor: default; }
-      #paused .tabs span + span { margin-left: -8px; }
-      #paused .tabs .open::before { background: var(--glass); }
+      #paused .tabs .open { color: var(--ink); cursor: default; }
       /*
        * The settings: each one's name on the left and its value on the right between arrows that
        * step it (the volume as a bar of tenths), the chosen one (by the arrow keys, or under the

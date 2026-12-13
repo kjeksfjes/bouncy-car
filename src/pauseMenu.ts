@@ -153,6 +153,8 @@ export class PauseMenu {
   }
 
   private render(): void {
+    // The toggle's thumb slides under the open tab (see #paused .tabs).
+    this.tabs.get(this.tab)!.parentElement!.style.setProperty('--at', String(TABS.indexOf(this.tab)));
     for (const tab of TABS) {
       const open = tab === this.tab;
       this.tabs.get(tab)!.classList.toggle('open', open);
