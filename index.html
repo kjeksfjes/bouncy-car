@@ -276,27 +276,34 @@
       #paused li { display: flex; align-items: center; min-height: 22px; }
       /*
        * Its tabs: a segmented toggle along its top, inside it, the open one on a sliding thumb (at
-       * --at, the open tab's index, see PauseMenu). The corners nest: the toggle sits `inset` in
+       * --at, the open tab's index, see PauseMenu; going round from the last to the first, it slides
+       * out at one end as it comes in at the other). The corners nest: the toggle sits `inset` in
        * from the card's edge with the card's radius less that, and the thumb likewise inside it, so
        * the curves run parallel.
        */
       #paused { --inset: 6px; --pad: 3px; }
       #paused .tabs {
         position: relative; display: flex; margin: calc(var(--inset) - 14px) calc(var(--inset) - 16px) 14px; padding: var(--pad);
-        border-radius: calc(var(--radius) - var(--inset)); background: rgb(29 39 51 / 0.07);
+        border-radius: calc(var(--radius) - var(--inset)); background: rgb(29 39 51 / 0.07); overflow: hidden;
       }
-      #paused .tabs::before {
-        content: ''; position: absolute; top: var(--pad); bottom: var(--pad); width: calc((100% - 2 * var(--pad)) / 3);
+      #paused .tabs .thumb {
+        position: absolute; top: var(--pad); bottom: var(--pad); width: calc((100% - 2 * var(--pad)) / 3);
         left: calc(var(--pad) + var(--at, 0) * (100% - 2 * var(--pad)) / 3);
         border-radius: calc(var(--radius) - var(--inset) - var(--pad)); background: #fff; box-shadow: 0 1px 3px rgb(29 39 51 / 0.15);
         transition: left 0.2s ease;
       }
+      /* Going round, the thumb leaving at the tab it was on (at --from), out past the end (see PauseMenu). */
+      #paused .tabs .thumb.leaving { left: calc(var(--pad) + var(--from, 0) * (100% - 2 * var(--pad)) / 3); visibility: hidden; transition: none; }
       #paused .tabs span {
         position: relative; flex: 1 1 0; padding: 8px 0 7px; text-align: center; color: var(--soft); cursor: pointer;
         font: 600 13px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
         transition: color 0.2s;
       }
       #paused .tabs span:hover { color: var(--ink); }
+      /* The arrow keys among the settings, not at the tabs (see PauseMenu): the toggle fades a little. */
+      #paused .tabs { transition: opacity 0.2s; }
+      #paused .tabs.away { opacity: 0.55; }
+      #paused .tabs.jump .thumb { transition: none; }
       #paused .tabs .open { color: var(--ink); cursor: default; }
       /*
        * The settings: each one's name on the left and its value on the right between arrows that

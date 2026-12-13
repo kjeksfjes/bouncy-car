@@ -24,6 +24,8 @@ const OPTIONS: readonly AnyOption[] = [
 
 type Tab = 'pause' | 'controls' | 'settings';
 const TABS: readonly Tab[] = ['pause', 'controls', 'settings'];
+/** How far the toggle's thumb slides out and in going round (% of its width): past the toggle's padding. */
+const ROUND_SLIDE = 110;
 /** How far an arrow key scrolls the controls (px): about two rows. */
 const SCROLL_STEP = 60;
 
@@ -41,14 +43,21 @@ interface Row {
  * Settings tab (see #paused in index.html). By mouse: a tab opens on a click; a setting steps on
  * its arrows or a click on its value (the volume to the step clicked on its bar), and the one under
  * the mouse is the chosen one. By keys while it shows (see keys): Tab opens the next tab (Shift+Tab
- * the one before), the up and down arrows choose a setting, the left and right arrows step it,
- * Enter steps it on (on the Controls tab, up and down scroll). Each change goes to `changed`.
+ * the one before), and so do the left and right arrows at the tabs; on Settings, down goes from
+ * the tabs into the settings (up round to the last), up and down choose one (past either end back
+ * to the tabs), left and right step it, Enter steps it on. On Controls, up and down scroll. Each change goes to
+ * `changed`.
  */
 export class PauseMenu {
   private tab: Tab = 'pause';
-  /** The chosen setting (its index in OPTIONS). */
+  /** The chosen setting (its index in OPTIONS), or -1 for none: the arrow keys are at the tabs. */
   private chosen = 0;
+  /** Whether the keys chose it (not the mouse): only then does the toggle step back. */
+  private chosenByKeys = false;
   private readonly tabs = new Map<Tab, HTMLElement>();
+  /** The toggle's thumb under the open tab, and its double, for going round (see openBeside). */
+  private readonly thumb = document.createElement('i');
+  private readonly leaving = document.createElement('i');
   private readonly pages = new Map<Tab, HTMLElement>();
   private readonly rows: Row[] = [];
 
@@ -57,6 +66,10 @@ export class PauseMenu {
     private settings: Settings,
     private readonly changed: (settings: Settings) => void,
   ) {
+    this.thumb.className = 'thumb';
+    this.leaving.className = 'thumb leaving';
+    for (const thumb of [this.thumb, this.leaving]) thumb.setAttribute('aria-hidden', 'true');
+    root.querySelector('.tabs')!.prepend(this.thumb, this.leaving);
     for (const tab of TABS) {
       const label = root.querySelector<HTMLElement>(`[data-tab="${tab}"]`)!;
       label.addEventListener('click', () => this.open(tab));
@@ -98,21 +111,28 @@ export class PauseMenu {
 
   /** The keys pressed this frame, while the card shows (see the class). */
   keys(input: Input): void {
-    if (input.consume('shift:Tab')) {
-      input.consume('Tab');
-      this.open(TABS[(TABS.indexOf(this.tab) + TABS.length - 1) % TABS.length]);
-    } else if (input.consume('Tab')) {
-      this.open(TABS[(TABS.indexOf(this.tab) + 1) % TABS.length]);
-    }
+    const back = input.consume('shift:Tab');
+    if (back) input.consume('Tab');
+    const next = !back && input.consume('Tab');
+    if (back || next) this.openBeside(next ? 1 : -1);
     const up = input.consume('ArrowUp');
     const down = input.consume('ArrowDown');
     const left = input.consume('ArrowLeft');
     const right = input.consume('ArrowRight');
     const enter = input.consume('Enter');
-    // The controls scroll by the arrows, if the screen is too low for them all.
-    if (this.tab === 'controls' && (up || down)) this.pages.get('controls')!.scrollBy({ top: down ? SCROLL_STEP : -SCROLL_STEP, behavior: 'smooth' });
-    if (this.tab !== 'settings') return;
-    if (up || down) this.choose((this.chosen + (down ? 1 : -1) + OPTIONS.length) % OPTIONS.length);
+    // At the tabs (on Settings, above its first setting): left and right open the tab beside,
+    // round from the last to the first.
+    if (this.tab !== 'settings' || this.chosen < 0) {
+      if (left || right) this.openBeside(right ? 1 : -1);
+      // The controls scroll by up and down, if the screen is too low for them all.
+      if (this.tab === 'controls' && (up || down)) this.pages.get('controls')!.scrollBy({ top: down ? SCROLL_STEP : -SCROLL_STEP, behavior: 'smooth' });
+      // Into the settings: down to the first, up round to the last.
+      if (this.tab === 'settings' && (up || down)) this.choose(down ? 0 : OPTIONS.length - 1, true);
+      return;
+    }
+    // Among the settings: up from the first, or down from the last, goes back to the tabs.
+    if (up) this.choose(this.chosen - 1, true);
+    if (down) this.choose(this.chosen + 1 === OPTIONS.length ? -1 : this.chosen + 1, true);
     if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
   }
 
@@ -122,12 +142,42 @@ export class PauseMenu {
   }
 
   open(tab: Tab): void {
+    // Settings opens with none of them chosen: the arrows start at the tabs.
+    if (tab === 'settings' && tab !== this.tab) this.chosen = -1;
     this.tab = tab;
     this.render();
   }
 
-  private choose(i: number): void {
+  /**
+   * Opens the tab `by` (1 or -1) from the open one, round from the last to the first: going round,
+   * rather than sliding back across the others, the toggle's thumb slides on out past its end
+   * while it comes in at the other, as on a carousel.
+   */
+  private openBeside(by: 1 | -1): void {
+    const from = TABS.indexOf(this.tab);
+    const at = from + by;
+    const round = at < 0 || at >= TABS.length;
+    const toggle = this.thumb.parentElement!;
+    if (round) {
+      toggle.style.setProperty('--from', String(from));
+      toggle.classList.add('jump');
+    }
+    this.open(TABS[(at + TABS.length) % TABS.length]);
+    if (!round) return;
+    // The thumb takes its new place now, without its slide (then slides again), and comes in from
+    // past the end; the one leaving goes out past the other. A little over a thumb's width clears
+    // the toggle's padding.
+    void getComputedStyle(this.thumb).left;
+    toggle.classList.remove('jump');
+    const out = `translateX(${by * ROUND_SLIDE}%)`;
+    const timing = { duration: 220, easing: 'ease' };
+    this.thumb.animate([{ transform: `translateX(${-by * ROUND_SLIDE}%)` }, { transform: 'none' }], timing);
+    this.leaving.animate([{ transform: 'none', visibility: 'visible' }, { transform: out, visibility: 'visible' }], timing);
+  }
+
+  private choose(i: number, byKeys = false): void {
     this.chosen = i;
+    this.chosenByKeys = byKeys;
     this.render();
   }
 
@@ -154,7 +204,10 @@ export class PauseMenu {
 
   private render(): void {
     // The toggle's thumb slides under the open tab (see #paused .tabs).
-    this.tabs.get(this.tab)!.parentElement!.style.setProperty('--at', String(TABS.indexOf(this.tab)));
+    const toggle = this.tabs.get(this.tab)!.parentElement!;
+    toggle.style.setProperty('--at', String(TABS.indexOf(this.tab)));
+    // A setting chosen by the keys: they're among the settings, and the toggle steps back a little.
+    toggle.classList.toggle('away', this.tab === 'settings' && this.chosen >= 0 && this.chosenByKeys);
     for (const tab of TABS) {
       const open = tab === this.tab;
       this.tabs.get(tab)!.classList.toggle('open', open);
