@@ -179,7 +179,8 @@
       /*
        * Controls cards (driving, photo mode's while paused, the dev shortcuts), kin to the position
        * board: square, dark ink on the same light glass, Barlow Semi Condensed, an uppercase
-       * heading; slate (the player's row there) marks what's on, a slate bar what's worth knowing.
+       * heading; a bar of the profile colour at its left marks what's on (as the pause card's
+       * chosen setting), a wider one what's worth knowing.
        */
       /* The controls cards' and the pause card's inks. */
       .legend, #paused, #prompt {
@@ -201,6 +202,13 @@
       .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
       .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
+      /* The driving and dev cards as the pause card: its room inside, and its heading, without an icon. */
+      :is(#play-legend, #dev-legend) { padding: 14px 16px 12px; }
+      :is(#play-legend, #dev-legend) header svg { display: none; }
+      :is(#play-legend, #dev-legend) h2 {
+        color: rgb(var(--profile)); font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em;
+      }
+      :is(#play-legend, #dev-legend) header + .actions { margin-top: 12px; }
       .legend kbd, #paused kbd, #prompt kbd {
         display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
         font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
@@ -286,10 +294,7 @@
       .legend .actions li[data-lock], .legend .actions li[data-dev] { margin: 0 -6px; padding: 0 6px; }
       .legend .actions li[data-dev].sub { padding-left: 11px; }
       .legend .actions li[data-lock] { color: var(--soft); }
-      .legend .actions li.active { background: rgb(var(--player)); color: #fff; }
-      .legend .actions li.active :is(.how-to, .aside, .or) { color: rgb(255 255 255 / 0.75); }
-      .legend .actions li.active kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.45); }
-      .legend .actions li.active::before { border-color: rgb(255 255 255 / 0.5); }
+      .legend .actions li.active { background: rgb(var(--profile) / 0.07); box-shadow: inset 3px 0 0 rgb(var(--profile)); }
       /* A variant of the action above it (another key for more of the same), indented under it behind an elbow. */
       .legend .actions .sub { padding-left: 5px; color: var(--soft); }
       .legend .actions .sub kbd { color: var(--soft); background: rgb(255 255 255 / 0.5); border-color: rgb(29 39 51 / 0.2); }
@@ -297,10 +302,10 @@
         content: ''; flex: none; width: 8px; height: 9px; margin-right: -3px; transform: translateY(-4px);
         border-left: 1.5px solid rgb(29 39 51 / 0.3); border-bottom: 1.5px solid rgb(29 39 51 / 0.3);
       }
-      /* A key worth knowing about, set apart in its card behind a slate bar (as a car's paint on the board). */
+      /* A key worth knowing about, set apart in its card behind a bar of the profile colour. */
       .legend .feature {
         display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 7px 10px;
-        background: rgb(255 255 255 / 0.6); border-left: 5px solid rgb(var(--player));
+        background: rgb(255 255 255 / 0.6); border-left: 5px solid rgb(var(--profile));
       }
       .legend .feature > kbd { font-size: 13px; padding: 2px 8px; }
       .legend .feature strong { display: block; font-weight: 500; }
