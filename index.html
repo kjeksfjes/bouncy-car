@@ -214,13 +214,12 @@
       .legend header { display: flex; align-items: center; gap: 6px; }
       .legend header svg { width: 13px; height: 13px; stroke-width: 2.2; }
       .legend h2 { margin: 0; font: 600 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
-      /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
-      .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
-      .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
-      /* The dev card as the pause card: its room inside, and its heading, without an icon. */
-      #dev-legend { padding: 14px 16px 12px; }
-      #dev-legend header svg { display: none; }
-      #dev-legend h2 {
+      /* The heading stands apart from the list: more room than between rows. */
+      .legend header + .actions { margin-top: 10px; }
+      /* The dev and photo mode cards as the pause card: its room inside, and its heading, without an icon. */
+      :is(#dev-legend, #legend) { padding: 14px 16px 12px; }
+      :is(#dev-legend, #legend) header svg { display: none; }
+      :is(#dev-legend, #legend) h2 {
         color: rgb(var(--profile)); font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em;
       }
       /* The dev and pause cards' keys in groups, each under a small heading, in two columns. */
@@ -266,7 +265,7 @@
       :is(#paused, #legend) .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
       :is(#paused, #legend) .now .how kbd { margin: 0 1px 0 0; }
       :is(#paused, #legend) .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
-      #legend .now { margin: 10px 0 12px; }
+      #legend .now { margin: 12px 0 16px; }
       #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
       /*
@@ -294,8 +293,7 @@
        * step it (the volume as a bar of tenths), the chosen one (by the arrow keys, or under the
        * mouse) marked by a bar of the profile colour at its left; how to use them by keys under it.
        */
-      #paused .settings li { margin: 0 -8px; padding: 0 8px; box-shadow: inset 3px 0 0 transparent; }
-      #paused .settings li.chosen { background: rgb(var(--profile) / 0.07); box-shadow: inset 3px 0 0 rgb(var(--profile)); }
+      #paused .settings li { margin: 0 -8px; padding: 0 8px; }
       #paused .choice { display: flex; align-items: center; margin-left: auto; padding-left: 28px; }
       #paused .choice .value { min-width: 62px; text-align: center; cursor: pointer; }
       #paused .choice .step { padding: 0 6px; color: var(--faint); cursor: pointer; font-size: 17px; line-height: 1; }
@@ -308,7 +306,6 @@
       #paused .keys kbd { margin: 0 2px; }
       #paused .keys kbd:first-child { margin-left: 0; }
       #paused .keys .gap { margin-left: 10px; }
-      .legend hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
       /*
        * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
        * mouse move, or either) lined up on the right, so the keys read down a column.
@@ -324,7 +321,17 @@
       .legend .actions li[data-lock], .legend .actions li[data-dev] { margin: 0 -6px; padding: 0 6px; }
       :is(.legend, #paused) .actions li[data-dev].sub { padding-left: 11px; }
       .legend .actions li[data-lock] { color: var(--soft); }
-      .legend .actions li.active { background: rgb(var(--profile) / 0.07); box-shadow: inset 3px 0 0 rgb(var(--profile)); }
+      /*
+       * The chosen setting, a dev setting that's on, photo mode's camera mode: the whole row filled
+       * with the profile colour, its words in white.
+       */
+      :is(.legend .actions li.active, #paused .settings li.chosen) { background: rgb(var(--profile)); color: #fff; }
+      :is(.legend .actions li.active, #paused .settings li.chosen) :is(.how-to, .aside, .or, .step, .step:hover) { color: rgb(255 255 255 / 0.8); }
+      :is(.legend .actions li.active, #paused .settings li.chosen) kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.5); }
+      .legend .actions li.active.sub::before { border-color: rgb(255 255 255 / 0.6); }
+      #paused .settings li.chosen .step:hover { color: #fff; }
+      #paused .settings li.chosen .bar b { background: rgb(255 255 255 / 0.3); }
+      #paused .settings li.chosen .bar b.on { background: #fff; }
       /* A variant of the action above it (another key for more of the same), indented under it behind an elbow. */
       :is(.legend, #paused) .actions .sub { padding-left: 5px; color: var(--soft); }
       :is(.legend, #paused) .actions .sub kbd { color: var(--soft); background: rgb(255 255 255 / 0.5); border-color: rgb(29 39 51 / 0.2); }
@@ -454,24 +461,28 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
           <h2>Photo mode</h2>
         </header>
-        <p class="how">The camera is yours</p>
         <p class="now">
           <span><kbd>Esc</kbd>Leave photo mode</span>
           <span><kbd>Enter</kbd>Play and pause</span>
         </p>
-        <ul class="actions">
-          <li>Orbit round the point<span class="how-to">Drag</span></li>
-          <li>Turn the camera<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Arrows</span></li>
-          <li>Pan<span class="how-to"><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span><span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
-          <li>Forward and back<span class="how-to">Scroll<span class="or">or</span><kbd>↑</kbd><kbd>↓</kbd></span></li>
-          <li>Zoom the lens<span class="how-to"><kbd data-key="shift">⇧</kbd> Scroll</span></li>
-        </ul>
-        <hr />
-        <ul class="actions">
-          <li data-lock="free">Free camera<span class="how-to"><kbd>1</kbd></span></li>
-          <li data-lock="look">Look at the car<span class="how-to"><kbd>2</kbd></span></li>
-          <li data-lock="follow">Follow the car<span class="how-to"><kbd>3</kbd></span></li>
-        </ul>
+        <section>
+          <h3>Move the camera</h3>
+          <ul class="actions">
+            <li>Orbit round the point<span class="how-to">Drag</span></li>
+            <li>Turn<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Arrows</span></li>
+            <li>Pan<span class="how-to"><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span><span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
+            <li>Forward and back<span class="how-to">Scroll<span class="or">or</span><kbd>↑</kbd><kbd>↓</kbd></span></li>
+            <li>Zoom the lens<span class="how-to"><kbd data-key="shift">⇧</kbd> Scroll</span></li>
+          </ul>
+        </section>
+        <section>
+          <h3>Camera mode</h3>
+          <ul class="actions">
+            <li data-lock="free">Free camera<span class="how-to"><kbd>1</kbd></span></li>
+            <li data-lock="look">Look at the car<span class="how-to"><kbd>2</kbd></span></li>
+            <li data-lock="follow">Follow the car<span class="how-to"><kbd>3</kbd></span></li>
+          </ul>
+        </section>
         <footer><kbd>?</kbd> hide controls</footer>
       </div>
       <div id="dev-legend" class="legend" aria-label="Dev shortcuts">
