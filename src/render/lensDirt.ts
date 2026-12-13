@@ -21,7 +21,11 @@ export type LensSpot = 'snow' | 'dirt';
  * (sizes as a share of the screen's height, radius from..to; times in s, from..to):
  * - dirt (soil or turf): round discs, their edge `edge` of their radius soft, flat inside and a
  *   little brighter at the rim, warm (`colour`, in the screen's colours); one per particle that
- *   sticks; fading over the last `fade` s;
+ *   sticks; fading over the last `fade` s. Some of it (`mud.share`) is a lump of mud instead, too
+ *   near the lens to be in focus: a soft, lumpy, dark smudge over the picture (`mud`: radius
+ *   `size`; its edge soft over `edge` of its radius; `opacity` from..to, thinner in places), mud's
+ *   `colour` lit by the picture round it (`light` × how bright it is there, `ambient` always),
+ *   and where it's thin the picture shows through, browned (`tint`); it lasts as dirt does;
  * - snow: a round disc as dirt's, white, with a bright rim, and by chance (`blob`) a soft white
  *   blob under it (its edge soft over `blobEdge`); the blob melts away
  *   over `melt` s. Some discs (up to `watery` of them: none
@@ -79,6 +83,16 @@ export const LENS = {
     fade: 3,
     blow: 0,
   },
+  mud: {
+    share: 0.3,
+    size: [0.09, 0.15],
+    edge: 0.85,
+    opacity: [0.4, 0.7],
+    colour: new THREE.Color(0.16, 0.11, 0.07),
+    ambient: 0.05,
+    light: 0.3,
+    tint: new THREE.Color(0.75, 0.55, 0.38),
+  },
   snow: {
     size: [0.05, 0.08],
     stick: 0.1,
@@ -120,9 +134,10 @@ export const LENS = {
 const DIRT = 0;
 const SNOW = 1;
 const BLOB = 2;
+const MUD = 3;
 
 interface Spot {
-  kind: typeof DIRT | typeof SNOW | typeof BLOB;
+  kind: typeof DIRT | typeof SNOW | typeof BLOB | typeof MUD;
   x: number;
   y: number;
   /** Radius, as a share of the screen's height (its whole height 2, as y runs). */
@@ -333,6 +348,9 @@ const FRAGMENT = /* glsl */ `
       vec3 seen = around();
       tint *= mix(vec3(1.0), seen / max(0.05, dot(seen, vec3(0.3, 0.59, 0.11))), vWet * 0.8);
       c = tint * glow(snowLight) * face * own;
+    } else if (vKind > 2.5) {
+      // Mud adds no light (see REFRACT).
+      discard;
     } else {
       // Snow: a soft white blob, lumpy, brightest in its middle.
       float d = length(vP) + (smudge - 0.5) * 0.35;
@@ -345,13 +363,41 @@ const FRAGMENT = /* glsl */ `
 /**
  * The drops melted from snow, drawn first, over the picture: each a little lens on the glass,
  * showing the picture behind it turned over and magnified (more toward its rim), blurred as the
- * small copy is; it comes in as the snow melts.
+ * small copy is; it comes in as the snow melts. And mud, out of focus: a soft dark smudge.
  */
 const REFRACT = /* glsl */ `
   ${SHARED}
   uniform float lensing;
   uniform float clear;
+  uniform vec3 mudColour;
+  uniform vec3 mudTint;
+  uniform vec2 mudLight;
+  uniform vec2 mudOpacity;
+  uniform float mudEdge;
+
+  // The picture behind this point of the spot, blurred over blur × its radius.
+  vec3 behind(float blur) {
+    vec2 c = vCenter + vec2(vP.x / aspect, vP.y) * vRadius;
+    vec2 b = vec2(1.0 / aspect, 1.0) * vRadius * blur;
+    return (at(c) * 2.0 + at(c + vec2(b.x, 0.0)) + at(c - vec2(b.x, 0.0)) + at(c + vec2(0.0, b.y)) + at(c - vec2(0.0, b.y))) / 6.0;
+  }
+
   void main() {
+    if (vKind > 2.5) {
+      // Lumpy all round, and far softer than any disc.
+      float d = length(vP) + (noise(vP * 1.4) - 0.5) * 0.35;
+      float body = (1.0 - smoothstep(1.0 - mudEdge, 1.0, d)) * catsEye(vP, mudEdge);
+      if (body <= 0.0) discard;
+      // Thicker in places, thinner in others, only broadly: out of focus, it shows no grain.
+      float thick = 0.6 + 0.4 * noise(vP * 2.0 + 11.0);
+      float opacity = mix(mudOpacity.x, mudOpacity.y, hash(vec2(vSeed, 2.3)));
+      vec3 seen = behind(0.5);
+      vec3 mud = mudColour * (mudLight.x + mudLight.y * dot(seen, vec3(0.3, 0.59, 0.11)) * 4.0);
+      // Where it's thin, the light comes through it, browned.
+      vec3 colour = mix(seen * mudTint, mud, smoothstep(0.4, 0.95, thick * body));
+      gl_FragColor = vec4(colour, body * thick * opacity * vStrength);
+      return;
+    }
     if (vKind < 0.5 || vKind > 1.5 || vWet <= 0.0) discard;
     float edge = discEdge();
     vec2 q = dropShape(vP);
@@ -457,6 +503,11 @@ export class LensDirt {
         aspect: { value: 1 },
         lensing: { value: LENS.snow.lensing },
         clear: { value: LENS.snow.clear },
+        mudColour: { value: LENS.mud.colour },
+        mudTint: { value: LENS.mud.tint },
+        mudLight: { value: new THREE.Vector2(LENS.mud.ambient, LENS.mud.light) },
+        mudOpacity: { value: new THREE.Vector2(...LENS.mud.opacity) },
+        mudEdge: { value: LENS.mud.edge },
       },
       transparent: true,
       depthTest: false,
@@ -550,7 +601,7 @@ export class LensDirt {
         s.y -= s.speed * dt;
         s.x += s.drift * (s.speed / s.slide) * dt;
       }
-      const blow = blowing * (s.kind === DIRT ? LENS.dirt.blow : LENS.snow.blow) * dt;
+      const blow = blowing * (s.kind === DIRT || s.kind === MUD ? LENS.dirt.blow : LENS.snow.blow) * dt;
       if (blow > 0) {
         const out = Math.hypot(s.x, s.y) || 1;
         s.x += (s.x / out) * blow;
@@ -636,7 +687,7 @@ export class LensDirt {
       A.radius.setX(i, s.r);
       A.kind.setX(i, s.kind);
       // A blob melts away over its life; the others fade at the end of theirs.
-      const fade = s.kind === DIRT ? LENS.dirt.fade : LENS.snow.fade;
+      const fade = s.kind === DIRT || s.kind === MUD ? LENS.dirt.fade : LENS.snow.fade;
       A.strength.setX(i, s.kind === BLOB ? 1 - s.age / s.life : Math.min(1, (s.life - s.age) / fade));
       A.seed.setX(i, s.seed);
       // The sun behind it, on (or near) its ray through the lens.
@@ -654,9 +705,13 @@ export class LensDirt {
     renderer.autoClear = autoClear;
   }
 
-  /** A particle's spot at (x, y): dirt a round disc; snow a white disc, by chance on a blob. */
+  /** A particle's spot at (x, y): dirt a round disc or a smudge of mud; snow a white disc, by chance on a blob. */
   private splat(kind: LensSpot, x: number, y: number): void {
     const K = LENS[kind];
+    if (kind === 'dirt' && Math.random() < LENS.mud.share) {
+      this.add(MUD, x, y, lerpIn(LENS.mud.size), lerpIn(K.life));
+      return;
+    }
     if (kind === 'snow' && Math.random() < LENS.snow.blob) this.add(BLOB, x, y, lerpIn(LENS.snow.blobSize), lerpIn(LENS.snow.melt));
     const at = this.add(kind === 'dirt' ? DIRT : SNOW, x, y, lerpIn(K.size), lerpIn(K.life));
     // Some snow melts to water, and stays a while longer.
