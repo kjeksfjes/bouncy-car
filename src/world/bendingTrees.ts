@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
 import type { Car } from '../vehicle/car';
 import type { PropScatter } from './props';
-import { isYoung, TREE_CELL, treeKey, YOUNG, type Tree, type TreeLayout } from './trees';
+import { isYoung, TREE_CELL, treeKey, YOUNG, type Species, type Tree, type TreeLayout } from './trees';
 import type { TreeSway } from './treeSway';
 
 /**
@@ -11,7 +11,7 @@ import type { TreeSway } from './treeSway';
  * nothing breaks them.
  *
  * A young tree (see isYoung) has no trunk to hit (see PropScatter.populate). A grown one up to
- * scale `give.at` stands till a car closes on it at its giving speed or faster: `give.speed` m/s at
+ * scale `give.at` (by species: only smaller spruces give) stands till a car closes on it at its giving speed or faster: `give.speed` m/s at
  * `at`, as ((scale − YOUNG.upTo) / (at − upTo))^`give.power`, so from nothing just past the young
  * ones, harder and harder, to a very hard hit for the biggest that give; a bigger one never gives.
  * Then it gives way as a dead tree snaps (see
@@ -31,7 +31,7 @@ import type { TreeSway } from './treeSway';
  * as the car closes on it at up to `closing` m/s: a fast hit has to bend it all at once. Feel values.
  */
 const BEND = {
-  give: { speed: 35, at: 0.9, power: 2, hold: 0.5, clear: 0.3 },
+  give: { speed: 35, at: { spruce: 0.8, pine: 0.9, broadleaf: 0.9 } as Record<Species, number>, power: 2, hold: 0.5, clear: 0.3 },
   lift: 0.12,
   force: 20_000,
   forceAt: 0.8,
@@ -292,6 +292,7 @@ export class BendingTrees {
 /** How fast a car must close on grown tree `t` for it to give way (m/s; see BEND.give): Infinity, never. */
 function givingSpeed(t: Tree): number {
   const G = BEND.give;
-  if (t.scale > G.at) return Infinity;
-  return G.speed * (Math.max(0, t.scale - YOUNG.upTo) / (G.at - YOUNG.upTo)) ** G.power;
+  const at = G.at[t.species as Species];
+  if (t.scale > at) return Infinity;
+  return G.speed * (Math.max(0, t.scale - YOUNG.upTo) / (at - YOUNG.upTo)) ** G.power;
 }
