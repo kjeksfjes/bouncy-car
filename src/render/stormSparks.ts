@@ -15,10 +15,11 @@ import { Sparks } from './sparks';
  * - A group is `group` sparks (min..max, a single one the likeliest, the most the rarest), loosely
  *   bunched: each up to `spread` m (min..max, picked per group) from the group's middle, half that
  *   up and down.
- * - The group's middle is meant to pass `ahead` m in front of the camera (min..max), up to `aside`
- *   m to either side and `up` m over the ground (min..max); the sparks appear upwind of that, as far
- *   as the wind carries them in `lead` s (min..max), fading in over `fadeIn` s, and each glows
- *   `life` s (min..max).
+ * - The group's middle is meant to pass `up` m over the ground (min..max, any height, though low
+ *   ones come oftener: about half pass under `half` m), up to `aside` m to either side and `ahead`
+ *   m in front of the camera (min..max), further by `climb` m per m up, so the high ones are still
+ *   in view up there; the sparks appear upwind of that, as far as the wind carries them in `lead`
+ *   s (min..max), fading in over `fadeIn` s, and each glows `life` s (min..max).
  * - Ridden on the wind as the bolt's sparks are (`drag`, `swirl`, `flutter`, `flutterRate`, `rise`:
  *   see SparkAir), cooling through `heat`, flickering by `flicker`, `scale` × as wide as a scrape's
  *   sparks, seen through the haze as if `seeThrough` × as far.
@@ -32,7 +33,9 @@ const STRAY = {
   most: 8,
   ahead: [6, 35] as const,
   aside: 14,
-  up: [0.8, 7] as const,
+  up: [0.8, 25] as const,
+  half: 7,
+  climb: 1,
   lead: [1.5, 3] as const,
   fadeIn: 0.6,
   life: [4, 7] as const,
@@ -62,6 +65,16 @@ function groupSize(): number {
   const [lo, hi] = STRAY.group;
   const r = Math.random();
   return lo + Math.floor(r * r * (hi - lo + 1));
+}
+
+/**
+ * How high a group passes (m over the ground): anywhere in `up`, half of them under `half` (see
+ * STRAY): r^k of the way up, where 0.5^k is `half`'s share of the way.
+ */
+function height(): number {
+  const [lo, hi] = STRAY.up;
+  const k = Math.log((STRAY.half - lo) / (hi - lo)) / Math.log(0.5);
+  return lo + (hi - lo) * Math.random() ** k;
 }
 
 const _ahead = new THREE.Vector3();
@@ -115,12 +128,13 @@ export class StormSparks {
     if (_ahead.lengthSq() < 1e-6) _ahead.set(0, 0, -1);
     _ahead.normalize();
     const aside = (Math.random() * 2 - 1) * S.aside;
-    _middle.copy(camera.position).addScaledVector(_ahead, between(S.ahead));
+    const up = height();
+    _middle.copy(camera.position).addScaledVector(_ahead, between(S.ahead) + S.climb * up);
     _middle.x += -_ahead.z * aside;
     _middle.z += _ahead.x * aside;
     _middle.addScaledVector(smokeWind, -between(S.lead));
     const ground = this.field.quickHeight(_middle.x, _middle.z);
-    _middle.y = ground + between(S.up);
+    _middle.y = ground + up;
     const spread = between(S.spread);
     for (let i = 0; i < count; i++) {
       _at.set(Math.random() * 2 - 1, (Math.random() * 2 - 1) * 0.5, Math.random() * 2 - 1).multiplyScalar(spread).add(_middle);
