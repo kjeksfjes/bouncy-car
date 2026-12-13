@@ -14,7 +14,7 @@
         --bad: #d9443b;
         /* The player's row on the position board. */
         --player: 69 89 122;
-        /* The panels' light glass (controls cards, pause card, position board, new-car prompt): near opaque and neutral, the scene only blurred through. */
+        /* The panels' light glass (controls cards, pause card, new-car prompt): near opaque and neutral, the scene only blurred through. */
         --glass: rgb(255 255 255 / 0.85);
         --glass-blur: blur(12px);
       }
@@ -115,20 +115,11 @@
       #toast.visible { opacity: 1; transform: translate(-50%, 0); }
       /*
        * The race order (see PositionBoard): the furthest down the mountain first, the player's row
-       * slate. A panel of the controls cards' glass, its heading inside; its rows (its
-       * content box) in the dashboard's column, the glass reaching out round them.
+       * slate. No panel and no heading: each row a light strip of its own on the scene.
        */
-      #positions {
-        position: absolute; top: 22px; right: 24px; width: 200px; padding: 10px 10px 10px;
-        background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
-        color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif;
-      }
-      #positions h2 {
-        margin: 0 0 8px;
-        font: 600 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
-      }
-      #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
-      #positions li { display: flex; align-items: center; height: 27px; padding-left: 9px; white-space: nowrap; overflow: hidden; }
+      #positions { position: absolute; top: 32px; right: 34px; width: 200px; color: var(--ink); font: 400 16px/1 'Barlow Semi Condensed', system-ui, sans-serif; }
+      #positions ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+      #positions li { display: flex; align-items: center; height: 27px; padding-left: 9px; background: rgb(255 255 255 / 0.45); white-space: nowrap; overflow: hidden; }
       #positions li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       /* In a race: a finish time, or (in the results) the distance to go, at the row's end. */
       #positions li > small { margin-left: auto; padding: 0 8px 0 6px; font-size: 15px; font-variant-numeric: tabular-nums; }

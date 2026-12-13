@@ -36,7 +36,7 @@ const BOARD_MOTION = {
   fadeIn: 200,
 };
 
-/** A row on the board, its place number, its driver's level (dev), and its note (a finish time, or the distance to go). */
+/** A row on the board, its place number, its driver's level (dev), and its note (a finish time, or how far it has to go). */
 interface Row {
   li: HTMLLIElement;
   place: HTMLElement;
@@ -52,13 +52,12 @@ export function levelName({ bold, precise }: { bold: number; precise: number }):
 /**
  * The race order, top right: every car about now (the AI cars come and go), the furthest down
  * the mountain first, the player's row picked out. Rows slide to their new places as cars pass.
- * In a race (see Race) its heading says how far the player has to go and each car that has
- * finished shows its time; once the player has finished it's the results: the times, and how far
- * the rest have to go.
+ * In a race (see Race) the player's row says how far it has to go and each car that has finished
+ * shows its time; once the player has finished it's the results: the times, and how far the rest
+ * have to go.
  */
 export class PositionBoard {
   private readonly box = document.createElement('div');
-  private readonly title = document.createElement('h2');
   private readonly list = document.createElement('ol');
   /** The rows by car name (the names are unique). */
   private readonly rows = new Map<string, Row>();
@@ -67,8 +66,7 @@ export class PositionBoard {
 
   constructor(hud: HTMLElement) {
     this.box.id = 'positions';
-    this.title.textContent = 'Position';
-    this.box.append(this.title, this.list);
+    this.box.append(this.list);
     hud.append(this.box);
   }
 
@@ -76,14 +74,14 @@ export class PositionBoard {
     const racers = raceOrder(unordered, race);
     const player = racers.find((r) => r.player);
     const done = !!race && !!player && race.finishTime(player.name) !== null;
-    setText(this.title, !race ? 'Position' : done ? 'Results' : player ? `Position · ${toGo(Math.max(0, race.finish - player.down))} to go` : 'Position');
     this.box.classList.toggle('results', done);
     this.box.classList.toggle('levels', racers.some((r) => r.level));
     this.order(racers);
     for (const r of racers) {
       const row = this.rows.get(r.name)!;
       const time = race?.finishTime(r.name) ?? null;
-      setText(row.note, time !== null ? clock(time) : done ? toGo(Math.max(0, race.finish - r.down)) : '');
+      const toGoShown = race && (done || r.player);
+      setText(row.note, time !== null ? clock(time) : toGoShown ? toGo(Math.max(0, race.finish - r.down)) : '');
       setText(row.level, r.level ?? '');
     }
   }
