@@ -820,8 +820,8 @@ export class Game {
       camera.update(dt, this.car.model.root, this.car.velocity, false, this.timeScale);
     }
     this.view.update(this.stage.camera, this.stage.viewDistance);
-    // Photo mode's and the map's cameras are other cameras: the lens's dirt waits for its own.
-    this.lensDirt.visible = !this.photoMode && !this.mapView && this.settings.lensDirt;
+    // The map's camera is no camera on the scene: no lens.
+    this.lensDirt.visible = !this.mapView && this.settings.lensDirt;
     this.lensDirt.downhill = this.field.biome.distance(pos.z);
     this.lensDirt.update(gt);
     this.debris.update(gt, pos, this.view, alpha);
@@ -1188,10 +1188,13 @@ export class Game {
     this.photoMode = on;
     this.hud.setPhotoMode(on);
     this.pointer.orbitsCursor = on;
+    // Photo mode's camera is another camera, with a lens of its own; the one left keeps its dirt.
     if (!on) {
       this.photo.end();
+      this.lensDirt.bringBack();
       return;
     }
+    this.lensDirt.putAway();
     this.photo.begin();
     this.hud.setPhotoLock(this.photo.lock);
   }

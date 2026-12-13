@@ -399,6 +399,8 @@ export class LensDirt {
   /** How far down the biome progression the car is (m, see Biome.distance): snow melts on the lens only toward the thaw (see LENS.snow.melting). */
   downhill = 0;
   private readonly spots: Spot[] = [];
+  /** The spots of the camera put away while another is in use (see putAway). */
+  private away: Spot[] = [];
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly geometry = new THREE.InstancedBufferGeometry();
@@ -498,13 +500,31 @@ export class LensDirt {
   /** A clean lens. */
   clear(): void {
     this.spots.length = 0;
+    this.away = [];
+  }
+
+  /**
+   * Another camera takes over for a while (photo mode's): this one's spots are put away, as they
+   * are, and the other starts with a clean lens of its own.
+   */
+  putAway(): void {
+    this.away = this.spots.splice(0);
+    this.seen = false;
+  }
+
+  /** Back to the camera put away (see putAway): its spots again, the other's gone. */
+  bringBack(): void {
+    this.spots.splice(0, this.spots.length, ...this.away);
+    this.away = [];
+    this.seen = false;
   }
 
   /** Each frame (game time): spots fade and blow off; a camera that jumped (another one) starts clean. */
   update(dt: number): void {
     const eye = this.view.position;
     if (this.seen && eye.distanceTo(this.lastEye) > LENS.cut) {
-      this.clear();
+      // This camera's lens only: one put away keeps its spots.
+      this.spots.length = 0;
       this.seen = false;
     }
     if (this.seen && dt > 0) this.moving.copy(eye).sub(this.lastEye).divideScalar(dt);
