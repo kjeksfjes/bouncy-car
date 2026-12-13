@@ -272,7 +272,7 @@ export class Hud {
       topKmh: car.cfg.engine.maxSpeed * 3.6,
       integrity: car.integrity,
       level: pct > 60 ? 'ok' : pct > 25 ? 'warn' : 'bad',
-      handbrake: car.lastInput.handbrake || !!car.lastInput.parkingBrake,
+      handbrake: car.lastInput.handbrake,
       engineDead: !car.engineAlive,
       wheelsLost: car.wheelsLost,
     });

@@ -43,9 +43,7 @@ export interface CarInput {
   steer: number;
   /** Locks the rear wheels (held: for sliding the tail round). */
   handbrake: boolean;
-  /** Locks all four wheels (set: stops the car and keeps it parked). */
-  parkingBrake?: boolean;
-  /** Brake only, never back up: held on from braking, it stops the car and holds it (the player's keys, see Input.car). */
+  /** Brake only, never back up: it stops the car and holds it (a lined-up car waiting, see HOLD_STILL in game). */
   holdStill?: boolean;
   /**
    * In the air: turn the car's up toward this (world, any length) instead of levelling it to its
@@ -635,7 +633,7 @@ export class Car {
       const vLat = _vel.dot(_rg);
       const stopLong = (Math.abs(vLong) * mEff) / dt; // force that would stop rolling this step
 
-      const handbrake = (input.handbrake && !wheel.front) || !!input.parkingBrake;
+      const handbrake = input.handbrake && !wheel.front;
       let fLat: number;
       let fLong: number;
       let maxF = Ti.mu * surfaceGrip * load;

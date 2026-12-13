@@ -971,7 +971,7 @@ export class Juice implements CarEvents {
 
   private tyreSpray(dt: number, car: Car): void {
     const speed = Math.abs(car.forwardSpeed);
-    const boost = car.lastInput.handbrake || car.lastInput.parkingBrake ? 1.5 : 1;
+    const boost = car.lastInput.handbrake ? 1.5 : 1;
     _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     for (const tyre of car.tyres) {
       if (!tyre.attached || !tyre.grounded) continue;

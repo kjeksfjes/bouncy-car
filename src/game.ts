@@ -758,7 +758,7 @@ export class Game {
     // In dev mode the autopilot is for testing how the AI drives: it races (no cairn hunting), as
     // the lined-up cars do.
     this.ai.racing = this.devMode;
-    const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car(this.car.forwardSpeed);
+    const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car();
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) {
       this.traffic.go();
