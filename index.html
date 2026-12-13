@@ -209,6 +209,13 @@
         color: rgb(var(--profile)); font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em;
       }
       :is(#play-legend, #dev-legend) header + .actions { margin-top: 12px; }
+      /* The dev card's shortcuts in groups, each under a small heading, in two columns. */
+      #dev-legend .groups { display: grid; grid-template-columns: auto auto; gap: 0 32px; margin-top: 12px; }
+      #dev-legend section + section { margin-top: 14px; }
+      #dev-legend h3 {
+        margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--soft);
+        font: 600 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+      }
       .legend kbd, #paused kbd, #prompt kbd {
         display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
         font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
@@ -444,34 +451,63 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg>
           <h2>Dev</h2>
         </header>
-        <ul class="actions">
-          <li data-dev="inspect">Next terrain inspection view<span class="how-to"><kbd>I</kbd></span></li>
-          <li class="sub">The one before<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>I</kbd></span></li>
-          <li data-dev="mapView">Map view from above<span class="how-to"><kbd>V</kbd></span><span class="aside">drag pans, scroll zooms</span></li>
-          <li class="sub" data-dev="mapOverlay">2D map, 4 km across<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>V</kbd></span></li>
-          <li>Rook flock ahead, to drive into<span class="how-to"><kbd>G</kbd></span></li>
-          <li class="sub">Startled now<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>G</kbd></span></li>
-          <li data-dev="enginesOff">Engine sound off and on<span class="how-to"><kbd>E</kbd></span></li>
-          <li class="sub" data-dev="eagerHonks">AI cars always honk and answer<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>E</kbd></span></li>
-          <li>Blast the car over<span class="how-to"><kbd>F</kbd></span></li>
-          <li class="sub">Drop it on its nose from 15 m<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>F</kbd></span></li>
-          <li>Go to a distance and across<span class="how-to"><kbd>J</kbd></span></li>
-          <li>Splash the camera's lens<span class="how-to"><kbd>4</kbd></span><span class="aside">snow and dirt</span></li>
-          <li data-dev="colliders">Physics colliders near the car<span class="how-to"><kbd>0</kbd></span></li>
-          <li data-dev="grid">AI cars line up beside you, at every start<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>N</kbd></span><span class="aside">all wait for your throttle</span></li>
-          <li>Save what the AI cars did lately<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>S</kbd></span><span class="aside">last 30 s, to ai-logs/</span></li>
-          <li>Desert look: new or previous<span class="how-to"><kbd>K</kbd></span></li>
-          <li>Desert descents: steep, gentle or mixed<span class="how-to"><kbd>O</kbd></span><span class="aside">starts over</span></li>
-          <li>Sand grains: fine or coarse<span class="how-to"><kbd>Y</kbd></span></li>
-          <li>Lights: smash, then pop out (by chance)<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>L</kbd></span></li>
-          <li>Cover the car in dust<span class="how-to"><kbd>U</kbd></span></li>
-          <li class="sub">Wipe it off<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>U</kbd></span></li>
-          <li>Sandstorm: start or end<span class="how-to"><kbd>X</kbd></span></li>
-          <li class="sub">Lightning strike ahead<span class="how-to"><kbd>Z</kbd></span><span class="aside">inside it; else in its wall</span></li>
-          <li class="sub">Lightning near miss<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>Z</kbd></span><span class="aside">right by the car</span></li>
-          <li class="sub">Lightning strike whose sparks blow to you<span class="how-to"><kbd>&lt;</kbd></span><span class="aside">upwind, well off</span></li>
-          <li>Dust devil ahead<span class="how-to"><kbd>Q</kbd></span></li>
-        </ul>
+        <div class="groups">
+          <div>
+            <section>
+              <h3>View</h3>
+              <ul class="actions">
+                <li data-dev="inspect">Next terrain inspection view<span class="how-to"><kbd>I</kbd></span></li>
+                <li class="sub">The one before<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>I</kbd></span></li>
+                <li data-dev="mapView">Map view from above<span class="how-to"><kbd>V</kbd></span><span class="aside">drag pans, scroll zooms</span></li>
+                <li class="sub" data-dev="mapOverlay">2D map, 4 km across<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>V</kbd></span></li>
+                <li data-dev="colliders">Physics colliders near the car<span class="how-to"><kbd>0</kbd></span></li>
+                <li>Go to a distance and across<span class="how-to"><kbd>J</kbd></span></li>
+              </ul>
+            </section>
+            <section>
+              <h3>Car</h3>
+              <ul class="actions">
+                <li data-dev="enginesOff">Engine sound off and on<span class="how-to"><kbd>E</kbd></span></li>
+                <li>Blast the car over<span class="how-to"><kbd>F</kbd></span></li>
+                <li class="sub">Drop it on its nose from 15 m<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>F</kbd></span></li>
+                <li>Lights: smash, then pop out (by chance)<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>L</kbd></span></li>
+                <li>Cover the car in dust<span class="how-to"><kbd>U</kbd></span></li>
+                <li class="sub">Wipe it off<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>U</kbd></span></li>
+                <li>Splash the camera's lens<span class="how-to"><kbd>4</kbd></span><span class="aside">snow and dirt</span></li>
+              </ul>
+            </section>
+          </div>
+          <div>
+            <section>
+              <h3>Desert</h3>
+              <ul class="actions">
+                <li>Look: new or previous<span class="how-to"><kbd>K</kbd></span></li>
+                <li>Descents: steep, gentle or mixed<span class="how-to"><kbd>O</kbd></span><span class="aside">starts over</span></li>
+                <li>Sand grains: fine or coarse<span class="how-to"><kbd>Y</kbd></span></li>
+              </ul>
+            </section>
+            <section>
+              <h3>Weather and wildlife</h3>
+              <ul class="actions">
+                <li>Sandstorm: start or end<span class="how-to"><kbd>X</kbd></span></li>
+                <li class="sub">Lightning strike ahead<span class="how-to"><kbd>Z</kbd></span><span class="aside">inside it; else in its wall</span></li>
+                <li class="sub">Lightning near miss<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>Z</kbd></span><span class="aside">right by the car</span></li>
+                <li class="sub">Lightning strike whose sparks blow to you<span class="how-to"><kbd>&lt;</kbd></span><span class="aside">upwind, well off</span></li>
+                <li>Dust devil ahead<span class="how-to"><kbd>Q</kbd></span></li>
+                <li>Rook flock ahead, to drive into<span class="how-to"><kbd>G</kbd></span></li>
+                <li class="sub">Startled now<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>G</kbd></span></li>
+              </ul>
+            </section>
+            <section>
+              <h3>AI cars</h3>
+              <ul class="actions">
+                <li data-dev="grid">Line up beside you, at every start<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>N</kbd></span><span class="aside">all wait for your throttle</span></li>
+                <li data-dev="eagerHonks">Always honk and answer<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>E</kbd></span></li>
+                <li>Save what they did lately<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>S</kbd></span><span class="aside">last 30 s, to ai-logs/</span></li>
+              </ul>
+            </section>
+          </div>
+        </div>
         <footer><kbd>?</kbd> hide controls · type <kbd>dev</kbd> to leave</footer>
       </div>
       <form id="goto" class="legend" aria-label="Go to" hidden>
