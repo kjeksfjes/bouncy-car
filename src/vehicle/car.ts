@@ -237,13 +237,14 @@ const CRUSH_AFTER_HINGE = 15;
 
 export class Car {
   /**
-   * Wheels that spin past their grip (see tire.spinInertia) and a rear-biased, harder-pushing
-   * launch (see wheels.rearShare, wheels.launch), for every car, with what a spinning wheel does
-   * to its surroundings (spray, squeal, torn turf: they follow TyreState.spin) and the rubber the
-   * tyres leave on rock (see JUICE.rubber). Dev: off (Shift+T), the push is split evenly between
-   * the driven wheels and they always grip, and the tyres leave no rubber, to compare.
+   * Traction control, for every car: a driven wheel gets no more push than its grip has room for
+   * beside what it holds sideways, so it never spins (as a car's traction control cuts the power to
+   * a spinning wheel). Off (as it starts), push past the grip spins the wheel up (see
+   * tire.spinInertia), and what a spinning wheel does to its surroundings (spray, squeal, torn
+   * turf, rubber on rock) follows TyreState.spin. Either way the same car: the same split of the
+   * push and the same launch (see wheels.rearShare, wheels.launch). Dev: on and off with Shift+T.
    */
-  static wheelspin = true;
+  static tractionControl = false;
 
   readonly body: RAPIER.RigidBody;
   readonly model: CarModel;
@@ -534,11 +535,9 @@ export class Car {
     const W = cfg.wheels;
     const drivenFront = this.wheels.filter((w) => w.attached && w.driven && w.front).length;
     const drivenRear = this.wheels.filter((w) => w.attached && w.driven && !w.front).length;
-    const spins = Car.wheelspin;
     const underway = THREE.MathUtils.smoothstep(Math.abs(forwardSpeed), 0, W.launch.until);
-    const rearShare =
-      drivenFront === 0 ? 1 : drivenRear === 0 ? 0 : spins ? THREE.MathUtils.lerp(W.launch.rearShare, W.rearShare, underway) : drivenRear / (drivenFront + drivenRear);
-    const launchPush = spins ? THREE.MathUtils.lerp(W.launch.push, 1, underway) : 1;
+    const rearShare = drivenFront === 0 ? 1 : drivenRear === 0 ? 0 : THREE.MathUtils.lerp(W.launch.rearShare, W.rearShare, underway);
+    const launchPush = THREE.MathUtils.lerp(W.launch.push, 1, underway);
     const shareOf = (w: Wheel) => (!w.driven ? 0 : w.front ? (1 - rearShare) / drivenFront : rearShare / drivenRear);
 
     const Su = cfg.suspension;
@@ -656,9 +655,10 @@ export class Car {
         const push = shareOf(wheel) * launchPush * driveAt(vLong + wheel.spin);
         // Push it can't put down spins the wheel up (or, spinning, on), the tyre's pull back on it slowing it.
         const spinUp = (radius * radius * dt) / Ti.spinInertia;
-        if (!spins) {
-          // Dev: it puts all of it down, as far as its grip goes (see the friction circle below).
-          fLong = push;
+        if (Car.tractionControl) {
+          // Traction control: as much push as its grip has room for beside what it holds sideways, the rest cut.
+          const room = Math.sqrt(Math.max(0, maxF * maxF - fLat * fLat));
+          fLong = THREE.MathUtils.clamp(push, -room, room);
           wheel.spin = 0;
         } else if (wheel.spin === 0) {
           // Rolling: it puts down as much push as its grip has room for beside what it holds sideways.

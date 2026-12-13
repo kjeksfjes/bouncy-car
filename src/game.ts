@@ -468,12 +468,12 @@ export class Game {
     const dt = Math.min(0.1, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
-    // Dev: Shift+T switches the wheelspin off and on (see Car.wheelspin), to compare.
+    // Dev: Shift+T switches traction control on and off (see Car.tractionControl), to compare.
     if (this.devMode && this.input.consume('shift:KeyT')) {
       this.input.consume('KeyT');
-      Car.wheelspin = !Car.wheelspin;
-      this.keepDev({ noWheelspin: !Car.wheelspin });
-      this.hud.toast(Car.wheelspin ? 'WHEELSPIN ON' : 'WHEELSPIN OFF');
+      Car.tractionControl = !Car.tractionControl;
+      this.keepDev({ tractionControl: Car.tractionControl });
+      this.hud.toast(Car.tractionControl ? 'TRACTION CONTROL ON' : 'TRACTION CONTROL OFF');
     }
     if (this.input.consume('KeyT')) {
       this.slowMotion = !this.slowMotion;
@@ -1171,7 +1171,7 @@ export class Game {
     this.hud.setInspect(null);
     this.audio.setEnginesOff(false);
     this.audio.setEagerHonks(false);
-    Car.wheelspin = true;
+    Car.tractionControl = false;
     if (this.devKept.colliders) this.colliderView.toggle();
     this.keepDev(DEV_DEFAULTS);
   }
@@ -1185,8 +1185,8 @@ export class Game {
 
   /** Dev: lights up the dev card's rows for what's on now. */
   private markDevCard(): void {
-    const { enginesOff, eagerHonks, colliders, grid, noWheelspin } = this.devKept;
-    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, noWheelspin, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+    const { enginesOff, eagerHonks, colliders, grid, tractionControl } = this.devKept;
+    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, tractionControl, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
   }
 
   /** Dev: the settings as they were left last time (see DEV_STORE). */
@@ -1194,7 +1194,7 @@ export class Game {
     const kept = this.devKept;
     this.audio.setEnginesOff(kept.enginesOff);
     this.audio.setEagerHonks(kept.eagerHonks);
-    Car.wheelspin = !kept.noWheelspin;
+    Car.tractionControl = kept.tractionControl;
     if (kept.colliders) this.colliderView.toggle();
     this.inspectMode = kept.inspect;
     this.terrain.inspect = kept.inspect;
@@ -1446,7 +1446,7 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 /**
  * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
  * honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
- * cars lined up beside you (Shift+N) and the wheelspin off (Shift+T). Kept in the browser
+ * cars lined up beside you (Shift+N) and traction control (Shift+T). Kept in the browser
  * under DEV_STORE, so a reload in dev mode comes back with them; leaving dev mode clears them.
  */
 interface DevSettings {
@@ -1455,9 +1455,9 @@ interface DevSettings {
   colliders: boolean;
   inspect: InspectMode | null;
   grid: boolean;
-  noWheelspin: boolean;
+  tractionControl: boolean;
 }
-const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false, noWheelspin: false };
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false, tractionControl: false };
 
 /** What a lined-up car does while it waits for the player's throttle. */
 const HOLD_STILL: CarInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, holdStill: true };

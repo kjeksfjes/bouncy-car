@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
-import { Car, type CarEvents, type ContactSurface, type Grind, type GroundTouch } from '../vehicle/car';
+import type { Car, CarEvents, ContactSurface, Grind, GroundTouch } from '../vehicle/car';
 import { SNOW_KINDS, type SnowKind, type SnowPack } from '../world/biome';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
@@ -1024,10 +1024,10 @@ export class Juice implements CarEvents {
       held.angle += (angle - held.angle) * hold;
       const skid = !rolling ? 0 : tyre.locked ? Math.hypot(car.forwardSpeed, tyre.slip) : Math.abs(tyre.spin);
       held.skid += (skid - held.skid) * hold;
-      // Rubber on rock, as dark as it skids, spins or slides (with the wheelspin: see Car.wheelspin).
+      // Rubber on rock, as dark as it skids, spins or slides.
       const R = J.rubber;
       const rubber =
-        Car.wheelspin && rolling && this.isHard(tyre.contact)
+        rolling && this.isHard(tyre.contact)
           ? Math.max(
               THREE.MathUtils.smoothstep(held.skid, R.skid[0], R.skid[1]),
               Math.min(THREE.MathUtils.smoothstep(held.slip, R.slip[0], R.slip[1]), THREE.MathUtils.smoothstep(held.angle, R.angle[0], R.angle[1])),
