@@ -80,6 +80,8 @@ interface Fixture extends LightFixtureDef {
    */
   endsRest: [THREE.Vector3, THREE.Vector3];
   endsNow: [THREE.Vector3, THREE.Vector3];
+  /** The ends in the lamp's own space (from its origin, unturned): kept out of the body while dangling. */
+  endsOwn: [THREE.Vector3, THREE.Vector3];
   socketRest: THREE.Vector3;
   /** Dent displacement picked up by the mount (car-local), on top of the crush. */
   dent: THREE.Vector3;
@@ -277,6 +279,9 @@ const _seg = new THREE.Line3();
 const _v = new THREE.Vector3();
 const _d = new THREE.Vector3();
 const _box = new THREE.Box3();
+const _turnLocal = new THREE.Quaternion();
+const _end = new THREE.Vector3();
+const _endWas = new THREE.Vector3();
 
 /**
  * Head-, tail- and marker lights as rigid fixtures that ride on the (crushed, dented)
@@ -314,6 +319,7 @@ export class CarLights {
         mountRest: def.group.position.clone(),
         endsRest,
         endsNow: [endsRest[0].clone(), endsRest[1].clone()],
+        endsOwn: endsRest.map((e) => e.clone().sub(def.group.position).applyQuaternion(def.group.quaternion.clone().invert())) as [THREE.Vector3, THREE.Vector3],
         // Without a socket patch the wire is tied at the mount: the centre of the body's opening.
         socketRest: (def.socket ?? def.group).position.clone(),
         dent: new THREE.Vector3(),
@@ -770,7 +776,17 @@ export class CarLights {
   /** Keeps a dangling fixture out of its own car's body and above the snow (it has no collider). */
   private keepOutside(f: Fixture): void {
     const local = this.root.worldToLocal(_local.copy(f.pos));
-    this.outline.pushOut(local, f.radius, f.socketNow, this.tuning.wireLength);
+    const reach = this.tuning.wireLength;
+    this.outline.pushOut(local, f.radius, f.socketNow, reach);
+    // A long lamp (a taillight bar) tilted on its wire would poke its ends in: each end pushed out
+    // takes the lamp with it. As it hangs turned at the last update, which is close enough.
+    _turnLocal.copy(this.root.quaternion).invert().multiply(f.group.quaternion);
+    for (const end of f.endsOwn) {
+      _end.copy(end).applyQuaternion(_turnLocal).add(local);
+      _endWas.copy(_end);
+      this.outline.pushOut(_end, f.radius, f.socketNow, reach + end.length());
+      local.add(_end.sub(_endWas));
+    }
     this.root.localToWorld(f.pos.copy(local));
     const ground = this.field.height(f.pos.x, f.pos.z) + f.radius;
     if (f.pos.y < ground) f.pos.y = ground;
