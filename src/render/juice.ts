@@ -535,6 +535,11 @@ const STORM_DIM = 0.3;
  * m/s, faster as it ages (`swell`); living `life` s, at `alpha` for `hold` of it, then thinning
  * away. Coloured as the cars' plume (the sand's dust there, each puff `shade` of it: paler, lit
  * dust in the air; lit as the ground there is, dimmed in the storm's light). Feel values.
+ *
+ * Fewer of them while those in view already cover more than `budget[0]` screens, none past
+ * `budget[1]` (see Particles.screensCovered): with tall dunes all round in a thick storm they pile up some 150
+ * screens deep, every layer blended in at a cost to the frame rate, where past a few dozen soft
+ * layers more show no difference (measured at x 3, z −11128 with a storm all round, 13.12.2026).
  */
 const CREST_PLUMES = {
   rate: 220,
@@ -554,6 +559,7 @@ const CREST_PLUMES = {
   hold: 0.25,
   shade: [1.15, 1.35] as const,
   from: [0.03, 0.18] as const,
+  budget: [20, 30] as const,
 };
 const _crest = { x: 0, z: 0 };
 /** The crest plumes' emitter key (see Juice.take). */
@@ -645,7 +651,7 @@ export class Juice implements CarEvents {
     scene: THREE.Scene,
     private readonly field: TerrainField,
     private readonly orbit: OrbitCamera,
-    private readonly camera: THREE.Camera,
+    private readonly camera: THREE.PerspectiveCamera,
     private readonly isPlayer: (car: Car) => boolean,
     /** The drawn ground's height at (x, z) (see Terrain.surfaceHeight), for laying scars on it. */
     surfaceHeight: (x: number, z: number) => number,
@@ -1465,7 +1471,8 @@ export class Juice implements CarEvents {
     const strength = THREE.MathUtils.smoothstep(this.sandstorm, C.from[0], C.from[1]);
     this.crestWind.copy(this.stormWind).multiplyScalar(this.sandstorm * C.speedUp);
     if (strength <= 0) return;
-    const n = this.take(CREST_KEY, C.rate * strength * dt);
+    const room = 1 - THREE.MathUtils.smoothstep(this.crestSand.screensCovered(this.camera), C.budget[0], C.budget[1]);
+    const n = this.take(CREST_KEY, C.rate * strength * room * dt);
     const eye = this.camera.position;
     const dunes = this.field.dunes;
     for (let i = 0; i < n; i++) {

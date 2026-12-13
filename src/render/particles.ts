@@ -391,6 +391,34 @@ export class Particles {
   }
 
   /**
+   * How many screens' worth of them `camera` sees: each one's square on screen (`size` across,
+   * clipped to the screen) as a share of the screen, summed. What they cost to draw grows with it,
+   * as every pixel of every one is blended in, seen through or not. As of the camera's last render.
+   */
+  screensCovered(camera: THREE.PerspectiveCamera): number {
+    const m = camera.matrixWorldInverse.elements;
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    let screens = 0;
+    for (let i = 0; i < this.count; i++) {
+      const x = this.position[i * 3];
+      const y = this.position[i * 3 + 1];
+      const z = this.position[i * 3 + 2];
+      // In the camera's view: across, up, and how far ahead.
+      const depth = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+      if (depth <= 0.05) continue;
+      const across = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const up = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const halfUp = tan * depth;
+      const halfAcross = halfUp * camera.aspect;
+      const r = this.size[i] / 2;
+      const w = Math.min(across + r, halfAcross) - Math.max(across - r, -halfAcross);
+      const h = Math.min(up + r, halfUp) - Math.max(up - r, -halfUp);
+      if (w > 0 && h > 0) screens += (w * h) / (4 * halfAcross * halfUp);
+    }
+    return screens;
+  }
+
+  /**
    * @param halfHeight half the drawing-buffer height in pixels (for point sizing)
    * @param clear how clear of solid things a particle at (x, y, z), `radius` m round, is: 0 (into
    *   one) .. 1 (clear); it shows that much. A flat sprite cutting through a solid shows a hard edge.
