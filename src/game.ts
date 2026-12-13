@@ -1134,6 +1134,8 @@ export class Game {
 
   private togglePause(): void {
     this.paused = !this.paused;
+    // Each pause opens on the small first tab, to keep the scene in view.
+    if (this.paused) this.pauseMenu.open('pause');
     this.stillFor = 0;
     this.hud.setPaused(this.paused);
     this.audio.setPaused(this.paused);

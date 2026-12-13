@@ -238,41 +238,45 @@
       .legend footer kbd { margin: 0 5px; }
       .legend footer kbd:first-child { margin-left: 0; }
       /*
-       * Paused (not in photo mode), top middle under the compass (which ends at 84px), low enough
-       * for its tabs to clear it: a card of the controls cards' glass, the word extra bold in the
-       * profile colour, and its pages (see PauseMenu), each in the same place so the card keeps its
-       * width (its height that of the open one): the controls, in groups, and the settings. It
-       * takes clicks while it shows.
+       * Paused (not in photo mode): a panel at the left side, its tabs on its top, as tall as the
+       * open one needs (but no lower than the screen), so the middle of the scene stays in view. Of
+       * the controls cards' glass, the word extra bold in the profile colour, and its pages (see
+       * PauseMenu): what you can do while paused, all the controls in groups (scrolling, if the
+       * screen is too low for them), and the settings. It takes clicks while it shows.
        */
       #paused {
-        position: absolute; top: 140px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
+        position: absolute; top: 56px; left: 16px; width: 360px; max-height: calc(100% - 72px); box-sizing: border-box;
+        display: flex; flex-direction: column; transform: translateX(-8px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
         padding: 14px 16px 12px; background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif; white-space: nowrap;
       }
-      #paused.visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+      #paused.visible { opacity: 1; transform: none; pointer-events: auto; }
+      #paused .pages { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      #paused .page { flex: 1; min-height: 0; }
+      #paused [data-page="controls"] { overflow-y: auto; scrollbar-width: thin; }
+      #paused .groups { display: block; }
+      #paused .groups > div + div { margin-top: 14px; }
       #paused h2 {
         margin: 0 0 12px; color: rgb(var(--profile));
         font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
-      #paused .pages { display: grid; }
-      #paused .page { grid-area: 1 / 1; }
-      #paused .page:not(.open) { visibility: hidden; height: 0; overflow: hidden; }
-      #paused .groups { margin-top: 0; }
-      /* The pause and photo mode cards' first actions, on one line: each how, then what it does. */
-      :is(#paused, #legend) .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
-      :is(#paused, #legend) .now > span { display: flex; align-items: center; gap: 4px; }
-      :is(#paused, #legend) .now kbd { margin-right: 3px; }
-      :is(#paused, #legend) .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
-      :is(#paused, #legend) .now .how kbd { margin: 0 1px 0 0; }
-      :is(#paused, #legend) .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
+      #paused .page:not(.open) { display: none; }
+      /* The photo mode card's first actions, on one line: each how, then what it does. */
+      #legend .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
+      #legend .now > span { display: flex; align-items: center; gap: 4px; }
+      #legend .now kbd { margin-right: 3px; }
+      #legend .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
+      #legend .now .how kbd { margin: 0 1px 0 0; }
+      #legend .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
       #legend .now { margin: 12px 0 16px; }
       #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
       /*
        * Its tabs on its top edge, of the card's glass: each a shape behind its label leaning out at
        * its sides, its top corners rounded (a rounded box tipped back in perspective, so it narrows
-       * upward), each overlapping the next a little; the open one joined to the card and in front,
-       * its label in the card's ink, the others fainter.
+       * upward), each overlapping the next a little, the others solid so an edge behind doesn't show
+       * through; the open one joined to the card and in front, its label in the card's ink, the
+       * others fainter.
        */
       #paused .tabs { display: flex; position: absolute; bottom: 100%; left: 6px; }
       #paused .tabs span {
@@ -281,12 +285,12 @@
       }
       #paused .tabs span::before {
         content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 7px 7px 0 0;
-        background: rgb(255 255 255 / 0.5); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+        background: rgb(228 233 239);
         transform: perspective(24px) rotateX(5deg); transform-origin: bottom;
       }
-      #paused .tabs span + span { margin-left: -8px; }
       #paused .tabs span:hover { color: var(--ink); }
       #paused .tabs .open { z-index: 1; color: var(--ink); cursor: default; }
+      #paused .tabs span + span { margin-left: -8px; }
       #paused .tabs .open::before { background: var(--glass); }
       /*
        * The settings: each one's name on the left and its value on the right between arrows that
@@ -314,7 +318,7 @@
       :is(.legend, #paused) .actions li { display: flex; align-items: center; gap: 8px; min-height: 22px; white-space: nowrap; }
       :is(.legend, #paused) .how-to { order: 2; display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 16px; color: var(--soft); }
       /* A key held through a mouse move (⇧-drag), kept together as one. */
-      .legend .how-to .held { display: flex; align-items: center; gap: 1px; }
+      :is(.legend, #paused) .how-to .held { display: flex; align-items: center; gap: 1px; }
       :is(.legend, #paused) .how-to .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
       :is(.legend, #paused) .aside { order: 1; font-size: 13px; color: var(--faint); }
       /* One of a few modes (photo mode's camera), or a dev setting that stays on until switched off: in slate while it's on. */
@@ -390,15 +394,16 @@
       <div id="ai-reason"></div>
       <div id="inspect"></div>
       <div id="paused" aria-label="Paused">
-        <nav class="tabs" role="tablist"><span role="tab" data-tab="controls" class="open">Controls</span><span role="tab" data-tab="settings">Settings</span></nav>
+        <nav class="tabs" role="tablist"><span role="tab" data-tab="pause" class="open">Pause</span><span role="tab" data-tab="controls">Controls</span><span role="tab" data-tab="settings">Settings</span></nav>
         <h2>Paused</h2>
         <div class="pages">
-          <div class="page open" data-page="controls" role="tabpanel">
-            <p class="now">
-              <span><kbd>Esc</kbd>Resume</span>
-              <span><span class="how">Drag<span class="or">and</span>Scroll</span>Look around</span>
-              <span><span class="how">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd>-drag</span>Start photo mode</span>
-            </p>
+          <ul class="page actions open" data-page="pause" role="tabpanel">
+            <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
+            <li>Look around<span class="how-to">Drag<span class="or">and</span>Scroll</span></li>
+            <li>Start photo mode<span class="how-to">Right-drag<span class="or">or</span><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span></span></li>
+            <li>All the controls<span class="how-to"><kbd>?</kbd></span></li>
+          </ul>
+          <div class="page" data-page="controls" role="tabpanel">
             <div class="groups">
               <div>
                 <section>

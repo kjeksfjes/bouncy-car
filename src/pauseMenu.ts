@@ -22,8 +22,10 @@ const OPTIONS: readonly AnyOption[] = [
   { key: 'volume', label: 'Volume', values: Array.from({ length: 11 }, (_, i) => i / 10), name: (v) => `${Math.round(v * 100)} %`, bar: true },
 ];
 
-type Tab = 'controls' | 'settings';
-const TABS: readonly Tab[] = ['controls', 'settings'];
+type Tab = 'pause' | 'controls' | 'settings';
+const TABS: readonly Tab[] = ['pause', 'controls', 'settings'];
+/** How far an arrow key scrolls the controls (px): about two rows. */
+const SCROLL_STEP = 60;
 
 /** A setting's row: its value, its arrows, and its bar's steps (the volume). */
 interface Row {
@@ -35,14 +37,15 @@ interface Row {
 }
 
 /**
- * The pause card's tabs and its Settings tab (see #paused in index.html). By mouse: a tab opens on
- * a click; a setting steps on its arrows or a click on its value (the volume to the step clicked on
- * its bar), and the one under the mouse is the chosen one. By keys while it shows (see keys): Tab
- * opens the next tab (Shift+Tab the one before), the up and down arrows choose a setting, the left
- * and right arrows step it, Enter steps it on. Each change goes to `changed`.
+ * The pause panel's tabs (what you can do while paused, all the controls, the settings) and its
+ * Settings tab (see #paused in index.html). By mouse: a tab opens on a click; a setting steps on
+ * its arrows or a click on its value (the volume to the step clicked on its bar), and the one under
+ * the mouse is the chosen one. By keys while it shows (see keys): Tab opens the next tab (Shift+Tab
+ * the one before), the up and down arrows choose a setting, the left and right arrows step it,
+ * Enter steps it on (on the Controls tab, up and down scroll). Each change goes to `changed`.
  */
 export class PauseMenu {
-  private tab: Tab = 'controls';
+  private tab: Tab = 'pause';
   /** The chosen setting (its index in OPTIONS). */
   private chosen = 0;
   private readonly tabs = new Map<Tab, HTMLElement>();
@@ -106,6 +109,8 @@ export class PauseMenu {
     const left = input.consume('ArrowLeft');
     const right = input.consume('ArrowRight');
     const enter = input.consume('Enter');
+    // The controls scroll by the arrows, if the screen is too low for them all.
+    if (this.tab === 'controls' && (up || down)) this.pages.get('controls')!.scrollBy({ top: down ? SCROLL_STEP : -SCROLL_STEP, behavior: 'smooth' });
     if (this.tab !== 'settings') return;
     if (up || down) this.choose((this.chosen + (down ? 1 : -1) + OPTIONS.length) % OPTIONS.length);
     if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
