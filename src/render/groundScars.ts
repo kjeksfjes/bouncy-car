@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { IMPRINT } from '../world/imprints';
+import { GROUND_ORDER } from './groundOrder';
 import { replaceOnce } from './shaderPatch';
 
 /**
@@ -387,6 +388,8 @@ export class GroundScars {
     // Scars lie all along the descent: one bounding sphere can't cover them usefully.
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
+    // With the ground, after a car's cabin lid (see GROUND_ORDER).
+    mesh.renderOrder = GROUND_ORDER;
     scene.add(mesh);
   }
 

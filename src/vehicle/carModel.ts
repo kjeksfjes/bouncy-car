@@ -10,6 +10,7 @@ import { addDustAttribute, addSnowAttributes, withSnow } from './snowCover';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
+import { CABIN_LID_ORDER } from '../render/groundOrder';
 
 /**
  * The glow round a lit lamp (there's no bloom to give one): light falling on the body round the
@@ -1140,6 +1141,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     [put(new THREE.CylinderGeometry(0.025, 0.025, 0.35, 6), -0.42, 0.9, -0.52, Math.PI / 2 - 0.45), mat.dark],
   );
   assemble('interior', cabin);
+  root.add(cabinLid(bp));
 
   // Engine bay: a V8 and what's in front of it, after the user's reference (09.11.2026). See engineParts.
   const bay = engineParts(cfg, mat);
@@ -1245,4 +1247,26 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     lampGlows,
     linkage,
   };
+}
+
+/**
+ * The cabin's lid: an unseen sheet across the cabin just under the window line, the car's footprint
+ * there (firewall to rear deck, inside the sills). It draws no colour, only depth, and after the car
+ * but before the ground (see CABIN_LID_ORDER): a car sunk into deep snow or sand has its floor below
+ * the ground's surface, and this keeps that ground from showing inside it through the windows.
+ * Seen from the side through a door's opening, which is under it, nothing changes.
+ */
+const CABIN_LID = { below: 0.04, inside: 0.04, front: -0.74, back: 1.5 };
+const LID_MATERIAL = new THREE.MeshBasicMaterial({ colorWrite: false });
+
+function cabinLid(bp: CarBlueprint): THREE.Mesh {
+  const L = CABIN_LID;
+  const width = 2 * (bp.greenhouse.sillHalf - L.inside);
+  const length = L.back - L.front;
+  // The window line is lowest at the windshield's foot: the lid stays under it all along.
+  const sill = Math.min(sample(bp.deck, L.front), sample(bp.deck, L.back), sample(bp.deck, 0));
+  const lid = new THREE.Mesh(new THREE.PlaneGeometry(width, length).rotateX(-Math.PI / 2), LID_MATERIAL);
+  lid.position.set(0, bp.groundY + sill - L.below, (L.front + L.back) / 2);
+  lid.renderOrder = CABIN_LID_ORDER;
+  return lid;
 }

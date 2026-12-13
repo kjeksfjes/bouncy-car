@@ -6,6 +6,7 @@ import { CHUNK_RES, CHUNK_SIZE, cellSplit, chunkData, gridCorners, type ChunkDat
 import { activeDesertLookName } from '../render/desertLook';
 import { FarTerrain } from './farTerrain';
 import { hash2 } from './noise';
+import { GROUND_ORDER } from '../render/groundOrder';
 import { inspectColour, type InspectMode } from './inspect';
 import { DetailScatter, type Rock, type RockLayout, type RockShape } from './details';
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
@@ -541,6 +542,7 @@ export class Terrain {
     const mesh = new THREE.Mesh(geometry, this.material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.renderOrder = GROUND_ORDER;
     this.scene.add(mesh);
 
     const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
