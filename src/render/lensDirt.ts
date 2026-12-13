@@ -11,8 +11,7 @@ export type LensSpot = 'snow' | 'dirt';
  * they glow with the light that reaches them, from the picture round them (`light` × how bright it
  * is there, `ambient` always) and from the sun when it's behind them (`sun` rad from its way: full
  * within the first, none past the second, × how clear it shines, × `sunGlow`; its light splits
- * into a rainbow at their rim, × `rainbow`), so where they overlap they're brighter. The discs of
- * one hit are about the same size, as bokeh from one distance is (± `sizeSpread`). None is
+ * into a rainbow at their rim, × `rainbow`), so where they overlap they're brighter. None is
  * clean: each its own brightness and edge, smudged and specked inside, its rim brighter on one
  * side and slightly uneven, its light a little split at the rim; toward the picture's edges (past
  * `catsEye.from`, in screen heights from its middle) they're cut mildly into cat's eyes, as a
@@ -21,10 +20,10 @@ export type LensSpot = 'snow' | 'dirt';
  * blue inward by `split` of their radius, more toward the picture's edges. Each kind its own
  * (sizes as a share of the screen's height, radius from..to; times in s, from..to):
  * - dirt (soil or turf): round discs, their edge `edge` of their radius soft, flat inside and a
- *   little brighter at the rim, warm (`colour`, in the screen's colours); up to `cluster` from one
- *   hit, scattered over `spread` (share of the screen's height); fading over the last `fade` s;
- * - snow: one soft white blob (by chance, `blob`: its edge soft over `blobEdge`), and up to
- *   `cluster` round discs as dirt's, white, with a bright rim; the blob melts away
+ *   little brighter at the rim, warm (`colour`, in the screen's colours); one per particle that
+ *   sticks; fading over the last `fade` s;
+ * - snow: a round disc as dirt's, white, with a bright rim, and by chance (`blob`) a soft white
+ *   blob under it (its edge soft over `blobEdge`); the blob melts away
  *   over `melt` s. Some discs (up to `watery` of them: none
  *   above `melting[0]` m downhill, rising to all of that share by `melting[1]`, where the thaw
  *   begins) melt to water after `wetAfter` s, over `wetting`
@@ -45,7 +44,7 @@ export type LensSpot = 'snow' | 'dirt';
  * Only spray that really reaches the lens leaves anything (see Particles.lens: through a plane
  * `reach` m in front of it, in view), by chance (`stick`). The air blows spots outward from the
  * middle of the screen once the camera moves faster than `windFrom` m/s: `wind` screens/s per
- * (m/s past it)², × each kind's `blow`. At most `most` at once: a full lens takes no more, so
+ * (m/s past it)², × each kind's `blow` (mud sticks: dirt stays put). At most `most` at once: a full lens takes no more, so
  * none vanish before their time. A new spot never lands on top of another (the blobs aside): they
  * may overlap, but their centres stay `apart` × the larger one's radius from each other, so
  * neither covers the other; where it would, it's tried `fitTries` times nearby (from half its
@@ -63,7 +62,6 @@ export const LENS = {
   rainbow: { snow: 1, dirt: 0.6 },
   windFrom: 8,
   wind: 0.0004,
-  sizeSpread: 0.3,
   blurry: 0.4,
   blur: 0.55,
   splitShare: 0.5,
@@ -71,9 +69,7 @@ export const LENS = {
   catsEye: { from: 0.6, shift: 0.4 },
   dirt: {
     size: [0.07, 0.11],
-    stick: 0.06,
-    cluster: 3,
-    spread: 0.18,
+    stick: 0.2,
     edge: 0.06,
     colour: new THREE.Color(1, 0.68, 0.4),
     ambient: 0.06,
@@ -81,13 +77,11 @@ export const LENS = {
     sunGlow: 0.8,
     life: [8, 16],
     fade: 3,
-    blow: 0.3,
+    blow: 0,
   },
   snow: {
     size: [0.05, 0.08],
-    stick: 0.053,
-    cluster: 3,
-    spread: 0.15,
+    stick: 0.1,
     blob: 0.25,
     blobSize: [0.06, 0.1],
     blobEdge: 0.8,
@@ -498,7 +492,7 @@ export class LensDirt {
 
   /** Dev: a few hits of each across the lens at once. */
   splash(): void {
-    for (let i = 0; i < 6; i++) this.splat(i % 2 === 0 ? 'dirt' : 'snow', Math.random() * 1.6 - 0.8, Math.random() * 1.6 - 0.8);
+    for (let i = 0; i < 16; i++) this.splat(i % 2 === 0 ? 'dirt' : 'snow', Math.random() * 1.6 - 0.8, Math.random() * 1.6 - 0.8);
   }
 
   /** A clean lens. */
@@ -640,23 +634,15 @@ export class LensDirt {
     renderer.autoClear = autoClear;
   }
 
-  /** One hit's spots round (x, y): dirt a few round discs; snow by chance a blob, and a few white discs. */
+  /** A particle's spot at (x, y): dirt a round disc; snow a white disc, by chance on a blob. */
   private splat(kind: LensSpot, x: number, y: number): void {
     const K = LENS[kind];
-    const aspect = this.view.aspect;
     if (kind === 'snow' && Math.random() < LENS.snow.blob) this.add(BLOB, x, y, lerpIn(LENS.snow.blobSize), lerpIn(LENS.snow.melt));
-    const r = lerpIn(K.size);
-    const n = 1 + Math.floor(Math.random() * K.cluster);
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const d = i === 0 ? 0 : K.spread * Math.sqrt(Math.random());
-      const own = r * (1 + (Math.random() * 2 - 1) * LENS.sizeSpread);
-      const at = this.add(kind === 'dirt' ? DIRT : SNOW, x + (Math.cos(a) * d) / aspect, y + Math.sin(a) * d, own, lerpIn(K.life));
-      // Some snow melts to water, and stays a while longer.
-      if (at && kind === 'snow' && Math.random() < LENS.snow.watery * THREE.MathUtils.smoothstep(this.downhill, LENS.snow.melting[0], LENS.snow.melting[1])) {
-        at.wetAt = lerpIn(LENS.snow.wetAfter);
-        at.life = Math.max(at.life, at.wetAt + LENS.snow.wetting) + lerpIn(LENS.snow.wetLife);
-      }
+    const at = this.add(kind === 'dirt' ? DIRT : SNOW, x, y, lerpIn(K.size), lerpIn(K.life));
+    // Some snow melts to water, and stays a while longer.
+    if (at && kind === 'snow' && Math.random() < LENS.snow.watery * THREE.MathUtils.smoothstep(this.downhill, LENS.snow.melting[0], LENS.snow.melting[1])) {
+      at.wetAt = lerpIn(LENS.snow.wetAfter);
+      at.life = Math.max(at.life, at.wetAt + LENS.snow.wetting) + lerpIn(LENS.snow.wetLife);
     }
   }
 
