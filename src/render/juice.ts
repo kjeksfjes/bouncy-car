@@ -229,11 +229,14 @@ const JUICE = {
   /**
    * Tyre spray, particles per second per tyre: per m/s of slip (sideways, and a wheel spinning)
    * past `sprayFromSlip` (under it a standing tyre's creep, from the solver or the slope's pull,
-   * would puff now and then). A spinning wheel throws it back off its tread, `spinThrow` of its
-   * spin's speed.
+   * would puff now and then), up to `sprayMostSlip`: a wheel spinning flat out where it stands
+   * throws as much as a hard slide, not dozens of times more (that would fill the particle pools and
+   * the screen, and the frame rate drops). A spinning wheel throws it back off its tread,
+   * `spinThrow` of its spin's speed.
    */
   sprayPerSlip: 9,
   sprayFromSlip: 0.3,
+  sprayMostSlip: 8,
   spinThrow: 0.3,
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
@@ -967,7 +970,7 @@ export class Juice implements CarEvents {
     for (const tyre of car.tyres) {
       if (!tyre.attached || !tyre.grounded) continue;
       const slip = Math.hypot(tyre.slip, tyre.spin);
-      const rate = (Math.max(0, slip - JUICE.sprayFromSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
+      const rate = (THREE.MathUtils.clamp(slip - JUICE.sprayFromSlip, 0, JUICE.sprayMostSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
       const n = this.take(tyre, rate * dt);
       if (n === 0 || this.isRock(tyre.contact)) continue;
       const ground = this.groundAt(tyre.contact);
