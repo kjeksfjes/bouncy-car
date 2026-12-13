@@ -46,12 +46,17 @@ export type LensSpot = 'snow' | 'dirt';
  * `reach` m in front of it, in view), by chance (`stick`). The air blows spots outward from the
  * middle of the screen once the camera moves faster than `windFrom` m/s: `wind` screens/s per
  * (m/s past it)², × each kind's `blow`. At most `most` at once: a full lens takes no more, so
- * none vanish before their time. A camera that jumps further than `cut` m in a frame is another
+ * none vanish before their time. A new spot never lands on top of another (the blobs aside): they
+ * may overlap, but their centres stay `apart` × the larger one's radius from each other, so
+ * neither covers the other; where it would, it's tried `fitTries` times nearby (from half its
+ * radius away to twice it), and else left off. A camera that jumps further than `cut` m in a frame is another
  * camera: a clean lens. The picture is seen in a small copy (`copyHeight` px high). Feel values.
  */
 export const LENS = {
   reach: 1,
   most: 60,
+  apart: 1,
+  fitTries: 8,
   cut: 6,
   copyHeight: 120,
   sun: [0.2, 1.2],
@@ -679,10 +684,42 @@ export class LensDirt {
   /** A new spot, or none (null) on a full lens. */
   private add(kind: Spot['kind'], x: number, y: number, r: number, life: number): Spot | null {
     if (this.spots.length >= LENS.most) return null;
+    if (kind !== BLOB) {
+      const at = this.room(x, y, r);
+      if (!at) return null;
+      [x, y] = at;
+    }
     const S = LENS.snow;
     const slide = lerpIn(S.slide);
     const spot = { kind, x, y, r, age: 0, life, wetAt: Infinity, slide, drift: slide * S.drift * (Math.random() * 2 - 1), sliding: false, speed: 0, running: 0, headingX: 0, headingY: -1, into: null, grow: r, seed: Math.random() };
     this.spots.push(spot);
     return spot;
+  }
+
+  /** Where near (x, y) a spot of radius `r` sits on top of none of the others (see LENS.apart), or null. */
+  private room(x: number, y: number, r: number): [number, number] | null {
+    const aspect = this.view.aspect;
+    for (let t = 0; t <= LENS.fitTries; t++) {
+      let px = x;
+      let py = y;
+      if (t > 0) {
+        const a = Math.random() * Math.PI * 2;
+        const d = r * (0.5 + (1.5 * t) / LENS.fitTries);
+        px += (Math.cos(a) * d) / aspect;
+        py += Math.sin(a) * d;
+        if (Math.abs(px) > 1 || Math.abs(py) > 1) continue;
+      }
+      if (this.spots.every((s) => s.kind === BLOB || this.apart(s, px, py, r, aspect))) return [px, py];
+    }
+    return null;
+  }
+
+  /** Whether a spot at (x, y) of radius `r` and `s` are far enough apart not to sit on top of each other (see LENS.apart). */
+  private apart(s: Spot, x: number, y: number, r: number, aspect: number): boolean {
+    // In units of the screen's half height, as the radii are (x is stretched by the aspect).
+    const dx = (x - s.x) * aspect;
+    const dy = y - s.y;
+    const least = LENS.apart * Math.max(s.r, r);
+    return dx * dx + dy * dy >= least * least;
   }
 }
