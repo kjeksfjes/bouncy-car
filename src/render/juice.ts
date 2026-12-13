@@ -241,13 +241,13 @@ const JUICE = {
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
   /** Screen shake (trauma 0..1) per m/s of impact severity / landing speed. */
-  shakePerSeverity: 0.06,
-  maxImpactShake: 0.7,
-  shakePerLanding: 0.05,
-  landingShakeFrom: 4,
-  maxLandingShake: 0.5,
+  shakePerSeverity: 0.08,
+  maxImpactShake: 0.8,
+  shakePerLanding: 0.08,
+  landingShakeFrom: 3,
+  maxLandingShake: 0.7,
   /** Camera dip per m/s of landing speed. */
-  kickPerLanding: 0.09,
+  kickPerLanding: 0.13,
   /** Crashes of other cars this close still rattle the camera a little (m). */
   nearbyShakeRange: 40,
   /**

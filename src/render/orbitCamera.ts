@@ -4,12 +4,16 @@ import type { TerrainField } from '../world/terrainField';
 import type { PointerOrbit } from './pointerOrbit';
 import { SightLiftFilter, sightLift } from './sightLine';
 
-/** Screen shake: trauma (0..1) decays over time; shake strength is trauma². */
+/**
+ * Screen shake: trauma (0..1) decays over time; shake strength is trauma to the `power` (above 1,
+ * small knocks shake less than their share, so big hits stand out).
+ */
 const SHAKE = {
   decay: 1.4,
+  power: 1.2,
   /** Max positional jitter (m) and roll (rad) at full trauma. */
-  offset: 0.35,
-  roll: 0.07,
+  offset: 0.5,
+  roll: 0.1,
   frequency: 22,
 };
 /** Landing dip: a damped spring pulling the camera back to rest. */
@@ -261,7 +265,7 @@ export class OrbitCamera {
     this.kickVel += (-this.kickY * KICK.stiffness - this.kickVel * KICK.damping) * gt;
     this.kickY += this.kickVel * gt;
 
-    const shake = this.trauma * this.trauma * this.shakeScale;
+    const shake = this.trauma ** SHAKE.power * this.shakeScale;
     this.trauma = Math.max(0, this.trauma - SHAKE.decay * gt);
     const n = (seed: number) => this.noise(this.time * SHAKE.frequency, seed);
     this.camera.position.copy(_desired);
