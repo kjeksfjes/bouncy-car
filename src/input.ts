@@ -1,6 +1,6 @@
 import type { CarInput } from './vehicle/car';
 
-const BLOCKED = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
+const BLOCKED = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab']);
 /** A word counts as typed (see typed) only when all of it comes within this long (ms), first letter to last. */
 const TYPING_WINDOW = 700;
 

@@ -14,6 +14,8 @@
         --bad: #d9443b;
         /* The player's row on the position board. */
         --player: 69 89 122;
+        /* The game's own colour (Lights at Sea, #00968c): a teal to go with the player's car's ochre paint. */
+        --profile: 0 150 140;
         /* The panels' light glass (controls cards, pause card, new-car prompt): near opaque and neutral, the scene only blurred through. */
         --glass: rgb(255 255 255 / 0.85);
         --glass-blur: blur(12px);
@@ -113,6 +115,8 @@
         opacity: 0; transition: opacity 0.3s, transform 0.3s, var(--ink-ease);
       }
       #toast.visible { opacity: 1; transform: translate(-50%, 0); }
+      /* Paused, low in the middle instead, clear of the pause card. */
+      #hud.paused > #toast { top: auto; bottom: 24%; }
       /*
        * The race order (see PositionBoard): the furthest down the mountain first, the player's row
        * slate. No panel and no heading: each row a light strip of its own on the scene.
@@ -206,24 +210,68 @@
       .legend footer kbd { margin: 0 5px; }
       .legend footer kbd:first-child { margin-left: 0; }
       /*
-       * Paused (not in photo mode), top middle under the compass (which ends at 84px): a card of the
-       * controls cards' glass, the word, and what you can do now as the
-       * photo-mode card lists it: each action on the left, its key or move lined up on the right.
+       * Paused (not in photo mode), top middle under the compass (which ends at 84px), low enough
+       * for its tabs to clear it: a card of the controls cards' glass, the word extra bold in the
+       * profile colour, and its pages (see PauseMenu), each in the same place so the card keeps its
+       * size: what you can do now, as the photo-mode card lists it (each action on the left, its
+       * key or move lined up on the right), and the settings. It takes clicks while it shows.
        */
       #paused {
-        position: absolute; top: 108px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
+        position: absolute; top: 140px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
         padding: 14px 16px 12px; background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
         color: var(--ink); font: 400 15px/1.2 'Barlow Semi Condensed', system-ui, sans-serif; white-space: nowrap;
       }
-      #paused.visible { opacity: 1; transform: translate(-50%, 0); }
+      #paused.visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
       #paused h2 {
-        margin: 0 0 12px;
-        font: 500 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
+        margin: 0 0 12px; color: rgb(var(--profile));
+        font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase;
       }
-      #paused ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      #paused .pages { display: grid; }
+      #paused .page { grid-area: 1 / 1; }
+      #paused .page:not(.open) { visibility: hidden; }
+      #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
       #paused .how-to { display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 28px; color: var(--soft); }
       #paused .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
+      /*
+       * Its tabs on its top edge, of the card's glass: each a shape behind its label leaning out at
+       * its sides, its top corners rounded (a rounded box tipped back in perspective, so it narrows
+       * upward), each overlapping the next a little; the open one joined to the card and in front,
+       * its label in the card's ink, the others fainter.
+       */
+      #paused .tabs { display: flex; position: absolute; bottom: 100%; left: 6px; }
+      #paused .tabs span {
+        position: relative; z-index: 0; padding: 9px 20px 7px calc(20px + 0.06em); color: var(--soft); cursor: pointer;
+        font: 600 14px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+      }
+      #paused .tabs span::before {
+        content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 7px 7px 0 0;
+        background: rgb(255 255 255 / 0.5); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+        transform: perspective(24px) rotateX(5deg); transform-origin: bottom;
+      }
+      #paused .tabs span + span { margin-left: -8px; }
+      #paused .tabs span:hover { color: var(--ink); }
+      #paused .tabs .open { z-index: 1; color: var(--ink); cursor: default; }
+      #paused .tabs .open::before { background: var(--glass); }
+      /*
+       * The settings: each one's name on the left and its value on the right between arrows that
+       * step it (the volume as a bar of tenths), the chosen one (by the arrow keys, or under the
+       * mouse) marked by a bar of the profile colour at its left; how to use them by keys under it.
+       */
+      #paused .settings li { margin: 0 -8px; padding: 0 8px; box-shadow: inset 3px 0 0 transparent; }
+      #paused .settings li.chosen { background: rgb(var(--profile) / 0.07); box-shadow: inset 3px 0 0 rgb(var(--profile)); }
+      #paused .choice { display: flex; align-items: center; margin-left: auto; padding-left: 28px; }
+      #paused .choice .value { min-width: 62px; text-align: center; cursor: pointer; }
+      #paused .choice .step { padding: 0 6px; color: var(--faint); cursor: pointer; font-size: 17px; line-height: 1; }
+      #paused .choice .step:hover { color: rgb(var(--profile)); }
+      #paused .choice .step.spent { visibility: hidden; }
+      #paused .bar { display: flex; gap: 2px; padding: 0 3px; cursor: pointer; }
+      #paused .bar b { width: 4px; height: 12px; background: var(--line); }
+      #paused .bar b.on { background: var(--ink); }
+      #paused .keys { margin: 10px 0 0; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
+      #paused .keys kbd { margin: 0 2px; }
+      #paused .keys kbd:first-child { margin-left: 0; }
+      #paused .keys .gap { margin-left: 10px; }
       .legend hr { margin: 8px 0; border: 0; border-top: 1px solid var(--line); }
       /*
        * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
@@ -346,13 +394,20 @@
       <div id="ai-reason"></div>
       <div id="inspect"></div>
       <div id="paused" aria-label="Paused">
+        <nav class="tabs" role="tablist"><span role="tab" data-tab="controls" class="open">Controls</span><span role="tab" data-tab="settings">Settings</span></nav>
         <h2>Paused</h2>
-        <ul>
-          <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
-          <li>Look around<span class="how-to">Drag<span class="or">and</span>Scroll</span></li>
-          <li>Camera<span class="how-to"><kbd>C</kbd></span></li>
-          <li>Photo mode<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Drag</span></li>
-        </ul>
+        <div class="pages">
+          <ul class="page open" data-page="controls" role="tabpanel">
+            <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
+            <li>Look around<span class="how-to">Drag<span class="or">and</span>Scroll</span></li>
+            <li>Camera<span class="how-to"><kbd>C</kbd></span></li>
+            <li>Photo mode<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Drag</span></li>
+          </ul>
+          <div class="page" data-page="settings" role="tabpanel">
+            <ul class="settings"></ul>
+            <p class="keys"><kbd>Tab</kbd> next tab<span class="gap"></span><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>←</kbd><kbd>→</kbd> change</p>
+          </div>
+        </div>
       </div>
       <div id="legend" class="legend" aria-label="Photo mode controls">
         <header>
@@ -396,7 +451,6 @@
           <li>Blast the car over<span class="how-to"><kbd>F</kbd></span></li>
           <li class="sub">Drop it on its nose from 15 m<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>F</kbd></span></li>
           <li>Go to a distance and across<span class="how-to"><kbd>J</kbd></span></li>
-          <li data-dev="tractionControl">Traction control<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>T</kbd></span><span class="aside">no wheelspin</span></li>
           <li>Splash the camera's lens<span class="how-to"><kbd>4</kbd></span><span class="aside">snow and dirt</span></li>
           <li data-dev="colliders">Physics colliders near the car<span class="how-to"><kbd>0</kbd></span></li>
           <li data-dev="grid">AI cars line up beside you, at every start<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>N</kbd></span><span class="aside">all wait for your throttle</span></li>

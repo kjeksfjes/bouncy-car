@@ -242,7 +242,7 @@ export class Car {
    * a spinning wheel). Off (as it starts), push past the grip spins the wheel up (see
    * tire.spinInertia), and what a spinning wheel does to its surroundings (spray, squeal, torn
    * turf, rubber on rock) follows TyreState.spin. Either way the same car: the same split of the
-   * push and the same launch (see wheels.rearShare, wheels.launch). Dev: on and off with Shift+T.
+   * push and the same launch (see wheels.rearShare, wheels.launch). The player's setting (see Settings).
    */
   static tractionControl = false;
 

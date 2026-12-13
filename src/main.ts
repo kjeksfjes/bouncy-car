@@ -7,6 +7,8 @@ import '@fontsource/barlow-semi-condensed/latin-400.css';
 import '@fontsource/barlow-semi-condensed/latin-500.css';
 // The panels' headings.
 import '@fontsource/barlow-semi-condensed/latin-600.css';
+// The pause card's heading.
+import '@fontsource/barlow-semi-condensed/latin-800.css';
 // The car names come from a list with accented letters too.
 import '@fontsource/barlow-semi-condensed/latin-ext-400.css';
 import '@fontsource/barlow-semi-condensed/latin-ext-500.css';

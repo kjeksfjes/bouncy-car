@@ -491,6 +491,7 @@ export class GameAudio implements CarEvents {
   private engine: AudioEngine | null = null;
   private muted = false;
   private paused = false;
+  private volume = 1;
   private enginesOff = false;
   private eagerHonks = false;
   private snow = 0;
@@ -501,6 +502,7 @@ export class GameAudio implements CarEvents {
       if (this.engine) return;
       this.engine = new AudioEngine();
       this.engine.setMuted(this.muted || this.paused);
+      this.engine.setVolume(this.volume);
       this.engine.setEnginesOff(this.enginesOff);
       this.engine.setEagerHonks(this.eagerHonks);
       this.engine.setSnow(this.snow);
@@ -513,6 +515,12 @@ export class GameAudio implements CarEvents {
   toggleMute(): void {
     this.muted = !this.muted;
     this.engine?.setMuted(this.muted || this.paused);
+  }
+
+  /** The player's volume setting (0..1, see Settings.volume). */
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.engine?.setVolume(volume);
   }
 
   /** Dev: silences the cars' engines (tyres, scrapes and the rest go on), to hear everything else better. Returns whether they're off. */
@@ -784,8 +792,22 @@ class AudioEngine {
     }
   }
 
+  private silenced = false;
+  private volume = 1;
+
   setMuted(muted: boolean): void {
-    this.master.gain.setTargetAtTime(muted ? 0 : MIX.master, this.ctx.currentTime, 0.05);
+    this.silenced = muted;
+    this.setLoudness();
+  }
+
+  /** The player's volume setting (0..1), on top of the mix. */
+  setVolume(volume: number): void {
+    this.volume = volume;
+    this.setLoudness();
+  }
+
+  private setLoudness(): void {
+    this.master.gain.setTargetAtTime(this.silenced ? 0 : MIX.master * this.volume, this.ctx.currentTime, 0.05);
   }
 
   setEnginesOff(off: boolean): void {

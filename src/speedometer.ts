@@ -1,3 +1,4 @@
+import type { SpeedUnit } from './settings';
 /**
  * The dial's make, in SVG units (the dial is drawn 1:1 in CSS pixels, as wide as the position
  * board's column). Angles are degrees clockwise from straight up. Look values.
@@ -5,14 +6,11 @@
 const DIAL = {
   size: [200, 186] as const,
   centre: [100, 98] as const,
-  /** The speed arc: its ends (deg), radius and width; full at `max` km/h. */
+  /** The speed arc: its ends (deg), radius and width; full at its unit's `max` (see SCALES). */
   sweep: [-135, 135] as const,
   radius: 78,
   width: 6,
-  max: 240,
-  /** Ticks every `minor` km/h, longer with a number every `major`, `length` long inward from the track. */
-  minor: 20,
-  major: 40,
+  /** Ticks `length` long inward from the track, the major ones (see SCALES) longer, with a number. */
   length: { minor: 4, major: 8 },
   numbers: 59,
   /** The needle, from radius `[0]` out to `[1]` (over the numbers). */
@@ -29,6 +27,15 @@ const DIAL = {
    * wheel light's count `count` wide after it.
    */
   lamps: { y: 164, height: 17, gap: 7, count: 14 },
+};
+
+/**
+ * The scale in each unit (see SpeedUnit): `perKmh` of the unit to a km/h, full at `max`, ticks
+ * every `minor`, longer with a number every `major`.
+ */
+const SCALES: Record<SpeedUnit, { perKmh: number; max: number; minor: number; major: number; label: string }> = {
+  kmh: { perKmh: 1, max: 240, minor: 20, major: 40, label: 'km/h' },
+  mph: { perKmh: 1 / 1.609344, max: 160, minor: 10, major: 20, label: 'mph' },
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -84,6 +91,10 @@ export class Speedometer {
   private readonly lamps: Record<LampName, SVGSVGElement>;
   /** How many wheels are lost, by the wheel light (shown from two). */
   private readonly wheelCount: SVGTextElement;
+  /** The scale's ticks and numbers, drawn again in another unit (see setUnit). */
+  private readonly scale: SVGGElement;
+  private readonly unit: SVGTextElement;
+  private shown: (typeof SCALES)[SpeedUnit] = SCALES.kmh;
   private shownTop = -1;
   private shownSpeed = -1;
   private shownLamps = '';
@@ -97,18 +108,7 @@ export class Speedometer {
 
     this.add('path', { class: 'track', d: arc(D.radius, from, to), 'stroke-width': D.width });
     this.overTop = this.add('path', { class: 'over-top', 'stroke-width': D.overTop.width });
-
-    const inner = D.radius - D.width / 2;
-    for (let v = 0; v <= D.max; v += D.minor) {
-      const a = angleOf(v);
-      const major = v % D.major === 0;
-      const [x1, y1] = polar(a, inner);
-      const [x2, y2] = polar(a, inner - (major ? D.length.major : D.length.minor));
-      this.add('line', { class: major ? 'tick major' : 'tick', x1, y1, x2, y2 });
-      if (!major) continue;
-      const [x, y] = polar(a, D.numbers);
-      this.add('text', { class: 'number', x, y }).textContent = String(v);
-    }
+    this.scale = this.add('g', {});
     const [x1, y1] = polar(0, D.needle[0]);
     const [x2, y2] = polar(0, D.needle[1]);
     // A light casing under the needle, so it shows on dark ground too.
@@ -120,7 +120,8 @@ export class Speedometer {
     }
 
     this.digits = this.add('text', { class: 'digits', x: D.centre[0], y: D.centre[1] + 4 });
-    this.add('text', { class: 'unit', x: D.centre[0], y: D.centre[1] + 21 }).textContent = 'km/h';
+    this.unit = this.add('text', { class: 'unit', x: D.centre[0], y: D.centre[1] + 21 });
+    this.setUnit('kmh');
 
     const I = D.integrity;
     this.add('path', { class: 'track', d: arc(I.radius, I.sweep[0], I.sweep[1]), 'stroke-width': I.width });
@@ -143,19 +144,42 @@ export class Speedometer {
     this.wheelCount = this.add('text', { class: 'lamp-count', y: D.lamps.y });
   }
 
+  /** Draws the scale in `unit`: its ticks, numbers and name. */
+  setUnit(unit: SpeedUnit): void {
+    const D = DIAL;
+    const S = (this.shown = SCALES[unit]);
+    this.scale.replaceChildren();
+    const inner = D.radius - D.width / 2;
+    for (let v = 0; v <= S.max; v += S.minor) {
+      const a = angleOf(v, S.max);
+      const major = v % S.major === 0;
+      const [x1, y1] = polar(a, inner);
+      const [x2, y2] = polar(a, inner - (major ? D.length.major : D.length.minor));
+      this.addTo(this.scale, 'line', { class: major ? 'tick major' : 'tick', x1, y1, x2, y2 });
+      if (!major) continue;
+      const [x, y] = polar(a, D.numbers);
+      this.addTo(this.scale, 'text', { class: 'number', x, y }).textContent = String(v);
+    }
+    this.unit.textContent = S.label;
+    this.shownTop = -1;
+    this.shownSpeed = -1;
+  }
+
   update(r: DialReading): void {
     const D = DIAL;
+    const S = this.shown;
     if (r.topKmh !== this.shownTop) {
       this.shownTop = r.topKmh;
-      const from = angleOf(Math.min(r.topKmh, D.max));
+      const from = angleOf(Math.min(r.topKmh * S.perKmh, S.max), S.max);
       this.overTop.setAttribute('d', from < D.sweep[1] ? arc(D.overTop.radius, from, D.sweep[1]) : '');
     }
-    const shown = Math.round(r.kmh);
+    const speed = r.kmh * S.perKmh;
+    const shown = Math.round(speed);
     if (shown !== this.shownSpeed) {
       this.shownSpeed = shown;
       this.digits.textContent = String(shown);
     }
-    this.needle.setAttribute('transform', `rotate(${angleOf(Math.min(r.kmh, D.max))} ${D.centre[0]} ${D.centre[1]})`);
+    this.needle.setAttribute('transform', `rotate(${angleOf(Math.min(speed, S.max), S.max)} ${D.centre[0]} ${D.centre[1]})`);
     this.integrityFill.style.strokeDasharray = `${Math.max(0, Math.min(r.integrity, 1))} 2`;
     this.integrityFill.dataset.level = r.level;
     this.placeLamps({ handbrake: r.handbrake, engine: r.engineDead, wheel: r.wheelsLost > 0 }, r.wheelsLost);
@@ -188,9 +212,13 @@ export class Speedometer {
   }
 
   private add<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
+    return this.addTo(this.svg, tag, attrs);
+  }
+
+  private addTo<K extends keyof SVGElementTagNameMap>(parent: SVGElement, tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
     const el = document.createElementNS(SVG, tag);
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-    this.svg.append(el);
+    parent.append(el);
     return el;
   }
 }
@@ -201,10 +229,10 @@ function lampWidth(name: LampName): number {
   return (DIAL.lamps.height * w) / h;
 }
 
-/** The dial angle (deg) of a speed (km/h). */
-function angleOf(kmh: number): number {
+/** The dial angle (deg) of a speed, on a scale full at `max` (in the same unit). */
+function angleOf(speed: number, max: number): number {
   const [from, to] = DIAL.sweep;
-  return from + ((to - from) * kmh) / DIAL.max;
+  return from + ((to - from) * speed) / max;
 }
 
 /** The point `r` out from the dial's middle at angle `a` (deg clockwise from up). */

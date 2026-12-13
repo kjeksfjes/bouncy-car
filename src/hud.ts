@@ -1,4 +1,5 @@
 import { DEV_FROM_URL } from './constants';
+import type { SpeedUnit } from './settings';
 import { Speedometer } from './speedometer';
 import type { Car } from './vehicle/car';
 
@@ -164,8 +165,14 @@ export class Hud {
     this.root.classList.toggle('light-ink', light);
   }
 
+  /** Shows speeds in `unit` (see Settings.speedUnit). */
+  setSpeedUnit(unit: SpeedUnit): void {
+    this.dial.setUnit(unit);
+  }
+
   setPaused(paused: boolean): void {
     this.paused.classList.toggle('visible', paused);
+    this.root.classList.toggle('paused', paused);
   }
 
   /** Lights up the photo camera's mode on its card (see PhotoLock). */

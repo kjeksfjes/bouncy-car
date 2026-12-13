@@ -105,6 +105,8 @@ export class OrbitCamera {
   private zoom = 1;
   /** Speed (m/s) the framing was last set for; kept while paused. */
   private speed = 0;
+  /** How much of the shake and the landing dip shows: 1 all, 0 none (the player's setting, see SHAKE_SCALE). */
+  shakeScale = 1;
   private trauma = 0;
   private time = 0;
   private kickY = 0;
@@ -259,11 +261,11 @@ export class OrbitCamera {
     this.kickVel += (-this.kickY * KICK.stiffness - this.kickVel * KICK.damping) * gt;
     this.kickY += this.kickVel * gt;
 
-    const shake = this.trauma * this.trauma;
+    const shake = this.trauma * this.trauma * this.shakeScale;
     this.trauma = Math.max(0, this.trauma - SHAKE.decay * gt);
     const n = (seed: number) => this.noise(this.time * SHAKE.frequency, seed);
     this.camera.position.copy(_desired);
-    this.camera.position.y += this.kickY + lift;
+    this.camera.position.y += this.kickY * this.shakeScale + lift;
     this.camera.position.x += n(1) * shake * SHAKE.offset;
     this.camera.position.y += n(2) * shake * SHAKE.offset;
     this.camera.position.z += n(3) * shake * SHAKE.offset;
