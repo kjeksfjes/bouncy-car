@@ -11,21 +11,33 @@ export const FOOTPRINT = {
 };
 
 /**
- * Where a reset puts a car that's against a trunk: rings round it, `ringStep` m apart out to
- * `maxReach` m, `perRing` spots on the first ring (more further out, so they stay about as far
- * apart), each tried at `yaws` headings. A spot fits when the whole footprint is `margin` m clearer
- * than touching. Of the fits on the nearest ring, the best faces the longest clear run ahead (up
- * to `lookAhead` m), less `costOffDownhill` per radian off downhill.
+ * Where a reset puts a car: rings round it, `ringStep` m apart out to `maxReach` m, `perRing` spots
+ * on the first ring (more further out, so they stay about as far apart), each tried at `yaws`
+ * headings. A spot fits when the whole footprint is `margin` m clearer than touching a trunk or
+ * boulder and the ground under it tilts no more than `maxTilt` (rise per m) along or across. From
+ * a fit, the car can drive on as far as nothing touches its footprint and the ground ahead rises
+ * no more than `maxRise` per m (no climbing a wall), up to `lookAhead` m; a fit is good when that's
+ * at least `minRun` m. Of the good fits on the nearest ring, the best faces the longest run, less
+ * `costOffDownhill` per radian off downhill; with no good fit in reach, the longest run of any.
  */
 const RESET = {
   ringStep: 0.75,
-  maxReach: 10,
+  maxReach: 20,
   perRing: 8,
   yaws: 16,
   margin: 0.3,
   lookAhead: 15,
+  minRun: 6,
+  maxTilt: 0.7,
+  maxRise: 0.7,
   costOffDownhill: 3,
 };
+
+/** The headings a reset tries (RESET.yaws of them round), nearest downhill first: the likeliest best come first. */
+const HEADINGS = Array.from({ length: RESET.yaws }, (_, k) => ((k / RESET.yaws) * 2 - 1) * Math.PI).sort((a, b) => Math.abs(a) - Math.abs(b));
+
+/** The ground's height (m) at (x, z), for whether a car can stand and drive there. */
+export type GroundHeight = (x: number, z: number) => number;
 
 export interface Pose {
   x: number;
@@ -45,16 +57,18 @@ export function footprintClear(obstacles: Obstacles, x: number, z: number, yaw: 
 }
 
 /**
- * Where to put a car back on its wheels when it's up against a trunk or boulder: the nearest spot
- * the whole car fits, facing the most open way (leaning downhill). Null when it isn't touching
- * anything (then it goes back on its wheels where it is, facing as it was), or when nothing fits
- * within reach.
+ * Where to put a car back on its wheels: where it is, facing as it was, if it can drive on from
+ * there (see RESET); otherwise the nearest spot (from `from` m out) where it fits and can drive on,
+ * facing the most open way (leaning downhill): turned on the spot when that's enough. Null for
+ * where it is, facing as it was: when it can drive on from there, or when nothing fits in reach.
  */
-export function clearPose(obstacles: Obstacles, x: number, z: number, yaw: number): Pose | null {
+export function clearPose(obstacles: Obstacles, ground: GroundHeight, x: number, z: number, yaw: number, from = 0): Pose | null {
   const R = RESET;
   const clearance = FOOTPRINT.clearance + R.margin;
-  if (footprintClear(obstacles, x, z, yaw, FOOTPRINT.clearance)) return null;
-  for (let r = 0; r <= R.maxReach + 1e-6; r += R.ringStep) {
+  if (from === 0 && footprintClear(obstacles, x, z, yaw, FOOTPRINT.clearance) && level(ground, x, z, yaw) && clearRun(obstacles, ground, x, z, yaw) >= R.minRun) return null;
+  let fallback: Pose | null = null;
+  let fallbackRun = -1;
+  for (let r = from; r <= R.maxReach + 1e-6; r += R.ringStep) {
     const spots = r === 0 ? 1 : Math.max(R.perRing, Math.round((R.perRing * r) / R.ringStep));
     let best: Pose | null = null;
     let bestScore = -Infinity;
@@ -62,10 +76,18 @@ export function clearPose(obstacles: Obstacles, x: number, z: number, yaw: numbe
       const angle = (s / spots) * Math.PI * 2;
       const sx = x + Math.cos(angle) * r;
       const sz = z + Math.sin(angle) * r;
-      for (let k = 0; k < R.yaws; k++) {
-        const facing = ((k / R.yaws) * 2 - 1) * Math.PI;
-        if (!footprintClear(obstacles, sx, sz, facing, clearance)) continue;
-        const score = clearRun(obstacles, sx, sz, facing) - Math.abs(facing) * R.costOffDownhill;
+      for (const facing of HEADINGS) {
+        // Not when even the longest run couldn't beat the best here, once there's a fallback.
+        const most = R.lookAhead - Math.abs(facing) * R.costOffDownhill;
+        if (most <= bestScore && fallback) continue;
+        if (!footprintClear(obstacles, sx, sz, facing, clearance) || !level(ground, sx, sz, facing)) continue;
+        const run = clearRun(obstacles, ground, sx, sz, facing);
+        if (run > fallbackRun) {
+          fallbackRun = run;
+          fallback = { x: sx, z: sz, yaw: facing };
+        }
+        if (run < R.minRun) continue;
+        const score = run - Math.abs(facing) * R.costOffDownhill;
         if (score > bestScore) {
           bestScore = score;
           best = { x: sx, z: sz, yaw: facing };
@@ -74,15 +96,32 @@ export function clearPose(obstacles: Obstacles, x: number, z: number, yaw: numbe
     }
     if (best) return best;
   }
-  return null;
+  return fallback;
 }
 
-/** How far (m, up to RESET.lookAhead) the car could drive straight on from (x, z, yaw) before its footprint touches anything. */
-function clearRun(obstacles: Obstacles, x: number, z: number, yaw: number): number {
+/** Whether the ground under a car at (x, z, yaw) tilts no more than RESET.maxTilt along and across it. */
+function level(ground: GroundHeight, x: number, z: number, yaw: number): boolean {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const along = Math.abs(ground(x + fx * 1.7, z + fz * 1.7) - ground(x - fx * 1.7, z - fz * 1.7)) / 3.4;
+  const across = Math.abs(ground(x - fz * 0.9, z + fx * 0.9) - ground(x + fz * 0.9, z - fx * 0.9)) / 1.8;
+  return along <= RESET.maxTilt && across <= RESET.maxTilt;
+}
+
+/**
+ * How far (m, up to RESET.lookAhead) the car could drive straight on from (x, z, yaw) before its
+ * footprint touches anything or the ground ahead rises too steeply to climb (RESET.maxRise).
+ */
+function clearRun(obstacles: Obstacles, ground: GroundHeight, x: number, z: number, yaw: number): number {
   const dx = -Math.sin(yaw);
   const dz = -Math.cos(yaw);
+  let height = ground(x, z);
   for (let d = 1; d <= RESET.lookAhead; d++) {
-    if (!footprintClear(obstacles, x + dx * d, z + dz * d, yaw)) return d - 1;
+    const ax = x + dx * d;
+    const az = z + dz * d;
+    const next = ground(ax, az);
+    if (next - height > RESET.maxRise || !footprintClear(obstacles, ax, az, yaw)) return d - 1;
+    height = next;
   }
   return RESET.lookAhead;
 }

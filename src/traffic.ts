@@ -162,6 +162,9 @@ export class Traffic {
     this.active.splice(i, 1);
   }
 
+  /** The ground's height, for where a reset puts a car (see clearPose). */
+  private readonly ground = (x: number, z: number): number => this.field.height(x, z);
+
   update(dt: number, player: THREE.Vector3, view: Visibility): void {
     const T = TRAFFIC;
     for (const a of this.active) {
@@ -169,8 +172,8 @@ export class Traffic {
       const p = a.car.position;
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(a.car.model.root.quaternion);
       const yaw = Math.atan2(-fwd.x, -fwd.z);
-      // Clear of a trunk or boulder the wreck lies against, as the player's new car is.
-      const to = clearPose(this.obstacles, p.x, p.z, yaw) ?? { x: p.x, z: p.z, yaw };
+      // Clear of a trunk or boulder the wreck lies against, where it can drive on, as the player's new car is.
+      const to = clearPose(this.obstacles, this.ground, p.x, p.z, yaw) ?? { x: p.x, z: p.z, yaw };
       a.car.dispose();
       a.car = this.createCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, a.paint);
     }
@@ -187,7 +190,7 @@ export class Traffic {
       const underground = !blewUp && pos.y < this.field.height(pos.x, pos.z) - T.underground;
       // Racing, it's put back on the ground instead: it stays in the race.
       if (underground && this.race) {
-        car.resetUpright(this.field, clearPose(this.obstacles, pos.x, pos.z, 0) ?? undefined);
+        car.resetUpright(this.field, clearPose(this.obstacles, this.ground, pos.x, pos.z, 0) ?? undefined);
         continue;
       }
       const far = !this.race && distance > (car.engineAlive ? T.despawnDistance : T.wreckDespawnDistance);

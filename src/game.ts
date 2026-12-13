@@ -72,6 +72,13 @@ const SLOW_RAMP = 10;
  * so the change can't be seen happening; and ramps it in over `ramp` m. Shift+B looks up to
  * `searchRange` m downhill for where the next biome starts.
  */
+/**
+ * The player's car reset again within `within` s, still within `near` m of where the last reset
+ * put it, is put `further` m further out than the last one looked (up to `most` m): that spot
+ * didn't get it out. Feel values.
+ */
+const RESET_AGAIN = { within: 8, near: 3, further: 4, most: 16 };
+
 /** How quickly the sky and fog follow the biome's warmth (1/s): a few seconds. */
 const WARMTH_EASE = 0.8;
 const BIOME_JUMP = { ahead: 1010, ramp: 400, searchRange: 20_000 };
@@ -223,7 +230,7 @@ export class Game {
   private readonly pointer = new PointerOrbit();
   /** Trees hiding most of the car dissolve in front of it, except in photo mode, where the shot shows them whole. */
   private readonly sight = new SightCut();
-  /** The terrain's height at (x, z), for the exposure's check on whether a ridge hides the sun. */
+  /** The terrain's height at (x, z), for the exposure's check on whether a ridge hides the sun, and where a reset puts a car (see clearPose). */
   private readonly groundHeight = (x: number, z: number): number => this.field.height(x, z);
   private readonly photo: PhotoCamera;
   private readonly map: MapCamera;
@@ -233,6 +240,8 @@ export class Game {
   private readonly lensDirt: LensDirt;
   /** Whether the first frame has drawn the glass shards' warm-up (see Shards.warmUp). */
   private warmedUp = false;
+  /** Where the last reset of the player's car put it (m), when (s, see lastTime) and how far out it looked (see resetCar). */
+  private lastReset: { x: number; z: number; at: number; from: number } | null = null;
   /** Last sane position of the player's car, where N respawns if the physics blew up. */
   private readonly lastSafe = new THREE.Vector3();
   private readonly bufferSize = new THREE.Vector2();
@@ -1368,14 +1377,22 @@ export class Game {
   }
 
   /**
-   * Puts a car back on its wheels: clear of a trunk or boulder it's against (the nearest spot it
-   * fits, facing the most open way, see clearPose), otherwise at `fallback` or where it is.
+   * Puts a car back on its wheels where it can drive on: clear of a trunk or boulder, not facing a
+   * wall (the nearest such spot, facing the most open way, see clearPose), otherwise at `fallback`
+   * or where it is. The player's car reset again soon where the last reset put it (see
+   * RESET_AGAIN) goes further each time: that spot didn't get it out.
    */
   private resetCar(car: Car, fallback?: Pose): void {
     const p = car.position;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     const yaw = Math.atan2(-fwd.x, -fwd.z);
-    car.resetUpright(this.field, clearPose(this.obstacles, p.x, p.z, yaw) ?? fallback);
+    const R = RESET_AGAIN;
+    const last = this.lastReset;
+    const again = car === this.car && last !== null && this.lastTime / 1000 - last.at < R.within && Math.hypot(p.x - last.x, p.z - last.z) < R.near;
+    const from = again ? Math.min(last.from + R.further, R.most) : 0;
+    const to = clearPose(this.obstacles, this.groundHeight, p.x, p.z, yaw, from) ?? fallback;
+    car.resetUpright(this.field, to);
+    if (car === this.car) this.lastReset = { x: to?.x ?? p.x, z: to?.z ?? p.z, at: this.lastTime / 1000, from };
   }
 
   /** A race from here: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
@@ -1420,8 +1437,8 @@ export class Game {
   private replaceCar(): void {
     const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
-    // Clear of a trunk or boulder the wreck lies against (see clearPose), as a reset is.
-    const to = clearPose(this.obstacles, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
+    // Clear of a trunk or boulder the wreck lies against, where it can drive on (see clearPose), as a reset is.
+    const to = clearPose(this.obstacles, this.groundHeight, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
     this.car.dispose();
     this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw);
   }
