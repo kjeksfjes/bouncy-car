@@ -505,8 +505,16 @@ export class Game {
     if (this.input.consume('Escape')) this.togglePause();
     // Paused, the card's keys: its tabs and settings (see PauseMenu).
     if (this.paused && !this.photoMode) this.pauseMenu.keys(this.input);
-    // ? (by the character, wherever it sits on the keyboard) shows and hides the controls.
-    if (this.input.consume('char:?')) this.hud.toggleLegend();
+    // ? (by the character, wherever it sits on the keyboard): in photo mode or dev mode it hides and
+    // shows their card; else it pauses with the controls open, or resumes if they're open.
+    if (this.input.consume('char:?')) {
+      if (this.photoMode || this.devMode) this.hud.toggleLegend();
+      else if (this.paused && this.pauseMenu.showing === 'controls') this.togglePause();
+      else {
+        if (!this.paused) this.togglePause();
+        this.pauseMenu.open('controls');
+      }
+    }
     // While paused, only the camera and mute keys act; the rest are dropped, not queued.
     // Dev: Shift+N lines the AI cars up beside you, now and at every start (it also presses N, so it goes first).
     // Dev: Shift+S saves what the AI cars did and weighed lately to ai-logs/ (it also presses S, the brake, for a moment).

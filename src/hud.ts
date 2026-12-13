@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import { DEV_FROM_URL } from './constants';
 import type { SpeedUnit } from './settings';
 import { Speedometer } from './speedometer';
@@ -16,11 +17,12 @@ const STORM_INK = { toLight: 0.4, toDark: 0.3 };
 /** How long photo mode shows the slow-motion badge after a change (ms). */
 const SLOW_FLASH_MS = 1500;
 /**
- * Where H's hiding each card is remembered, for the next time the game is played (this browser
- * only): the driving card, the dev card (so it shows on entering dev mode until hidden there) and
- * photo mode's.
+ * Where ?'s hiding each card is remembered, for the next time the game is played (this browser
+ * only): the dev card (so it shows on entering dev mode until hidden there) and photo mode's.
  */
-const HIDDEN_KEY = { play: 'bouncy-car:controls-hidden', dev: 'bouncy-car:dev-controls-hidden', photo: 'bouncy-car:photo-controls-hidden' };
+const HIDDEN_KEY = { dev: 'bouncy-car:dev-controls-hidden', photo: 'bouncy-car:photo-controls-hidden' };
+/** How far the car goes (m, as the crow flies from where it was first seen) before the start's hint goes. */
+const HINT_GONE_AFTER = 150;
 type Card = keyof typeof HIDDEN_KEY;
 
 /**
@@ -44,15 +46,18 @@ export class Hud {
   private readonly splits = document.getElementById('splits')!;
   private readonly legend = document.getElementById('legend')!;
   private readonly devLegend = document.getElementById('dev-legend')!;
-  private readonly playLegend = document.getElementById('play-legend')!;
+  private readonly hint = document.getElementById('hint')!;
+  /** Where the car was first seen, for the hint (see HINT_GONE_AFTER); null once it's gone. */
+  private hintFrom: THREE.Vector3 | null | undefined;
   private readonly goto = document.getElementById('goto') as HTMLFormElement;
   private readonly root = document.getElementById('hud')!;
   private lightInk = false;
   private devMode = DEV_FROM_URL;
   private photo = false;
+  /** Whether the pause card shows (see setPaused). */
+  private pausedNow = false;
   /** ? hides the card in front of you until pressed again, each on its own (see toggleLegend). */
   private readonly hidden: Record<Card, boolean> = {
-    play: readHidden(HIDDEN_KEY.play),
     dev: readHidden(HIDDEN_KEY.dev),
     photo: readHidden(HIDDEN_KEY.photo),
   };
@@ -173,6 +178,9 @@ export class Hud {
   setPaused(paused: boolean): void {
     this.paused.classList.toggle('visible', paused);
     this.root.classList.toggle('paused', paused);
+    this.pausedNow = paused;
+    if (paused) this.hintFrom = null;
+    this.showLegend();
   }
 
   /** Lights up the photo camera's mode on its card (see PhotoLock). */
@@ -193,11 +201,11 @@ export class Hud {
   }
 
   /**
-   * H: hides or shows the card in front of you, and remembers it: photo mode's in photo mode, else
-   * the dev card in dev mode or the driving card.
+   * ?: hides or shows the card in front of you, and remembers it: photo mode's in photo mode, else
+   * the dev card (see Game for ? outside both).
    */
   toggleLegend(): void {
-    const card: Card = this.photo ? 'photo' : this.devMode ? 'dev' : 'play';
+    const card: Card = this.photo ? 'photo' : 'dev';
     this.hidden[card] = !this.hidden[card];
     try {
       localStorage.setItem(HIDDEN_KEY[card], this.hidden[card] ? '1' : '0');
@@ -208,18 +216,23 @@ export class Hud {
   }
 
   /**
-   * One card at a time in the bottom left corner: the driving card (which tells how to get into photo
-   * mode), or in photo mode only its own controls, with how to play on and get out again. In dev
-   * mode the dev shortcuts show on the right instead of the driving card (but not in photo mode),
-   * and the inspection legend has the corner. Each card stays hidden once H hid it.
+   * One card at a time in the bottom left corner: at the start a hint of where the controls are
+   * (until the car has gone a little way, or the game is paused); in photo mode its own controls,
+   * with how to play on and get out again; in dev mode the dev shortcuts (but not in photo mode).
+   * Each card stays hidden once ? hid it.
    */
   private showLegend(): void {
-    this.playLegend.classList.toggle('visible', !this.devMode && !this.photo && !this.hidden.play);
+    this.hint.classList.toggle('visible', !this.devMode && !this.photo && !this.pausedNow && this.hintFrom !== null);
     this.legend.classList.toggle('visible', this.photo && !this.hidden.photo);
     this.devLegend.classList.toggle('visible', this.devMode && !this.hidden.dev);
   }
 
   update(car: Car, autopilot: boolean): void {
+    if (this.hintFrom === undefined) this.hintFrom = car.position.clone();
+    else if (this.hintFrom && car.position.distanceTo(this.hintFrom) > HINT_GONE_AFTER) {
+      this.hintFrom = null;
+      this.showLegend();
+    }
     this.autopilot.classList.toggle('visible', autopilot);
     const pct = Math.round(car.integrity * 100);
     this.dial.update({

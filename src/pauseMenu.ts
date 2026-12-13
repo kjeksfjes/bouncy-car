@@ -111,7 +111,12 @@ export class PauseMenu {
     if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
   }
 
-  private open(tab: Tab): void {
+  /** The open tab. */
+  get showing(): Tab {
+    return this.tab;
+  }
+
+  open(tab: Tab): void {
     this.tab = tab;
     this.render();
   }

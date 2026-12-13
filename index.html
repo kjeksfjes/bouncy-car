@@ -93,6 +93,14 @@
         background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
       }
       #prompt.visible { display: flex; }
+      /* At the start, in the bottom left corner: how to find the controls, until you've driven a little or paused. */
+      #hint {
+        position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+        background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+        color: var(--soft); font: 400 15px/1 'Barlow Semi Condensed', system-ui, sans-serif;
+        opacity: 0; transition: opacity 0.6s;
+      }
+      #hint.visible { opacity: 1; }
       /* Dev: where the car is, on one line under the dial, running out to the left. */
       #where, #splits { align-self: flex-end; width: max-content; margin-top: 6px; font-size: 13px; color: rgb(29 39 51 / 0.62); font-variant-numeric: tabular-nums; -webkit-user-select: text; user-select: text; }
       /* Dev: the split timer's line under it (see SplitTimer). */
@@ -180,13 +188,13 @@
       #inspect .row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
       #inspect .swatch { width: 14px; height: 10px; border-radius: 2px; }
       /*
-       * Controls cards (driving, photo mode's while paused, the dev shortcuts), kin to the position
+       * Controls cards (photo mode's while paused, the dev shortcuts), kin to the position
        * board: square, dark ink on the same light glass, Barlow Semi Condensed, an uppercase
        * heading; a bar of the profile colour at its left marks what's on (as the pause card's
        * chosen setting), a wider one what's worth knowing.
        */
       /* The controls cards' and the pause card's inks. */
-      .legend, #paused, #prompt {
+      .legend, #paused, #prompt, #hint {
         --soft: rgb(29 39 51 / 0.62);
         --faint: rgb(29 39 51 / 0.46);
         --line: rgb(29 39 51 / 0.14);
@@ -202,24 +210,23 @@
       .legend header { display: flex; align-items: center; gap: 6px; }
       .legend header svg { width: 13px; height: 13px; stroke-width: 2.2; }
       .legend h2 { margin: 0; font: 600 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; }
-      .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       /* The heading (title, and subtitle if any) stands apart from the list: more room than between rows. */
+      .legend .how { margin: 6px 0 0; font-size: 13px; color: var(--soft); }
       .legend header + .actions, .legend .how + .actions { margin-top: 10px; }
-      /* The driving and dev cards as the pause card: its room inside, and its heading, without an icon. */
-      :is(#play-legend, #dev-legend) { padding: 14px 16px 12px; }
-      :is(#play-legend, #dev-legend) header svg { display: none; }
-      :is(#play-legend, #dev-legend) h2 {
+      /* The dev card as the pause card: its room inside, and its heading, without an icon. */
+      #dev-legend { padding: 14px 16px 12px; }
+      #dev-legend header svg { display: none; }
+      #dev-legend h2 {
         color: rgb(var(--profile)); font: 800 28px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.04em;
       }
-      :is(#play-legend, #dev-legend) header + .actions { margin-top: 12px; }
-      /* The dev card's shortcuts in groups, each under a small heading, in two columns. */
-      #dev-legend .groups { display: grid; grid-template-columns: auto auto; gap: 0 32px; margin-top: 12px; }
-      #dev-legend section + section { margin-top: 14px; }
-      #dev-legend h3 {
+      /* The dev and pause cards' keys in groups, each under a small heading, in two columns. */
+      :is(.legend, #paused) .groups { display: grid; grid-template-columns: auto auto; gap: 0 32px; margin-top: 12px; }
+      :is(.legend, #paused) section + section { margin-top: 14px; }
+      :is(.legend, #paused) h3 {
         margin: 0 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--line); color: var(--soft);
         font: 600 12px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
       }
-      .legend kbd, #paused kbd, #prompt kbd {
+      .legend kbd, #paused kbd, #prompt kbd, #hint kbd {
         display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 2px; text-align: center;
         font: 500 12px/17px 'Barlow Semi Condensed', system-ui, sans-serif; color: var(--ink);
         background: rgb(255 255 255 / 0.75); border: 1px solid var(--cap); border-bottom-width: 2px;
@@ -231,8 +238,8 @@
        * Paused (not in photo mode), top middle under the compass (which ends at 84px), low enough
        * for its tabs to clear it: a card of the controls cards' glass, the word extra bold in the
        * profile colour, and its pages (see PauseMenu), each in the same place so the card keeps its
-       * size: what you can do now, as the photo-mode card lists it (each action on the left, its
-       * key or move lined up on the right), and the settings. It takes clicks while it shows.
+       * width (its height that of the open one): the controls, in groups, and the settings. It
+       * takes clicks while it shows.
        */
       #paused {
         position: absolute; top: 140px; left: 50%; transform: translate(-50%, 6px); opacity: 0; transition: opacity 0.25s, transform 0.25s;
@@ -246,11 +253,17 @@
       }
       #paused .pages { display: grid; }
       #paused .page { grid-area: 1 / 1; }
-      #paused .page:not(.open) { visibility: hidden; }
+      #paused .page:not(.open) { visibility: hidden; height: 0; overflow: hidden; }
+      #paused .groups { margin-top: 0; }
+      /* What you can do while paused, first and on one line: each how, then what it does. */
+      #paused .now { display: flex; gap: 22px; margin: 0 0 16px; padding: 8px 10px; background: rgb(var(--profile) / 0.07); }
+      #paused .now > span { display: flex; align-items: center; gap: 4px; }
+      #paused .now kbd { margin-right: 3px; }
+      #paused .now .how { display: flex; align-items: center; margin-right: 6px; color: var(--soft); }
+      #paused .now .how kbd { margin: 0 1px 0 0; }
+      #paused .now .or { margin: 0 4px; font-size: 13px; color: var(--faint); }
       #paused ul { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; list-style: none; }
       #paused li { display: flex; align-items: center; min-height: 22px; }
-      #paused .how-to { display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 28px; color: var(--soft); }
-      #paused .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
       /*
        * Its tabs on its top edge, of the card's glass: each a shape behind its label leaning out at
        * its sides, its top corners rounded (a rounded box tipped back in perspective, so it narrows
@@ -295,20 +308,20 @@
        * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
        * mouse move, or either) lined up on the right, so the keys read down a column.
        */
-      .legend .actions { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-      .legend .actions li { display: flex; align-items: center; gap: 8px; min-height: 22px; white-space: nowrap; }
-      .legend .how-to { order: 2; display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 16px; color: var(--soft); }
-      .legend .how-to .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
-      .legend .aside { order: 1; font-size: 13px; color: var(--faint); }
+      :is(.legend, #paused) .actions { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      :is(.legend, #paused) .actions li { display: flex; align-items: center; gap: 8px; min-height: 22px; white-space: nowrap; }
+      :is(.legend, #paused) .how-to { order: 2; display: flex; align-items: center; gap: 3px; margin-left: auto; padding-left: 16px; color: var(--soft); }
+      :is(.legend, #paused) .how-to .or { margin: 0 3px; font-size: 13px; color: var(--faint); }
+      :is(.legend, #paused) .aside { order: 1; font-size: 13px; color: var(--faint); }
       /* One of a few modes (photo mode's camera), or a dev setting that stays on until switched off: in slate while it's on. */
       .legend .actions li[data-lock], .legend .actions li[data-dev] { margin: 0 -6px; padding: 0 6px; }
-      .legend .actions li[data-dev].sub { padding-left: 11px; }
+      :is(.legend, #paused) .actions li[data-dev].sub { padding-left: 11px; }
       .legend .actions li[data-lock] { color: var(--soft); }
       .legend .actions li.active { background: rgb(var(--profile) / 0.07); box-shadow: inset 3px 0 0 rgb(var(--profile)); }
       /* A variant of the action above it (another key for more of the same), indented under it behind an elbow. */
-      .legend .actions .sub { padding-left: 5px; color: var(--soft); }
-      .legend .actions .sub kbd { color: var(--soft); background: rgb(255 255 255 / 0.5); border-color: rgb(29 39 51 / 0.2); }
-      .legend .actions .sub::before {
+      :is(.legend, #paused) .actions .sub { padding-left: 5px; color: var(--soft); }
+      :is(.legend, #paused) .actions .sub kbd { color: var(--soft); background: rgb(255 255 255 / 0.5); border-color: rgb(29 39 51 / 0.2); }
+      :is(.legend, #paused) .actions .sub::before {
         content: ''; flex: none; width: 8px; height: 9px; margin-right: -3px; transform: translateY(-4px);
         border-left: 1.5px solid rgb(29 39 51 / 0.3); border-bottom: 1.5px solid rgb(29 39 51 / 0.3);
       }
@@ -370,41 +383,7 @@
     <div id="app"></div>
     <div id="loading">Building mountain…</div>
     <div id="hud">
-      <div id="play-legend" class="legend" aria-label="Driving controls">
-        <header>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="M3.5 10.5 10 12M20.5 10.5 14 12M12 14v7"/></svg>
-          <h2>Driving</h2>
-        </header>
-        <ul class="actions">
-          <li>Throttle<span class="how-to"><kbd>↑</kbd><span class="or">or</span><kbd>W</kbd></span></li>
-          <li>Brake and reverse<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="aside">press again to reverse</span></li>
-          <li>Steer<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
-          <li>Handbrake<span class="how-to"><kbd>Space</kbd></span><span class="aside">hold to slide, tap to park</span></li>
-          <li>Horn<span class="how-to"><kbd>H</kbd></span></li>
-          <li>Level out in the air<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span></li>
-          <li>Roll in the air<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
-        </ul>
-        <hr />
-        <ul class="actions">
-          <li>Camera<span class="how-to"><kbd>C</kbd></span><span class="aside">drag orbits, scroll zooms</span></li>
-          <li>Slow motion<span class="how-to"><kbd>T</kbd></span></li>
-          <li class="sub">Slower<span class="how-to"><kbd>'</kbd></span></li>
-          <li class="sub">Faster<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>'</kbd></span></li>
-          <li>Autopilot<span class="how-to"><kbd>P</kbd></span></li>
-          <li class="sub">With what it weighs shown<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>P</kbd></span></li>
-          <li>Reset upright<span class="how-to"><kbd>R</kbd></span></li>
-          <li>New car<span class="how-to"><kbd>N</kbd></span></li>
-          <li>Race from here<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>R</kbd></span><span class="aside">again to stop racing</span></li>
-          <li>Next biome ahead<span class="how-to"><kbd>B</kbd></span></li>
-          <li class="sub">Go straight there<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>B</kbd></span></li>
-          <li>Mute<span class="how-to"><kbd>M</kbd></span></li>
-        </ul>
-        <div class="feature">
-          <kbd>Esc</kbd>
-          <div><strong>Pause and photo mode</strong><small>Paused, right-drag or <kbd data-key="shift">⇧</kbd>-drag to start it</small></div>
-        </div>
-        <footer><kbd>?</kbd> hide controls</footer>
-      </div>
+      <div id="hint"><kbd>Esc</kbd>pause and controls</div>
       <div id="toast"></div>
       <div id="ai-reason"></div>
       <div id="inspect"></div>
@@ -412,12 +391,63 @@
         <nav class="tabs" role="tablist"><span role="tab" data-tab="controls" class="open">Controls</span><span role="tab" data-tab="settings">Settings</span></nav>
         <h2>Paused</h2>
         <div class="pages">
-          <ul class="page open" data-page="controls" role="tabpanel">
-            <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
-            <li>Look around<span class="how-to">Drag<span class="or">and</span>Scroll</span></li>
-            <li>Camera<span class="how-to"><kbd>C</kbd></span></li>
-            <li>Photo mode<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Drag</span></li>
-          </ul>
+          <div class="page open" data-page="controls" role="tabpanel">
+            <p class="now">
+              <span><kbd>Esc</kbd>Resume</span>
+              <span><span class="how">Drag<span class="or">and</span>Scroll</span>Look around</span>
+              <span><span class="how">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd>-drag</span>Start photo mode</span>
+            </p>
+            <div class="groups">
+              <div>
+                <section>
+                  <h3>Drive</h3>
+                  <ul class="actions">
+                    <li>Throttle<span class="how-to"><kbd>↑</kbd><span class="or">or</span><kbd>W</kbd></span></li>
+                    <li>Brake and reverse<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="aside">press again to reverse</span></li>
+                    <li>Steer<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
+                    <li>Handbrake<span class="how-to"><kbd>Space</kbd></span><span class="aside">hold to slide, tap to park</span></li>
+                    <li>Horn<span class="how-to"><kbd>H</kbd></span></li>
+                  </ul>
+                </section>
+                <section>
+                  <h3>In the air</h3>
+                  <ul class="actions">
+                    <li>Level out<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span></li>
+                    <li>Roll<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
+                  </ul>
+                </section>
+                <section>
+                  <h3>Camera and sound</h3>
+                  <ul class="actions">
+                    <li>Camera<span class="how-to"><kbd>C</kbd></span><span class="aside">drag orbits, scroll zooms</span></li>
+                    <li>Slow motion<span class="how-to"><kbd>T</kbd></span></li>
+                    <li class="sub">Slower<span class="how-to"><kbd>'</kbd></span></li>
+                    <li class="sub">Faster<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>'</kbd></span></li>
+                    <li>Mute<span class="how-to"><kbd>M</kbd></span></li>
+                  </ul>
+                </section>
+              </div>
+              <div>
+                <section>
+                  <h3>Car</h3>
+                  <ul class="actions">
+                    <li>Reset upright<span class="how-to"><kbd>R</kbd></span></li>
+                    <li>New car<span class="how-to"><kbd>N</kbd></span></li>
+                    <li>Autopilot<span class="how-to"><kbd>P</kbd></span></li>
+                    <li class="sub">With what it weighs shown<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>P</kbd></span></li>
+                  </ul>
+                </section>
+                <section>
+                  <h3>Course</h3>
+                  <ul class="actions">
+                    <li>Race from here<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>R</kbd></span><span class="aside">again to stop racing</span></li>
+                    <li>Next biome ahead<span class="how-to"><kbd>B</kbd></span></li>
+                    <li class="sub">Go straight there<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>B</kbd></span></li>
+                  </ul>
+                </section>
+              </div>
+            </div>
+          </div>
           <div class="page" data-page="settings" role="tabpanel">
             <ul class="settings"></ul>
             <p class="keys"><kbd>Tab</kbd> next tab<span class="gap"></span><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>←</kbd><kbd>→</kbd> change</p>
@@ -433,7 +463,7 @@
         <ul class="actions">
           <li>Orbit round the point<span class="how-to">Drag</span></li>
           <li>Turn the camera<span class="how-to">Right-drag<span class="or">or</span><kbd data-key="shift">⇧</kbd> Arrows</span></li>
-          <li>Pan<span class="how-to"><kbd data-key="shift">⇧</kbd> Drag<span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
+          <li>Pan<span class="how-to"><kbd data-key="shift">⇧</kbd>-drag<span class="or">or</span><kbd>←</kbd><kbd>→</kbd></span></li>
           <li>Forward and back<span class="how-to">Scroll<span class="or">or</span><kbd>↑</kbd><kbd>↓</kbd></span></li>
           <li>Zoom the lens<span class="how-to"><kbd data-key="shift">⇧</kbd> Scroll</span></li>
         </ul>
