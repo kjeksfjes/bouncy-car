@@ -3,6 +3,12 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.15.1 – "Runs in Firefox" (2026-12-14)
+
+- **Fix:** the game runs in Firefox. Placing the sound's listener used a
+  part of Web Audio that Firefox doesn't have, so the game stopped with
+  "Something broke" on its first frame; it now uses the older way there.
+
 ## v0.15.0 – "Races and Rivals" (2026-12-14)
 
 The mountain gets rivals: races against a mixed field of AI drivers to a
