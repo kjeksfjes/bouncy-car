@@ -584,6 +584,15 @@ export class Game {
       this.keepDev({ eagerHonks });
       this.hud.toast(eagerHonks ? 'HONKS: ALWAYS' : 'HONKS: NOW AND THEN');
     }
+    // Dev: 5 and Shift+5 try a 1970s car's brakes that lock, full or softer (see Car.brakes); again, back to never locking.
+    const softBrakes = this.devMode && this.input.consume('shift:Digit5');
+    const lockBrakes = this.devMode && this.input.consume('Digit5') && !softBrakes;
+    if (softBrakes || lockBrakes) {
+      const mode = softBrakes ? 'soft' : 'lock';
+      Car.brakes = Car.brakes === mode ? 'abs' : mode;
+      this.keepDev({ brakes: Car.brakes });
+      this.hud.toast(Car.brakes === 'abs' ? 'BRAKES: NEVER LOCK' : Car.brakes === 'lock' ? 'BRAKES: LOCK PAST GRIP' : 'BRAKES: SOFTER, LOCK ON SLIPPERY GROUND');
+    }
     // Dev: E silences the engines, to hear the rest better (not the E in typing the dev word).
     if (this.devMode && this.input.consume('KeyE') && !this.input.startsTyping(DEV_WORD)) {
       const enginesOff = this.audio.toggleEngines();
@@ -1217,6 +1226,7 @@ export class Game {
     this.audio.setEnginesOff(false);
     this.audio.setEagerHonks(false);
     if (this.devKept.colliders) this.colliderView.toggle();
+    Car.brakes = DEV_DEFAULTS.brakes;
     this.keepDev(DEV_DEFAULTS);
   }
 
@@ -1229,8 +1239,8 @@ export class Game {
 
   /** Dev: lights up the dev card's rows for what's on now. */
   private markDevCard(): void {
-    const { enginesOff, eagerHonks, colliders, grid } = this.devKept;
-    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+    const { enginesOff, eagerHonks, colliders, grid, brakes } = this.devKept;
+    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, brakesLock: brakes === 'lock', brakesSoft: brakes === 'soft', inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
   }
 
   /** Dev: the settings as they were left last time (see DEV_STORE). */
@@ -1238,6 +1248,7 @@ export class Game {
     const kept = this.devKept;
     this.audio.setEnginesOff(kept.enginesOff);
     this.audio.setEagerHonks(kept.eagerHonks);
+    Car.brakes = kept.brakes;
     if (kept.colliders) this.colliderView.toggle();
     this.inspectMode = kept.inspect;
     this.terrain.inspect = kept.inspect;
@@ -1497,7 +1508,7 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 /**
  * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
  * honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
- * cars lined up beside you (Shift+N). Kept in the browser
+ * cars lined up beside you (Shift+N), brakes that lock (5, Shift+5: see Car.brakes). Kept in the browser
  * under DEV_STORE, so a reload in dev mode comes back with them; leaving dev mode clears them.
  */
 interface DevSettings {
@@ -1506,8 +1517,9 @@ interface DevSettings {
   colliders: boolean;
   inspect: InspectMode | null;
   grid: boolean;
+  brakes: typeof Car.brakes;
 }
-const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false };
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false, brakes: 'abs' };
 
 /** What a lined-up car does while it waits for the player's throttle. */
 const HOLD_STILL: CarInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, holdStill: true };
@@ -1523,6 +1535,7 @@ function storedDev(): DevSettings {
     ...parsed,
     // A view kept by name may be gone from a later build.
     inspect: INSPECT_MODES.find((mode) => mode === parsed.inspect) ?? null,
+    brakes: (['abs', 'lock', 'soft'] as const).find((mode) => mode === parsed.brakes) ?? DEV_DEFAULTS.brakes,
   };
 }
 

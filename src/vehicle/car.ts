@@ -73,7 +73,7 @@ export interface TyreState {
   readonly roll: number;
   /** What this tyre carries, as a share of a quarter of the car's weight: 1 standing still on four wheels. */
   readonly load: number;
-  /** Locked by the handbrake while on the ground: skidding along instead of rolling. */
+  /** Locked by the handbrake (or the brake, see Car.brakes) while on the ground: skidding along instead of rolling. */
   readonly locked: boolean;
   /** Turned by the engine (the rear wheels on a rear-wheel-drive car). */
   readonly driven: boolean;
@@ -92,6 +92,8 @@ interface Wheel extends TyreState {
   knocks: number;
   grounded: boolean;
   locked: boolean;
+  /** Locked by the brake: asked for more than its grip, it slides till the brake lets go (see Car.brakes). */
+  brakeLocked: boolean;
   compression: number;
   /** Current spring length, also drives the visual wheel position. */
   suspLen: number;
@@ -197,6 +199,13 @@ const _pt = new THREE.Vector3();
 const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
+/**
+ * A 1970s car's brakes (see Car.brakes): `front` of the braking on the front wheels (discs in front,
+ * drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on rather than spinning),
+ * `soft` × engine.brakeForce for the weaker brake, and a locked wheel rolls again below `unlockBelow`
+ * m/s (stopped, it holds still either way). Estimates, for trying by feel.
+ */
+const PERIOD_BRAKES = { front: 0.65, soft: 0.73, unlockBelow: 0.5 };
 const _contactLocal = new THREE.Vector3();
 const _give = { give: 1, spread: 1 };
 /** A hit's middle, car-local (see groundGive). */
@@ -243,6 +252,13 @@ export class Car {
    * push and the same launch (see wheels.rearShare, wheels.launch). The player's setting (see Settings).
    */
   static tractionControl = false;
+  /**
+   * Dev, for trying a 1970s car's brakes (see PERIOD_BRAKES): `abs` the brake never locks a wheel
+   * (it brakes as hard as the grip allows, and the car still steers); `lock` a wheel the brake asks
+   * more of than its grip locks and slides as the handbrake's do, till the brake lets go; `soft`
+   * as `lock`, with a weaker brake that locks only on slippery ground. All cars alike.
+   */
+  static brakes: 'abs' | 'lock' | 'soft' = 'abs';
 
   readonly body: RAPIER.RigidBody;
   readonly model: CarModel;
@@ -458,6 +474,7 @@ export class Car {
           roll: 0,
           load: 0,
           locked: false,
+          brakeLocked: false,
           visual: this.model.wheels[i++],
         });
       }
@@ -633,10 +650,16 @@ export class Car {
       const vLat = _vel.dot(_rg);
       const stopLong = (Math.abs(vLong) * mEff) / dt; // force that would stop rolling this step
 
-      const handbrake = input.handbrake && !wheel.front;
+      let maxF = Ti.mu * surfaceGrip * load;
+      // What the brake asks of this wheel (N): with brakes that can lock, more of the front's.
+      const B = PERIOD_BRAKES;
+      const lockable = Car.brakes !== 'abs';
+      const brakeAsk = braking * E.brakeForce * (Car.brakes === 'soft' ? B.soft : 1) * (lockable ? (wheel.front ? B.front : 1 - B.front) / 2 : 1 / 4);
+      if (!lockable || braking === 0 || Math.abs(vLong) < B.unlockBelow) wheel.brakeLocked = false;
+      else if (brakeAsk > maxF) wheel.brakeLocked = true;
+      const handbrake = (input.handbrake && !wheel.front) || wheel.brakeLocked;
       let fLat: number;
       let fLong: number;
-      let maxF = Ti.mu * surfaceGrip * load;
       if (handbrake) {
         // Locked: no rolling direction, so it slides, its friction against the whole slip (and,
         // once stopped, holds still up to that friction). The engine can't turn it.
@@ -674,7 +697,7 @@ export class Car {
           const spin = wheel.spin + (push - fLong) * spinUp;
           wheel.spin = spin * wheel.spin > 0 ? spin : 0;
         }
-        if (braking > 0) fLong -= Math.sign(vLong) * Math.min((E.brakeForce / 4) * braking, stopLong);
+        if (braking > 0) fLong -= Math.sign(vLong) * Math.min(brakeAsk, stopLong);
         // Rolling resistance, much more in sand: the tyres sink and push it ahead.
         const rolling = Ti.rollingResistance + sand * (Sd.rolling[0] + (Sd.rolling[1] - Sd.rolling[0]) * this.sandSoft) + snowRolling;
         fLong -= Math.sign(vLong) * Math.min(rolling * load, stopLong);
