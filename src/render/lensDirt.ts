@@ -23,7 +23,10 @@ export type LensSpot = 'snow' | 'dirt';
  *   little brighter at the rim, warm (`colour`, in the screen's colours); one per particle that
  *   sticks; fading over the last `fade` s. Some of it (`mud.share`) is a lump of mud instead, too
  *   near the lens to be in focus: a soft, lumpy, dark smudge over the picture (`mud`: radius
- *   `size`; its edge soft over `edge` of its radius; `opacity` from..to, thinner in places), mud's
+ *   `size`; its edge soft over `edge` of its radius, from..to, so some nearer focus than others;
+ *   lumpy by `lumps` of its radius, from..to, in lumps of `lumpSize` (its radius over it, from..to);
+ *   squashed `squash` times narrower one way than the other, from..to, turned any way; `opacity`
+ *   from..to, thinner in places), mud's
  *   `colour` lit by the picture round it (`light` × how bright it is there, `ambient` always),
  *   and where it's thin the picture shows through, browned (`tint`); it lasts as dirt does;
  * - snow: a round disc as dirt's, white, with a bright rim, and by chance (`blob`) a soft white
@@ -86,7 +89,10 @@ export const LENS = {
   mud: {
     share: 0.3,
     size: [0.09, 0.15],
-    edge: 0.85,
+    edge: [0.5, 0.95],
+    lumps: [0.2, 0.5],
+    lumpSize: [1, 2.2],
+    squash: [1, 1.5],
     opacity: [0.4, 0.7],
     colour: new THREE.Color(0.16, 0.11, 0.07),
     ambient: 0.05,
@@ -166,6 +172,8 @@ interface Spot {
 
 /** How far past a spot's radius its quad reaches (in radii). */
 const MARGIN = 1.05;
+/** How far past its radius a lump of mud's quad reaches: room for its lumps at their biggest (LENS.mud.lumps). */
+const MUD_ROOM = 1 + LENS.mud.lumps[1] / 2;
 
 const VERTEX = /* glsl */ `
   attribute vec2 center;
@@ -189,8 +197,8 @@ const VERTEX = /* glsl */ `
   varying float vRunning;
   varying vec2 vHeading;
   void main() {
-    // Taller than wide, for a drop's room.
-    vP = position.xy * ${MARGIN.toFixed(2)} * (kind > 0.5 && kind < 1.5 ? 1.45 : 1.0);
+    // Taller than wide, for a drop's room; and mud's lumps reach out past its radius.
+    vP = position.xy * ${MARGIN.toFixed(2)} * (kind > 0.5 && kind < 1.5 ? 1.45 : kind > 2.5 ? ${MUD_ROOM.toFixed(2)} : 1.0);
     vCenter = center;
     vRadius = radius;
     vKind = kind;
@@ -373,7 +381,10 @@ const REFRACT = /* glsl */ `
   uniform vec3 mudTint;
   uniform vec2 mudLight;
   uniform vec2 mudOpacity;
-  uniform float mudEdge;
+  uniform vec2 mudEdge;
+  uniform vec2 mudLumps;
+  uniform vec2 mudLumpSize;
+  uniform vec2 mudSquash;
 
   // The picture behind this point of the spot, blurred over blur × its radius.
   vec3 behind(float blur) {
@@ -384,9 +395,16 @@ const REFRACT = /* glsl */ `
 
   void main() {
     if (vKind > 2.5) {
-      // Lumpy all round, and far softer than any disc.
-      float d = length(vP) + (noise(vP * 1.4) - 0.5) * 0.35;
-      float body = (1.0 - smoothstep(1.0 - mudEdge, 1.0, d)) * catsEye(vP, mudEdge);
+      // Lumpy all round, and far softer than any disc: each its own softness, lumps and squash.
+      float edge = mix(mudEdge.x, mudEdge.y, hash(vec2(vSeed, 3.1)));
+      float lumps = mix(mudLumps.x, mudLumps.y, hash(vec2(vSeed, 3.7)));
+      float lumpSize = mix(mudLumpSize.x, mudLumpSize.y, hash(vec2(vSeed, 4.9)));
+      float squash = mix(mudSquash.x, mudSquash.y, hash(vec2(vSeed, 5.3)));
+      float turn = hash(vec2(vSeed, 6.7)) * 3.14159;
+      vec2 way = vec2(cos(turn), sin(turn));
+      vec2 q = vec2(dot(vP, way), dot(vP, vec2(-way.y, way.x)) * squash);
+      float d = length(q) + (noise(vP * lumpSize) - 0.5) * lumps;
+      float body = (1.0 - smoothstep(1.0 - edge, 1.0, d)) * catsEye(vP, edge);
       if (body <= 0.0) discard;
       // Thicker in places, thinner in others, only broadly: out of focus, it shows no grain.
       float thick = 0.6 + 0.4 * noise(vP * 2.0 + 11.0);
@@ -507,7 +525,10 @@ export class LensDirt {
         mudTint: { value: LENS.mud.tint },
         mudLight: { value: new THREE.Vector2(LENS.mud.ambient, LENS.mud.light) },
         mudOpacity: { value: new THREE.Vector2(...LENS.mud.opacity) },
-        mudEdge: { value: LENS.mud.edge },
+        mudEdge: { value: new THREE.Vector2(...LENS.mud.edge) },
+        mudLumps: { value: new THREE.Vector2(...LENS.mud.lumps) },
+        mudLumpSize: { value: new THREE.Vector2(...LENS.mud.lumpSize) },
+        mudSquash: { value: new THREE.Vector2(...LENS.mud.squash) },
       },
       transparent: true,
       depthTest: false,
