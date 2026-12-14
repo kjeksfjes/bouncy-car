@@ -1485,6 +1485,14 @@ export class Car {
     this.place(_p.set(t.x, middle, t.z), _q);
   }
 
+  /**
+   * Dev key 6: kicks the car straight up at `speed` m/s more, its spin untouched, so it flies up
+   * as it goes and lands hard ahead; again in the air, higher still (see LAUNCH_UP).
+   */
+  launchUp(speed: number): void {
+    this.body.applyImpulse({ x: 0, y: this.body.mass() * speed, z: 0 }, true);
+  }
+
   /** Puts the body at `position` facing `quaternion`, at rest, carrying hanging panels and lights along. */
   private place(position: THREE.Vector3, quaternion: THREE.Quaternion): void {
     const before = new THREE.Matrix4().compose(this.currPos, this.currQuat, _tmp.set(1, 1, 1));

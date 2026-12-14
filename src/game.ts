@@ -90,6 +90,11 @@ type CameraMode = (typeof CAMERA_MODES)[number];
 const SANE_SPEED = 400;
 /** Dev Shift+F drops the car from rest with its nose `height` m up, tipped `pitch` (rad, 80°) nose down. */
 const NOSE_DROP = { height: 15, pitch: (80 * Math.PI) / 180 };
+/**
+ * Dev key 6: how much faster upward (m/s) it kicks the car, to land hard (see Car.launchUp): 12.5
+ * m/s carries it about 8 m up (v²/2g). A feel value.
+ */
+const LAUNCH_UP = 12.5;
 /** Avoid a spiral of death after a long stall (tab switch, breakpoint). */
 const MAX_STEPS_PER_FRAME = 5;
 /**
@@ -547,6 +552,7 @@ export class Game {
     // Shift+F also presses F, so it goes first.
     const drop = this.devMode && this.input.consume('shift:KeyF');
     const tip = this.devMode && this.input.consume('KeyF') && !drop;
+    const lift = this.devMode && this.input.consume('Digit6');
     if (!this.paused) {
       if (grid) {
         const on = !this.devKept.grid;
@@ -570,6 +576,7 @@ export class Game {
       if (autopilot) this.toggleAutopilot(this.input.shift);
       if (drop) this.car.dropOnNose(this.field, NOSE_DROP.height, NOSE_DROP.pitch);
       else if (tip) this.car.blast();
+      if (lift) this.car.launchUp(LAUNCH_UP);
       if (headlights) this.car.headlightsOn = !this.car.headlightsOn;
       if (smashLights) {
         const did = this.car.smashLights();
