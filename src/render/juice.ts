@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRAVITY } from '../constants';
-import type { Car, CarEvents, ContactSurface, Grind, GroundTouch } from '../vehicle/car';
+import type { Car, CarEvents, ContactSurface, Grind, GroundTouch, TyreState } from '../vehicle/car';
 import { SNOW_KINDS, type SnowKind, type SnowPack } from '../world/biome';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
@@ -240,6 +240,14 @@ const JUICE = {
   spinThrow: 0.3,
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
+  /**
+   * The tread's fling, besides (per tyre): a tyre rolling on soft ground (snow, grass, dirt) picks
+   * some of it up and flings it off up and back, a low rooster tail the camera behind drives into.
+   * From `from` m/s of tread speed (the ground's speed under it, and a wheel's spin), `rate` bits a
+   * second per m/s past it, at most `most`. Each leaves the tread `angle`° (from..to) round from
+   * the ground behind the tyre, along it at `keep` of the tread's speed (it slips off). Feel values.
+   */
+  tread: { from: 8, rate: 0.6, most: 18, angle: [20, 55] as const, keep: 0.5 },
   /** Screen shake (trauma 0..1) per m/s of impact severity / landing speed. */
   shakePerSeverity: 0.08,
   maxImpactShake: 0.8,
@@ -665,6 +673,8 @@ export class Juice implements CarEvents {
   lens: LensDirt | null = null;
   /** Each kind of spray watched for flying into the lens, with what it leaves there (see watchLens). */
   private lensPools: { pool: Particles; watch: LensWatch }[] = [];
+  /** Each tyre's own count for its tread's fling (see take, treadFling). */
+  private readonly treadKeys = new WeakMap<TyreState, object>();
   private lensSeen = false;
 
   constructor(
@@ -1045,6 +1055,7 @@ export class Juice implements CarEvents {
     _fwd.set(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     for (const tyre of car.tyres) {
       if (!tyre.attached || !tyre.grounded) continue;
+      this.treadFling(dt, car, tyre);
       const slip = Math.hypot(tyre.slip, tyre.spin);
       const rate = (THREE.MathUtils.clamp(slip - JUICE.sprayFromSlip, 0, JUICE.sprayMostSlip) * JUICE.sprayPerSlip + Math.max(0, speed - JUICE.sprayFromSpeed) * JUICE.sprayPerSpeed) * boost;
       const n = this.take(tyre, rate * dt);
@@ -1063,6 +1074,29 @@ export class Juice implements CarEvents {
         _v.z += (Math.random() - 0.5) * 3;
         this.emitGround(pickGround(), _p, _v, 0.25);
       }
+    }
+  }
+
+  /** What a tyre's tread flings off up and back as it rolls on soft ground (see JUICE.tread). */
+  private treadFling(dt: number, car: Car, tyre: TyreState): void {
+    const T = JUICE.tread;
+    // Sand has its own rooster tail (see sandSpray); rock gives nothing up.
+    if (tyre.locked || this.isRock(tyre.contact) || this.groundAt(tyre.contact).sand > 0.5) return;
+    const tread = car.forwardSpeed + tyre.spin;
+    let key = this.treadKeys.get(tyre);
+    if (!key) this.treadKeys.set(tyre, (key = {}));
+    const n = this.take(key, Math.min(T.most, Math.max(0, Math.abs(tread) - T.from) * T.rate) * dt);
+    const way = Math.sign(tread);
+    for (let i = 0; i < n; i++) {
+      // Off the tread `angle` round from the ground behind it: back along the car and up, carried on with the car.
+      const a = THREE.MathUtils.degToRad(between(T.angle));
+      const fling = Math.abs(tread) * T.keep;
+      _v.copy(car.velocity).addScaledVector(_fwd, -way * fling * Math.cos(a));
+      _v.y += fling * Math.sin(a);
+      _v.x += (Math.random() - 0.5) * 1.5;
+      _v.z += (Math.random() - 0.5) * 1.5;
+      _p.copy(tyre.contact).addScaledVector(_fwd, -way * 0.3).setY(tyre.contact.y + 0.25);
+      this.emitGround(pickGround(), _p, _v, 0.2);
     }
   }
 
