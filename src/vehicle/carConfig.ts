@@ -333,7 +333,7 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     doorGlass: [-0.7, 0.46],
     quarterGlass: [0.52, 0.86],
   },
-  mirror: { z: -0.62, size: [0.1, 0.08, 0.16] },
+  mirror: { z: -0.62, size: [0.12, 0.075, 0.11] },
   // Front view: the quad headlights and the barred grille sit together in one recessed surround
   // under the hood's beak; the grille's bars only span the middle, between the inner headlights.
   // The surround's corners sit ≈2 cm inside the nose panel's outline (checked at build).
@@ -349,7 +349,8 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     grille: { h: 0.7, width: 0.94, height: 0.15 },
     depth: 0.06,
   },
-  hoodBulge: { from: -2.1, to: -0.95, halfWidth: 0.45, height: 0.05 },
+  // Sized by eye against a period muscle car: on the hood's middle, open forward.
+  hoodScoop: { z: [-1.85, -1.3], halfWidth: 0.32, top: 0.75, height: 0.09, taper: 0.3, mouth: { halfWidth: 0.21, height: 0.045 } },
   // Side view: the hood's leading edge is the tip (≈0.87 high, deck plus crown); under it the
   // face sweeps back ≈5.5 cm to the grille and headlights, and the valance under the bumper
   // recedes to ≈12 cm at its bottom edge. Top view: the corners sit ≈10 cm behind the centre.

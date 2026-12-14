@@ -327,6 +327,7 @@ interface CarMaterials {
   headlight: THREE.Material;
   taillight: THREE.Material;
   marker: THREE.Material;
+  rearMarker: THREE.Material;
   /** Smashed lenses: a bare reflector bowl for headlights, unlit coloured plastic for the rest. */
   brokenHead: THREE.Material;
   brokenTail: THREE.Material;
@@ -477,12 +478,16 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       tire: std('#1a1a1c', { roughness: 0.9 }),
       headlight: std('#ffffff', { map: headlampTexture(), emissive: '#ffe9bd', emissiveMap: headlampTexture(), emissiveIntensity: 0.7, roughness: 0.25 }),
       taillight: std('#c4161f', { map: taillampTexture(), emissive: '#7a0a10', emissiveMap: taillampTexture(), emissiveIntensity: 0.5, roughness: 0.35 }),
-      marker: std('#e08a1e', { emissive: '#7a4208', emissiveIntensity: 0.4 }),
+      // Side markers: glassy lenses in deep amber at the front and dark ruby at the rear, clearly
+      // darker than any paint round them, glowing only faintly (bright, they blend into a light
+      // paint and read as paint stuck on).
+      marker: std('#b4571c', { emissive: '#3a1a06', emissiveIntensity: 0.2, roughness: 0.25 }),
+      rearMarker: std('#7a1a20', { emissive: '#2a0508', emissiveIntensity: 0.2, roughness: 0.25 }),
       // The glass left in a smashed headlight: the lens's own patterned glass, without its light (see smashedLens).
       brokenHead: std('#ffffff', { map: headlampTexture(), roughness: 0.25 }),
       // The glass left in smashed tail- and marker lights: their lenses' own colour, without the bulb's glow.
       brokenTail: std('#c4161f', { map: taillampTexture(), roughness: 0.6 }),
-      brokenMarker: std('#e08a1e', { roughness: 0.6 }),
+      brokenMarker: std('#b4571c', { roughness: 0.6 }),
       engineBlock: std('#2c2d31', { roughness: 0.65, metalness: 0.35 }),
       valveCover: std('#df6328', { roughness: 0.45, metalness: 0.15 }),
       aluminium: std('#b7bdc4', { roughness: 0.45, metalness: 0.5 }),
@@ -554,6 +559,27 @@ function hingesFor(cfg: CarConfig): Record<string, HingeSpec> {
 const BUMPER_SECTION: readonly (readonly [number, number])[] = [
   [-0.5, 0.5], [0.2, 0.5], [0.5, 0.25], [0.5, -0.25], [0.2, -0.5], [-0.5, -0.5],
 ];
+/**
+ * A bumper guard's levels, from its bottom up (at the heights bumperGeometry gives them: the
+ * guard's bottom, part way up to the bumper, the bumper's lower edge, centre and upper edge, just
+ * under the guard's top, its top): how far its front and back stand in front of the bumper's face
+ * (m; negative is behind it) and its half width. Widest and furthest out on the bumper, rounding
+ * over at the top, and its lower end curving back under the bumper. By eye, after 70s guards.
+ */
+const GUARD: readonly (readonly [number, number, number])[] = [
+  [-0.01, -0.045, 0.022],
+  [0.012, -0.04, 0.027],
+  [0.028, -0.05, 0.032],
+  [0.034, -0.05, 0.034],
+  [0.03, -0.05, 0.031],
+  [0.016, -0.04, 0.026],
+  [0, -0.03, 0.016],
+];
+/** The guard's front corners are cut back by this share of its half width, leaving a face `GUARD_FACE` of it. */
+const GUARD_CHAMFER = 0.4;
+const GUARD_FACE = 0.45;
+/** The rubber strip down the guard's face: its half width as a share of the guard's, and how far (m) it stands proud (and sinks in). */
+const GUARD_RUBBER = { width: 0.35, proud: 0.004 };
 
 /**
  * A bumper (see Bumper) in car-local space, before the end shapes: its section swept along the
@@ -617,20 +643,56 @@ function bumperGeometry(bp: CarBlueprint, end: 'front' | 'rear'): THREE.BufferGe
   const sweep = new THREE.BufferGeometry();
   sweep.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 
-  // Guards: 6-sided (faceted) posts standing proud of the face.
+  // Guards (see GUARD), lofted through their levels with a rubber strip down the face: chrome
+  // (with the sweep) and rubber, as two material groups.
   const g = spec.guards;
-  const parts = [sweep];
+  const lo = spec.h - spec.height / 2;
+  const hi = spec.h + spec.height / 2;
+  const heights = [g.bottom, g.bottom + 0.4 * (lo - g.bottom), lo, spec.h, hi, g.top - 0.006, g.top];
+  const chrome: number[] = [];
+  const rubber: number[] = [];
+  /** A point `p` m in front of the bumper's face (negative: behind it), at x and height h. */
+  const ahead = (x: number, h: number, p: number) => new THREE.Vector3(x, h + bp.groundY, zc - back * (spec.depth / 2 + p));
+  const loft = (into: number[], rings: THREE.Vector3[][]) => {
+    const centre = (ring: THREE.Vector3[]) => ring.reduce((c, p) => c.add(p), new THREE.Vector3()).divideScalar(ring.length);
+    const put = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ref: THREE.Vector3) => {
+      const n = ab.subVectors(b, a).cross(ac.subVectors(c, a));
+      const flip = n.dot(ac.copy(a).add(b).add(c).divideScalar(3).sub(ref)) < 0;
+      for (const p of flip ? [a, c, b] : [a, b, c]) into.push(p.x, p.y, p.z);
+    };
+    for (let i = 0; i < rings.length - 1; i++) {
+      const ref = centre(rings[i]).add(centre(rings[i + 1])).multiplyScalar(0.5);
+      for (let j = 0; j < rings[i].length; j++) {
+        const k = (j + 1) % rings[i].length;
+        put(rings[i][j], rings[i + 1][j], rings[i + 1][k], ref);
+        put(rings[i][j], rings[i + 1][k], rings[i][k], ref);
+      }
+    }
+    for (const [i, next] of [[0, 1], [rings.length - 1, rings.length - 2]]) {
+      const ref = centre(rings[next]);
+      for (let j = 1; j < rings[i].length - 1; j++) put(rings[i][0], rings[i][j], rings[i][j + 1], ref);
+    }
+  };
   for (const side of [-1, 1]) {
-    const post = new THREE.CylinderGeometry(0.025, 0.025, g.top - g.bottom, 6, 3)
-      .scale(1, 1, 1.2)
-      .translate(side * g.x, (g.top + g.bottom) / 2 + bp.groundY, zc - back * (spec.depth / 2 + 0.01))
-      .toNonIndexed();
-    post.deleteAttribute('normal');
-    post.deleteAttribute('uv');
-    parts.push(post);
+    const x = side * g.x;
+    loft(chrome, GUARD.map(([front, behind, half], i) => {
+      const c = half * GUARD_CHAMFER;
+      return [
+        ahead(x - half, heights[i], behind), ahead(x + half, heights[i], behind), ahead(x + half, heights[i], front - c),
+        ahead(x + half * GUARD_FACE, heights[i], front), ahead(x - half * GUARD_FACE, heights[i], front), ahead(x - half, heights[i], front - c),
+      ];
+    }));
+    loft(rubber, GUARD.slice(1, -1).map(([front, , half], k) => {
+      const r = half * GUARD_RUBBER.width;
+      const h = heights[k + 1];
+      const t = GUARD_RUBBER.proud;
+      return [ahead(x - r, h, front - t), ahead(x + r, h, front - t), ahead(x + r, h, front + t), ahead(x - r, h, front + t)];
+    }));
   }
-  const merged = mergeGeometries(parts);
-  parts.forEach((p) => p.dispose());
+  const geometry = (positions: number[]) => new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const metal = mergeGeometries([sweep, geometry(chrome)]);
+  if (!metal) throw new Error(`Bumper "${end}" failed to merge`);
+  const merged = mergeGeometries([metal, geometry(rubber)], true);
   if (!merged) throw new Error(`Bumper "${end}" failed to merge`);
   return merged;
 }
@@ -768,7 +830,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const pos = geometry.getAttribute('position');
     const h = bp.bumpers[end].h;
     for (let i = 0; i < pos.count; i++) pos.setZ(i, pos.getZ(i) + endShift(bp, pos.getX(i), h, pos.getZ(i)));
-    add(`bumper-${end}`, geometry, mat.chrome);
+    add(`bumper-${end}`, geometry, [mat.chrome, mat.tire]);
   }
 
   // Lights are rigid fixtures (see CarLights), posed relative to their mount point. Headlights sit
@@ -871,7 +933,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   };
   const headRing = own(mat.chrome, true);
   const frontMarker = own(mat.marker, false);
-  const rearMarker = own(mat.taillight, false);
+  const rearMarker = own(mat.rearMarker, false);
   // Smashed lenses (see CarLights.smash) dusty too, as the end they're on.
   const smashed = { head: own(mat.brokenHead, false), tail: own(mat.brokenTail, false), marker: own(mat.brokenMarker, false) };
   // Each draws the break in the lens it's on (see smashedLens).
@@ -1055,16 +1117,24 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     // Built facing +Z like the lens, at the panel's face (the lens stands 8 mm proud of it), then tilted.
     addGlow(new THREE.PlaneGeometry(tail.width * BRAKE_GLOW.size.x, tail.height * BRAKE_GLOW.size.y).translate(0, 0, 0.002).rotateX(tilt), brakeGlow, true);
   }
+  // Side markers near each end, turned with the side as it curves in toward the end (in plan,
+  // with the end shapes), standing MARKER_PROUD proud of it.
+  const MARKER_PROUD = 0.005;
+  const marker = (name: string, kind: LightKind, material: THREE.Material, side: number, z: number, h: number) => {
+    const sideAt = (zz: number) => {
+      const x = sideHalfWidth(bp, zz, h);
+      return new THREE.Vector2(x, zz + endShift(bp, x, h, zz));
+    };
+    const along = sideAt(z + 0.05).sub(sideAt(z - 0.05));
+    const turn = side * Math.atan2(along.x, along.y);
+    const normal = new THREE.Vector3(side, 0, 0).applyAxisAngle(THREE.Object3D.DEFAULT_UP, turn);
+    fixture(name, kind, onEnd(side * sideHalfWidth(bp, z, h), h, z), normal, [
+      [box(0.02, 0.05, 0.14).rotateY(turn), material, normal.clone().multiplyScalar(MARKER_PROUD - 0.01)],
+    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2 + turn));
+  };
   for (const side of [-1, 1]) {
-    const out = new THREE.Vector3(side, 0, 0);
-    const zf = bp.front + 0.25;
-    const zr = bp.rear - 0.25;
-    fixture(`marker-front-${side}`, 'marker', onEnd(side * sideHalfWidth(bp, zf, 0.72), 0.72, zf), out, [
-      [box(0.02, 0.05, 0.14), frontMarker, new THREE.Vector3(side * 0.01, 0, 0)],
-    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2));
-    fixture(`marker-rear-${side}`, 'tail', onEnd(side * sideHalfWidth(bp, zr, 0.74), 0.74, zr), out, [
-      [box(0.02, 0.05, 0.14), rearMarker, new THREE.Vector3(side * 0.01, 0, 0)],
-    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2));
+    marker(`marker-front-${side}`, 'marker', frontMarker, side, bp.front + 0.25, 0.72);
+    marker(`marker-rear-${side}`, 'tail', rearMarker, side, bp.rear - 0.25, 0.74);
   }
 
   /** Merges positioned primitives into one dentable piece with a material group each. */

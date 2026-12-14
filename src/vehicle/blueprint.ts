@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { solidify } from './solidify';
+import { solidify, weldKey } from './solidify';
 
 /** Piecewise-linear profile: [z, value] pairs sorted by z (front = −Z). */
 export type Curve = readonly (readonly [number, number])[];
@@ -21,7 +21,7 @@ export interface CarBlueprint {
   /**
    * Cross-section of the lower body's side, from the lower lip up to the deck edge, as
    * [height, width] pairs: height as a fraction from the rocker (0) to the deck (1), width as a
-   * fraction of `halfWidth`. Over a wheel arch the side starts at the arch instead (see sideSection).
+   * fraction of `halfWidth`. Over a wheel arch the side is cut off at the arch (see sideSection).
    */
   side: Curve;
   /** Upper edge of the lower body: hood, beltline, trunk. */
@@ -48,6 +48,10 @@ export interface CarBlueprint {
     doorGlass: readonly [number, number];
     quarterGlass: readonly [number, number];
   };
+  /**
+   * Door mirrors, a bullet shape: their glass's centre Z, and the housing's width (out from the
+   * car), height and length (front to back), at its back, where the glass is.
+   */
   mirror: { z: number; size: readonly [number, number, number] };
   /**
    * Openings cut into the nose and tail panels, each with a dark recess behind it: the front
@@ -67,7 +71,12 @@ export interface CarBlueprint {
     /** Depth of the recess behind each lamp opening (m). */
     depth: number;
   };
-  hoodBulge: { from: number; to: number; halfWidth: number; height: number };
+  /**
+   * A scoop on the hood, centred: Z range, half width at its foot (`top` × that at its top, so
+   * its sides slope), height at its front, where it's open (a dark mouth of half width and
+   * height), tapering to `taper` × that at its back.
+   */
+  hoodScoop: { z: readonly [number, number]; halfWidth: number; top: number; height: number; taper: number; mouth: { halfWidth: number; height: number } };
   /** Shapes of the nose (a forward-leaning shark nose, a V in plan) and the tail (see EndShape). */
   nose: EndShape;
   tail: EndShape;
@@ -144,17 +153,18 @@ function archHeight(bp: CarBlueprint, z: number): number {
 
 /**
  * The lower body's side at `z` (right half), from the lower lip to the deck edge, as [x, height]
- * (heights above the drawing's ground line). Over an arch the profile's heights are squeezed into
- * the span between arch and deck while each point keeps its width, so the strips along the car
- * stay planar (flat shading shows twisted ones as saw teeth) and the arch lip stays tucked in.
+ * (heights above the drawing's ground line). Over an arch the side is cut off at the arch: it
+ * keeps its shape above it, and the points below it gather on the arch's edge, as wide as the
+ * side is there. So the arch is a clean cut through the full-width side, not tucked in round it.
  */
 export function sideSection(bp: CarBlueprint, z: number): [number, number][] {
   const hw = sample(bp.halfWidth, z);
   const deck = sample(bp.deck, z);
   const rocker = sample(bp.rocker, z);
-  const bottom = Math.max(rocker, archHeight(bp, z));
-  const from = (bottom - rocker) / (deck - rocker);
-  return bp.side.map(([f, w]) => [hw * w, rocker + (deck - rocker) * (from + (1 - from) * f)]);
+  const arch = Math.max(rocker, archHeight(bp, z));
+  const from = (arch - rocker) / (deck - rocker);
+  const lip = hw * sample(bp.side, from);
+  return bp.side.map(([f, w]) => (f > from ? [hw * w, rocker + (deck - rocker) * f] : [lip, arch]));
 }
 
 /**
@@ -174,16 +184,14 @@ export function endShift(bp: CarBlueprint, x: number, h: number, z: number): num
 }
 
 /**
- * Half width of the body's side at `z` and height `h` (above the drawing's ground line). Over an
- * arch the side's profile is squeezed in above it, as sideSection builds it (below the arch's top
- * it's the lip's width).
+ * Half width of the body's side at `z` and height `h` (above the drawing's ground line), as
+ * sideSection builds it (below an arch's edge, the side's width at the edge).
  */
 export function sideHalfWidth(bp: CarBlueprint, z: number, h: number): number {
   const rocker = sample(bp.rocker, z);
   const deck = sample(bp.deck, z);
   const from = (Math.max(rocker, archHeight(bp, z)) - rocker) / (deck - rocker);
-  const f = (h - rocker) / (deck - rocker);
-  return sample(bp.halfWidth, z) * sample(bp.side, Math.max(0, (f - from) / (1 - from)));
+  return sample(bp.halfWidth, z) * sample(bp.side, Math.max(from, (h - rocker) / (deck - rocker)));
 }
 
 /** `recess` is drawn like `dark` but thin-walled: lamp recesses sit right behind the panel edges. */
@@ -192,12 +200,19 @@ export function sideHalfWidth(bp: CarBlueprint, z: number, h: number): number {
  * painted like the outside but in their shade; `trim` round the cabin (doors, roof, the shell
  * between firewall and bulkhead), where real cars cover the metal.
  */
-export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround';
+export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround' | 'chrome';
 /** Body triangles (flat position arrays, car-local) grouped by part, then material. */
 export type Panels = Map<string, Map<PanelMaterial, number[]>>;
 
 /** Wall thickness per surface type (m): sheet metal reads as a visible edge, glass is thin. */
-const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005 };
+const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005, chrome: 0.01 };
+/** The roof's rounded edge: this share of its half width (see buildPanels' greenhouse). */
+const ROOF_EDGE = 0.2;
+/** Width (m, across the car) of the pillars beside the windshield and rear glass, and how far (m) they ease into the roof's edge. */
+const PILLAR = 0.065;
+const PILLAR_BLEND = 0.3;
+/** Where the body is narrower than the window line, the sill line keeps this far (m) inside the deck edge. */
+const SILL_INSIDE = 0.02;
 /** Firewall and rear bulkhead are scaled down by this much to sit inside the skin. */
 const INNER_WALL_SCALE = 0.93;
 
@@ -236,6 +251,11 @@ export function buildPanels(bp: CarBlueprint): Panels {
     const out = target(loft, part, mat);
     for (const v of [a, p, q]) out.push(v.x, v.y, v.z + endShift(bp, v.x, v.y - gy, v.z));
   };
+  // Corners round the end panels' openings, whose paint is thickened straight back into the body
+  // (see capWithOpenings).
+  const straight = new Map<string, THREE.Vector3>();
+  const pinStraight = (p: THREE.Vector3, inward: number) =>
+    straight.set(weldKey(p.x, p.y, p.z + endShift(bp, p.x, p.y - gy, p.z)), new THREE.Vector3(0, 0, inward));
   const quad = (part: string, mat: PanelMaterial, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, ref: THREE.Vector3) => {
     tri(part, mat, a, b, c, ref);
     tri(part, mat, a, c, d, ref);
@@ -272,33 +292,52 @@ export function buildPanels(bp: CarBlueprint): Panels {
   // push the middle in further than the sides, and one wide strip would shear into slivers.
   const DECK_STRIPS = 4;
   // Point indices: the side runs from the lower lip (LIP) to the deck edge (DECK_EDGE).
-  const LIP = 4;
+  const LIP = 5;
   const DECK_EDGE = LIP + bp.side.length - 1;
-  const lower = (z: number): [number, number][] => {
+  /**
+   * The deck between the sills at `z`: the sill line's x and height, and the crown's height at the
+   * centre line; straight between them (see deckAt).
+   */
+  const deckSpan = (z: number) => {
     const deck = sample(bp.deck, z);
-    const rocker = sample(bp.rocker, z);
     const side = sideSection(bp, z);
     const [edgeX] = side[side.length - 1];
-    const sill = deck + bp.crown * (1 - gh.sillHalf / edgeX);
-    const centre = deck + bp.crown;
+    // Toward the tips the body narrows inside the window line: there the sill line keeps inside
+    // the deck edge, or the deck would run out past it and fold back.
+    const sillX = Math.min(gh.sillHalf, edgeX - SILL_INSIDE);
+    return { side, sillX, sill: deck + bp.crown * (1 - sillX / edgeX), centre: deck + bp.crown };
+  };
+  /** The deck's height at `z`, `x` out from the centre line (as lower builds it). */
+  const deckAt = (z: number, x: number) => {
+    const { sillX, sill, centre } = deckSpan(z);
+    return x >= sillX ? sill : sill + (centre - sill) * (1 - x / sillX);
+  };
+  const lower = (z: number): [number, number][] => {
+    const rocker = sample(bp.rocker, z);
+    const { side, sillX, sill, centre } = deckSpan(z);
     const inner: [number, number][] = [];
     for (let k = 1; k < DECK_STRIPS; k++) {
       const f = k / DECK_STRIPS;
-      inner.push([gh.sillHalf * (1 - f), sill + (centre - sill) * f]);
+      inner.push([sillX * (1 - f), sill + (centre - sill) * f]);
     }
     return [
       [0, rocker], // 0 floor centre
       [bp.wellHalf / 2, rocker], // 1 floor middle
       [bp.wellHalf, rocker], // 2 floor edge
       [bp.wellHalf, side[0][1]], // 3 top of inner wheel-well wall
+      // 4 end of the ledge under the lip, the paint's thickness short of it: there it meets the
+      // paint's inside; carried on to the lip, its end would lie in the paint's outer face (where
+      // the side stands upright to an arch's edge) and show through it.
+      [Math.max(bp.wellHalf, side[0][0] - THICKNESS.paint), side[0][1]],
       ...side, // LIP .. DECK_EDGE: lower lip, side, shoulder, deck edge
-      [gh.sillHalf, sill], // window sill line
+      [sillX, sill], // window sill line
       ...inner, // deck between the sills
       [0, centre], // deck centre
     ];
   };
   /** Part and material for lower-body segment `seg` (between points seg and seg + 1), or null where the cabin is open. */
   const lowerPart = (zm: number, seg: number, side: number): [string, PanelMaterial] | null => {
+    if (seg === LIP - 1) return null; // the paint's own edge closes it (see point 4)
     if (seg < LIP) return ['shell', 'dark']; // floor, wheel wells and the ledge under the lip
     // The door is the side up to the shoulder; the rounded top edge above it stays on the body.
     if (seg < DECK_EDGE - 1) return within(zm, bp.door) ? [`door-${sideName(side)}`, 'paint'] : ['shell', 'paint'];
@@ -358,7 +397,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
     const center = v(0, mid, z);
     const ref = v(0, mid, z + inward * 0.2);
     if (mat === 'paint') {
-      capWithOpenings(ring, panelOpenings(bp, z === bp.front ? 'front' : 'rear'), z, inward, bp.openings.depth, ref, tri);
+      capWithOpenings(ring, panelOpenings(bp, z === bp.front ? 'front' : 'rear'), z, inward, bp.openings.depth, ref, tri, (p) => pinStraight(p, inward));
       continue;
     }
     for (let k = 0; k < ring.length; k++) tri('shell', mat, center, ring[k], ring[(k + 1) % ring.length], ref);
@@ -367,19 +406,32 @@ export function buildPanels(bp: CarBlueprint): Panels {
   // Greenhouse cross-section (right half): sill → window top → roof edge → roof centre.
   // The inward lean (tumblehome) scales with the greenhouse's height, so where the roof
   // slopes down to the deck the panels stay planar instead of twisting (which flat
-  // shading shows as saw teeth).
+  // shading shows as saw teeth). Where it's low (the foot of the windshield and the rear
+  // glass), its crown eases into the deck's, so it stands right on the deck there; its height
+  // above the deck stays as the roof line has it.
+  // Over the roof its rounded edge takes the outer ROOF_EDGE of its half width; beside the
+  // windshield and rear glass the pillars are PILLAR wide, easing between over PILLAR_BLEND m.
   const maxRise = Math.max(...gh.roof.map(([z, h]) => h - sample(bp.deck, z)));
+  const pillarShare = (z: number) => {
+    const S = THREE.MathUtils.smoothstep;
+    return Math.max(1 - S(z, gh.windshieldTo, gh.windshieldTo + PILLAR_BLEND), S(z, gh.rearGlassFrom - PILLAR_BLEND, gh.rearGlassFrom));
+  };
   const upper = (z: number): [number, number][] => {
     const deck = sample(bp.deck, z);
-    const roof = Math.max(deck, sample(gh.roof, z));
-    const roofHalf = gh.sillHalf + (gh.roofHalf - gh.sillHalf) * ((roof - deck) / maxRise);
+    const rise = Math.max(deck, sample(gh.roof, z)) - deck;
+    const high = rise / maxRise;
+    const roofHalf = gh.sillHalf + (gh.roofHalf - gh.sillHalf) * high;
+    const base = deckAt(z, gh.sillHalf);
+    const roof = base + rise;
+    const edgeX = roofHalf - THREE.MathUtils.lerp(roofHalf * ROOF_EDGE, PILLAR, pillarShare(z));
     const t = 0.85;
     return [
-      [gh.sillHalf, deck],
-      [gh.sillHalf + (roofHalf - gh.sillHalf) * t, deck + (roof - deck) * t],
+      [gh.sillHalf, base],
+      [gh.sillHalf + (roofHalf - gh.sillHalf) * t, base + rise * t],
       [roofHalf, roof],
-      [roofHalf * 0.8, roof + bp.crown * 0.6],
-      [0, roof + bp.crown],
+      // Its height above the deck, on a crown easing from the deck's own (low) to the roof's.
+      [edgeX, rise + THREE.MathUtils.lerp(deckAt(z, edgeX), base + bp.crown * 0.6, high)],
+      [0, rise + THREE.MathUtils.lerp(deckAt(z, 0), base + bp.crown, high)],
     ];
   };
   const upperPart = (zm: number, seg: number, side: number): [string, PanelMaterial] => {
@@ -420,7 +472,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
 
   for (const [part, byMaterial] of loft) {
     for (const [mat, triangles] of byMaterial) {
-      const { outer, inner } = solidify(triangles, THICKNESS[mat]);
+      const { outer, inner } = solidify(triangles, THICKNESS[mat], part === 'shell' && mat === 'paint' ? straight : undefined);
       target(panels, part, mat).push(...outer);
       // A bulkhead's lining faces the bay or trunk; its other side faces the cabin.
       if (mat !== 'paint') {
@@ -438,26 +490,163 @@ export function buildPanels(bp: CarBlueprint): Panels {
   }
 
   // Body-coloured mirrors are their own parts (they ride on the doors and can be knocked off);
-  // the power bulge rides on the hood.
-  const [mw, mh, ml] = bp.mirror.size;
+  // the scoop rides on the hood.
   for (const side of [1, -1]) {
     const deck = sample(bp.deck, bp.mirror.z);
-    const mirror = `mirror-${sideName(side)}`;
-    addBox(mirror, 'paint', new THREE.BoxGeometry(...bp.mirror.size), v(side * (gh.sillHalf + mw / 2 + 0.02), deck + mh / 2 + 0.06, bp.mirror.z));
-    addBox(mirror, 'paint', new THREE.BoxGeometry(mw + 0.04, 0.03, ml * 0.5), v(side * (gh.sillHalf + 0.03), deck + 0.04, bp.mirror.z));
+    const name = `mirror-${sideName(side)}`;
+    for (const [mat, triangles] of mirrorSolids(bp.mirror, side, gh.sillHalf, deck + gy)) target(panels, name, mat).push(...triangles);
   }
-  // The bulge is tilted to follow the hood's slope so it sits flush along its length.
-  const b = bp.hoodBulge;
-  const bz = (b.from + b.to) / 2;
-  const pitch = Math.atan2(sample(bp.deck, b.to) - sample(bp.deck, b.from), b.to - b.from);
-  addBox(
-    'hood', 'paint',
-    // Subdivided so a crumple-zone notch can bend it instead of shearing it.
-    new THREE.BoxGeometry(b.halfWidth * 2, b.height, b.to - b.from, 6, 1, 8).rotateX(-pitch),
-    v(0, sample(bp.deck, bz) + bp.crown + b.height / 2 - 0.015, bz),
-  );
+  // The rear-view mirror rides on the roof, hung under it at the windshield's top.
+  for (const [mat, triangles] of rearViewSolids(bp)) target(panels, 'roof', mat).push(...triangles);
+  // The scoop sits on the hood, tilted with it, sides sloping in, lower toward the back; the mouth
+  // is a dark plate just proud of its front face.
+  const s = bp.hoodScoop;
+  const length = s.z[1] - s.z[0];
+  const sz = (s.z[0] + s.z[1]) / 2;
+  const scoopPitch = Math.atan2(sample(bp.deck, s.z[1]) - sample(bp.deck, s.z[0]), length);
+  const scoop = new THREE.BoxGeometry(s.halfWidth * 2, s.height, length, 4, 1, 4);
+  const pos = scoop.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) <= 0) continue;
+    const back = (pos.getZ(i) + length / 2) / length;
+    pos.setY(i, -s.height / 2 + s.height * (1 - back * (1 - s.taper)));
+    pos.setX(i, pos.getX(i) * s.top);
+  }
+  scoop.computeVertexNormals();
+  const mouth = new THREE.BoxGeometry(s.mouth.halfWidth * 2, s.mouth.height, 0.01).translate(0, -s.height / 2 + s.height * 0.55, -length / 2 - 0.002);
+  // Sunk a little, so its foot stays in the hood where the crown falls away to the sides.
+  const scoopAt = v(0, sample(bp.deck, sz) + bp.crown + s.height / 2 - 0.015, sz);
+  addBox('hood', 'paint', scoop.rotateX(-scoopPitch), scoopAt);
+  addBox('hood', 'dark', mouth.rotateX(-scoopPitch), scoopAt.clone());
 
   return panels;
+}
+
+/** The centre of a ring of points. */
+const centreOf = (ring: readonly THREE.Vector3[]) => ring.reduce((sum, p) => sum.add(p), new THREE.Vector3()).divideScalar(ring.length);
+
+/**
+ * A closed solid through convex rings of equal size (in order along it), capped at both ends,
+ * as triangles pushed onto `into`, each wound to face away from the solid's middle.
+ */
+function closedLoft(into: number[], rings: readonly (readonly THREE.Vector3[])[]): void {
+  const inside = rings.reduce((sum, r) => sum.add(centreOf(r)), new THREE.Vector3()).divideScalar(rings.length);
+  const put = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    _n.crossVectors(_ab.subVectors(b, a), _ac.subVectors(c, a));
+    const [p, q] = _n.dot(_c.copy(a).add(b).add(c).divideScalar(3).sub(inside)) >= 0 ? [b, c] : [c, b];
+    for (const v of [a, p, q]) into.push(v.x, v.y, v.z);
+  };
+  for (let i = 0; i < rings.length - 1; i++) {
+    for (let j = 0; j < rings[i].length; j++) {
+      const k = (j + 1) % rings[i].length;
+      put(rings[i][j], rings[i + 1][j], rings[i + 1][k]);
+      put(rings[i][j], rings[i + 1][k], rings[i][k]);
+    }
+  }
+  for (const ring of [rings[0], rings[rings.length - 1]]) {
+    const c = centreOf(ring);
+    for (let j = 0; j < ring.length; j++) put(c, ring[j], ring[(j + 1) % ring.length]);
+  }
+}
+
+/**
+ * The rear-view mirror, hung from the roof at the top of the windshield on the centre line: a
+ * dark housing, a rounded rectangle `size` wide, tall and deep, its back (with a chrome glass
+ * `glass` × its size, standing `proud` out of it) facing back; a short stalk up from it to a pad
+ * under the roof, `drop` m above the housing's top. By eye, after 70s cars.
+ */
+const REAR_VIEW = { behind: 0.03, size: [0.24, 0.065, 0.03] as const, radius: 0.02, glass: 0.9, proud: 0.002, drop: 0.045, stalk: 0.006 };
+
+/**
+ * Where the rear-view mirror hangs (car-local): under the roof (its underside's height,
+ * `roofUnder`) at the windshield's top, and its housing's centre (`zc`, `yc`).
+ */
+function rearViewPlace(bp: CarBlueprint) {
+  const z = bp.greenhouse.windshieldTo;
+  const roofUnder = sample(bp.greenhouse.roof, z) + bp.crown - THICKNESS.paint + bp.groundY;
+  return { roofUnder, zc: z + REAR_VIEW.behind, yc: roofUnder - REAR_VIEW.drop - REAR_VIEW.size[1] / 2 };
+}
+
+/**
+ * Where something hung from the rear-view mirror's stalk hangs from (car-local): just above the
+ * housing, in front of it (on the windshield's side), so it hangs clear of it; and how far below
+ * that the housing's underside is.
+ */
+export function rearViewHang(bp: CarBlueprint): { at: THREE.Vector3; clear: number } {
+  const { zc, yc } = rearViewPlace(bp);
+  const [, h, d] = REAR_VIEW.size;
+  const above = 0.006;
+  return { at: new THREE.Vector3(0, yc + h / 2 + above, zc - d / 2 - 0.006), clear: h + above };
+}
+
+/** The rear-view mirror (see REAR_VIEW) as closed solids by material, car-local. */
+function rearViewSolids(bp: CarBlueprint): [PanelMaterial, number[]][] {
+  const R = REAR_VIEW;
+  const [w, h, d] = R.size;
+  const dark: number[] = [];
+  const chrome: number[] = [];
+  const { roofUnder, zc, yc } = rearViewPlace(bp);
+  const section = (scale: number, at: number) => roundedRect(0, yc, w * scale, h * scale, R.radius * scale).map((p) => new THREE.Vector3(p.x, p.y, at));
+  // Housing: narrower toward the windshield, full at the back.
+  closedLoft(dark, [section(0.85, zc - d / 2), section(1, zc - d / 6), section(1, zc + d / 2)]);
+  closedLoft(chrome, [section(R.glass, zc + d / 2 - 0.003), section(R.glass, zc + d / 2 + R.proud)]);
+  // The stalk, from the housing's top to the roof, and a pad there.
+  const square = (y: number, half: number, deep: number) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, k]) => new THREE.Vector3(half * i, y, zc + deep * k));
+  closedLoft(dark, [square(yc + h / 2 - 0.005, R.stalk, R.stalk), square(roofUnder + 0.005, R.stalk, R.stalk)]);
+  closedLoft(dark, [square(roofUnder - 0.008, 0.02, 0.015), square(roofUnder + 0.005, 0.02, 0.015)]);
+  return [['dark', dark], ['chrome', chrome]];
+}
+
+/**
+ * A bullet mirror's housing at its back (as a share of `mirror.size`), from its nose forward of
+ * that to the glass: rounded, swelling quickly to full size. By eye, after 70s racing mirrors.
+ */
+const MIRROR_SWELL = [0.3, 0.72, 0.92, 1, 1];
+/** Its glass: this share of the housing's back, standing out of it (m). */
+const MIRROR_GLASS = { share: 0.84, proud: 0.003 };
+/** Its stalk: from a foot on the door's top (half width, height, half length), `rise` m up to the housing; the stalk's half width. */
+const MIRROR_STALK = { rise: 0.04, half: 0.012, foot: [0.035, 0.012, 0.045] as const };
+/** Corners round the mirror housing's oval section. */
+const MIRROR_SIDES = 10;
+
+/**
+ * A door mirror (right side `side` 1, left −1) as closed solids by material, car-local: a foot on
+ * the door's top at `deck` (its height, car-local) just outside the window line `sillHalf`, a
+ * slim stalk leaning out and up from it, and a rounded housing on it, its nose forward and its
+ * chrome glass facing back.
+ */
+function mirrorSolids(mirror: CarBlueprint['mirror'], side: number, sillHalf: number, deck: number): [PanelMaterial, number[]][] {
+  const [width, height, length] = mirror.size;
+  const S = MIRROR_STALK;
+  const paint: number[] = [];
+  const chrome: number[] = [];
+  const loft = closedLoft;
+  const oval = (x: number, y: number, z: number, rx: number, ry: number) =>
+    Array.from({ length: MIRROR_SIDES }, (_, k) => {
+      const a = (k / MIRROR_SIDES) * Math.PI * 2;
+      return new THREE.Vector3(side * (x + rx * Math.cos(a)), y + ry * Math.sin(a), z);
+    });
+  const rect = (x: number, y: number, z: number, hx: number, hz: number) =>
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, k]) => new THREE.Vector3(side * (x + hx * i), y, z + hz * k));
+
+  // The housing: its back (where the glass is) at the mirror's Z plus half its length.
+  const hx = sillHalf + S.foot[0] + width / 2;
+  const hy = deck + S.foot[1] + S.rise + height / 2;
+  const back = mirror.z + length / 2;
+  const n = MIRROR_SWELL.length;
+  loft(paint, MIRROR_SWELL.map((s, i) => oval(hx, hy, back - length * (1 - i / (n - 1)), (width / 2) * s, (height / 2) * s)));
+  // The glass, a thin chrome oval just proud of the housing's back.
+  const g = MIRROR_GLASS.share;
+  loft(chrome, [oval(hx, hy, back - 0.004, (width / 2) * g, (height / 2) * g), oval(hx, hy, back + MIRROR_GLASS.proud, (width / 2) * g, (height / 2) * g)]);
+  // The foot on the door's top, and the stalk from it, leaning out to under the housing's inner half.
+  const fx = sillHalf + S.foot[0];
+  loft(paint, [rect(fx, deck - 0.01, mirror.z, S.foot[0], S.foot[2]), rect(fx, deck + S.foot[1], mirror.z, S.foot[0] * 0.8, S.foot[2] * 0.8)]);
+  loft(paint, [
+    rect(fx + S.foot[0] * 0.3, deck + S.foot[1] - 0.005, mirror.z + 0.01, S.half, S.half * 1.6),
+    rect(hx - width * 0.15, hy - height * 0.3, mirror.z + 0.02, S.half * 0.8, S.half * 1.3),
+  ]);
+  return [['paint', paint], ['chrome', chrome]];
 }
 
 /** Applies the end shapes (see endShift) to a car-local geometry, in place. */
@@ -709,6 +898,9 @@ function densify(polygon: readonly THREE.Vector2[], max: number): THREE.Vector2[
  * An end panel (nose or tail cap) as a polygon with openings, plus a dark recess behind each
  * opening: walls facing the opening's axis and a back wall (with its hole, if any) facing out.
  * Openings are densified and the insides split fine (END_PANEL_EDGE), so they bend with a crush.
+ * Each opening's corners go to `pinStraight`: the panel is thickened straight back there, so its
+ * edge doesn't lean into the opening where the end shapes slope the panel (it would stick out past
+ * the recess walls, RECESS_INSET inside it, and flicker against them).
  */
 function capWithOpenings(
   ring: THREE.Vector3[],
@@ -718,6 +910,7 @@ function capWithOpenings(
   depth: number,
   ref: THREE.Vector3,
   tri: Tri,
+  pinStraight: (p: THREE.Vector3) => void,
 ): void {
   // The cross-section repeats points where a segment has no length (no arch at the tips).
   const contour: THREE.Vector2[] = [];
@@ -738,6 +931,7 @@ function capWithOpenings(
   const panel = triangulateFine(contour, outlines, END_PANEL_INNER);
   const points = panel.points.map((p) => new THREE.Vector3(p.x, p.y, z));
   for (const [a, b, c] of panel.tris) tri('shell', 'paint', points[a], points[b], points[c], ref);
+  for (const outline of outlines) for (const p of outline) pinStraight(new THREE.Vector3(p.x, p.y, z));
 
   for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess' }] of openings.entries()) {
     // The centre from the outline as drawn: the added points would pull it toward long edges.

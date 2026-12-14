@@ -144,7 +144,7 @@ const SHARD_COUNT = 10;
 const SHARD_TINT: Record<LightKind, THREE.Color> = {
   head: new THREE.Color('#9fc4d6'),
   tail: new THREE.Color('#b3121c'),
-  marker: new THREE.Color('#e08a1e'),
+  marker: new THREE.Color('#b4571c'),
 };
 /** Longest frame step the pendulum takes (s): a stalled frame shouldn't fling a light off. */
 const MAX_DT = 1 / 30;
