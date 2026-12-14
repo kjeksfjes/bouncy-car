@@ -109,6 +109,8 @@ export class OrbitCamera {
   private zoom = 1;
   /** Speed (m/s) the framing was last set for; kept while paused. */
   private speed = 0;
+  /** How high above the car's origin its framing puts the camera at rest (m), as last set (see settledAbove). */
+  private restAbove = 0;
   /** How much of the shake and the landing dip shows: 1 all, 0 none (the player's setting, see SHAKE_SCALE). */
   shakeScale = 1;
   private trauma = 0;
@@ -123,6 +125,14 @@ export class OrbitCamera {
     private readonly field: TerrainField,
     private readonly pointer: PointerOrbit,
   ) {}
+
+  /**
+   * How high above the car's origin the camera settles (m), by its framing: it lags the car, so
+   * just after a landing it's still well above that.
+   */
+  get settledAbove(): number {
+    return this.restAbove;
+  }
 
   /** Starts fresh behind the car at the default zoom (next update snaps instead of swooping in). */
   reset(): void {
@@ -255,6 +265,7 @@ export class OrbitCamera {
     // Untouched (or eased back behind the car) it's the chase camera; dragged away from behind
     // it hands over to the orbit, fully by `blend` rad of yaw or tilt.
     const free = THREE.MathUtils.smoothstep(Math.max(Math.abs(this.yaw), Math.abs(this.pitch)), 0, O.blend);
+    this.restAbove = THREE.MathUtils.lerp((FRAME.height + speed * FRAME.heightPerSpeed) * this.zoom, FRAME.pivotHeight + Math.sin(elevation) * radius, free);
     _desired.lerpVectors(this.chasePos, _orbit, free);
     _look.lerpVectors(this.chaseLook, this.pivot, free);
 

@@ -248,6 +248,18 @@ const JUICE = {
   maxLandingShake: 0.7,
   /** Camera dip per m/s of landing speed. */
   kickPerLanding: 0.13,
+  /**
+   * A hard landing of the player's car throws what it lands in (snow, or soil and turf) at the
+   * camera, if it's within `near` m: from `from` m/s into the ground (square to its slope, so not
+   * the speed it runs down a steep slope at), `bits[0]` bits, rising to `bits[1]` at `full` m/s.
+   * They fly from under the tyres back the way the car goes, to `past` m further back than the
+   * camera is from where the car will have gone on to by the time they get there, as high as the
+   * camera settles above it (see OrbitCamera.settledAbove), in a fan `side` m to either side and
+   * `rise` m above and below. They take the camera's distance at `fly` m/s, each up to `spread` s
+   * longer. A camera behind the car gets some of them, and those that fly into the lens stick
+   * there (see watchLens); one off to the side gets none. Not off rock or sand (neither sticks to the lens). Feel values.
+   */
+  landingLens: { from: 12, full: 19, bits: [12, 60], near: 25, fly: 14, spread: 0.4, side: 3.5, rise: 1.2, past: 3 },
   /** Crashes of other cars this close still rattle the camera a little (m). */
   nearbyShakeRange: 40,
   /**
@@ -457,6 +469,14 @@ const _lensLastForward = new THREE.Vector3();
 const _lensAt = new THREE.Vector3();
 /** A clod's tag (see Emission.tag): soil or turf, wet enough to leave mud on the lens. */
 const MUDDY = 1;
+/** A bit thrown at the camera by a hard landing (see landingSpray): it sticks to the lens for sure. */
+const THROWN = 2;
+/** How the clods and the snow powder move (see ParticleOptions), for aiming them too (see launchToward). */
+const CLOD_AIR = { gravity: 1, drag: 0.6 };
+const _aimAt = new THREE.Vector3();
+const _aimGoing = new THREE.Vector3();
+const _aimBack = new THREE.Vector3();
+const _aimSide = new THREE.Vector3();
 const _smearAt = new THREE.Vector3();
 const _rut: SnowRut = { depth: 0, tread: 0, ragged: 0, wet: 0 };
 const _dentAlong = new THREE.Vector3();
@@ -693,7 +713,7 @@ export class Juice implements CarEvents {
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
-    this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, gravity: 1, drag: 0.6 });
+    this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, ...CLOD_AIR });
     this.sand = new Particles(scene, field, {
       capacity: 3000,
       blending: THREE.NormalBlending,
@@ -963,8 +983,58 @@ export class Juice implements CarEvents {
     }
     if (!this.isPlayer(car)) return;
     const J = JUICE;
+    this.landingSpray(car);
     if (strength > J.landingShakeFrom) this.orbit.addTrauma(Math.min(J.maxLandingShake, (strength - J.landingShakeFrom) * J.shakePerLanding));
     this.orbit.kick(strength * J.kickPerLanding);
+  }
+
+  /** A hard landing's spray thrown at the camera (see JUICE.landingLens). */
+  private landingSpray(car: Car): void {
+    const L = JUICE.landingLens;
+    const p = car.position;
+    const into = Math.max(0, -car.velocity.dot(this.field.normal(p.x, p.z, _n)));
+    const cam = this.camera;
+    const far = cam.position.distanceTo(p);
+    if (!this.lens?.visible || into < L.from || far > L.near) return;
+    const g = car.tyreGround;
+    const snow = g.snow > 0.5;
+    if (!snow && g.grass + g.dirt <= 0.5) return;
+    const tyres = car.tyres.filter((t) => t.attached && t.grounded);
+    if (tyres.length === 0) return;
+    const count = Math.round(THREE.MathUtils.lerp(L.bits[0], L.bits[1], Math.min(1, (into - L.from) / (L.full - L.from))));
+    // How it goes on along the ground (not down into it, as it is landing), and back from that.
+    _aimGoing.copy(car.velocity).addScaledVector(_n, into);
+    _aimBack.set(-_aimGoing.x, 0, -_aimGoing.z);
+    if (_aimBack.lengthSq() < 1e-4) return;
+    _aimBack.normalize();
+    _aimSide.set(_aimBack.z, 0, -_aimBack.x);
+    const behind = Math.hypot(cam.position.x - p.x, cam.position.z - p.z);
+    // The car's origin above the ground, for where the camera settles above it (see settledAbove).
+    const carAbove = p.y - this.field.height(p.x, p.z);
+    for (let i = 0; i < count; i++) {
+      const tyre = tyres[i % tyres.length];
+      _p.copy(tyre.contact);
+      _p.y += 0.15;
+      const t = far / L.fly + Math.random() * L.spread;
+      // As far back as the camera is from where the car will be by then, a little further: so it's
+      // still flying as it gets there, even if the camera slows.
+      _aimAt
+        .copy(p)
+        .addScaledVector(_aimGoing, t)
+        .addScaledVector(_aimBack, behind + L.past)
+        .addScaledVector(_aimSide, (Math.random() * 2 - 1) * L.side);
+      _aimAt.y = this.field.height(_aimAt.x, _aimAt.z) + carAbove + this.orbit.settledAbove + (Math.random() * 2 - 1) * L.rise;
+      if (snow) {
+        const J = JUICE;
+        launchToward(_v, _p, _aimAt, t, J.snowAir);
+        this.powder.emit({ position: _p, velocity: _v, size: 0.3 * J.snowCloud, grow: J.snowGrow, life: t + J.snowHang, color: COLOR.snow, alpha: 0.7, tag: THROWN });
+      } else {
+        launchToward(_v, _p, _aimAt, t, CLOD_AIR);
+        const turf = Math.random() < 0.45;
+        const colour = turf ? this.field.groundColour(_p.x, _p.z, _turfTint) : COLOR.soil;
+        this.clods.emit({ position: _p, velocity: _v, size: 0.07 + Math.random() * 0.07, grow: 0, life: t + 0.5, color: colour, alpha: 1, tag: THROWN });
+      }
+    }
   }
 
   // --- Continuous emitters
@@ -1732,8 +1802,8 @@ export class Juice implements CarEvents {
         hit,
       });
       this.lensPools = [
-        { pool: this.clods, watch: watch((x, y, z, tag) => tag === MUDDY && this.lens?.hit('dirt', _lensAt.set(x, y, z))) },
-        { pool: this.powder, watch: watch((x, y, z) => this.lens?.hit('snow', _lensAt.set(x, y, z))) },
+        { pool: this.clods, watch: watch((x, y, z, tag) => (tag === MUDDY || tag === THROWN) && this.lens?.hit('dirt', _lensAt.set(x, y, z), tag === THROWN)) },
+        { pool: this.powder, watch: watch((x, y, z, tag) => this.lens?.hit('snow', _lensAt.set(x, y, z), tag === THROWN)) },
       ];
     }
     const on = this.lens?.visible ?? false;
@@ -1802,4 +1872,25 @@ function pickGround(): Ground {
     if (r < 0) return g;
   }
   return 'grass';
+}
+
+/**
+ * Sets `out` to the velocity that carries a particle from `from` to `to` in `t` s, moving as
+ * Particles moves it (`air`: the share of gravity it feels, and its drag toward still air).
+ */
+function launchToward(out: THREE.Vector3, from: THREE.Vector3, to: THREE.Vector3, t: number, air: { gravity: number; drag: number }): THREE.Vector3 {
+  const fall = GRAVITY * air.gravity;
+  out.subVectors(to, from);
+  if (air.drag < 1e-3) {
+    out.divideScalar(t);
+    out.y += 0.5 * fall * t;
+    return out;
+  }
+  // With drag k it falls toward its terminal speed fall / k: x(t) = (v₀ − v∞)(1 − e^(−kt))/k + v∞·t.
+  const terminal = fall / air.drag;
+  const reach = (1 - Math.exp(-air.drag * t)) / air.drag;
+  out.y += terminal * t;
+  out.divideScalar(reach);
+  out.y -= terminal;
+  return out;
 }

@@ -555,9 +555,12 @@ export class LensDirt {
     this.shrinkScene.add(shrinkQuad);
   }
 
-  /** Spray of `kind` flew into the lens through `at` (world, on the plane `LENS.reach` in front of it): it leaves spots, by chance (see LENS). */
-  hit(kind: LensSpot, at: THREE.Vector3): void {
-    if (!this.visible || Math.random() >= LENS[kind].stick) return;
+  /**
+   * Spray of `kind` flew into the lens through `at` (world, on the plane `LENS.reach` in front of
+   * it): it leaves spots, by chance (see LENS), or for `sure`.
+   */
+  hit(kind: LensSpot, at: THREE.Vector3, sure = false): void {
+    if (!this.visible || (!sure && Math.random() >= LENS[kind].stick)) return;
     this.view.updateMatrixWorld();
     _at.copy(at).project(this.view);
     if (Math.abs(_at.x) > 1 || Math.abs(_at.y) > 1 || _at.z > 1) return;
