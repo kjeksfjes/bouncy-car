@@ -1315,6 +1315,12 @@ class AudioEngine {
     const p = camera.getWorldPosition(this.ear);
     const f = camera.getWorldDirection(new THREE.Vector3());
     const u = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
+    // Firefox's listener has no AudioParams to glide, only the older setters: it's placed outright.
+    if (!l.positionX) {
+      l.setPosition(p.x, p.y, p.z);
+      l.setOrientation(f.x, f.y, f.z, u.x, u.y, u.z);
+      return;
+    }
     l.positionX.setTargetAtTime(p.x, now, 0.02);
     l.positionY.setTargetAtTime(p.y, now, 0.02);
     l.positionZ.setTargetAtTime(p.z, now, 0.02);
