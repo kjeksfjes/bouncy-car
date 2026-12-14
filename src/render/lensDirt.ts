@@ -49,7 +49,9 @@ export type LensSpot = 'snow' | 'dirt';
  *   its cube root), heavier, so it runs (`merged` × as fast, at most twice
  *   the fastest `slide`).
  * Only spray that really reaches the lens leaves anything (see Particles.lens: through a plane
- * `reach` m in front of it, in view), by chance (`stick`). The air blows spots outward from the
+ * `reach` m in front of it, in view), by chance (`stick`), likelier near the middle of the
+ * picture, where it's headed into the glass rather than past it: up to `centre.boost` × as likely
+ * dead centre, easing back to `stick` by `centre.radius` (in half the picture's height). The air blows spots outward from the
  * middle of the screen once the camera moves faster than `windFrom` m/s: `wind` screens/s per
  * (m/s past it)², × each kind's `blow` (mud sticks: dirt stays put). At most `most` at once: a full lens takes no more, so
  * none vanish before their time. A new spot never lands on top of another (the blobs aside): they
@@ -60,6 +62,7 @@ export type LensSpot = 'snow' | 'dirt';
  */
 export const LENS = {
   reach: 1,
+  centre: { radius: 0.5, boost: 3 },
   most: 60,
   apart: 1,
   fitTries: 8,
@@ -560,10 +563,16 @@ export class LensDirt {
    * it): it leaves spots, by chance (see LENS), or for `sure`.
    */
   hit(kind: LensSpot, at: THREE.Vector3, sure = false): void {
-    if (!this.visible || (!sure && Math.random() >= LENS[kind].stick)) return;
+    if (!this.visible) return;
     this.view.updateMatrixWorld();
     _at.copy(at).project(this.view);
     if (Math.abs(_at.x) > 1 || Math.abs(_at.y) > 1 || _at.z > 1) return;
+    if (!sure) {
+      const C = LENS.centre;
+      const off = Math.hypot(_at.x * this.view.aspect, _at.y);
+      const chance = LENS[kind].stick * THREE.MathUtils.lerp(C.boost, 1, THREE.MathUtils.smoothstep(off, 0, C.radius));
+      if (Math.random() >= chance) return;
+    }
     this.splat(kind, _at.x, _at.y);
   }
 
