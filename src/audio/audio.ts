@@ -414,10 +414,10 @@ class CarVoice {
     const slide = wilder(blended, slideWildness(car.slip, speed));
     this.tyreRoll.set(roll, speed, level, pitch, now);
     this.tyreSlide.set(slide, car.slip, level, pitch, now);
-    // The squeal follows the tyre sliding hardest, by its own slip (sideways and spinning) and
-    // load: one rear wheel sliding while the others grip squeals as hard as it slides, not
-    // averaged down by them.
-    const slipOf = (tyre: TyreState) => Math.hypot(tyre.slip, tyre.spin);
+    // The squeal follows the tyre sliding hardest, by its own slip (sideways, spinning, or
+    // skidding locked along the ground) and load: one rear wheel sliding while the others grip
+    // squeals as hard as it slides, not averaged down by them.
+    const slipOf = (tyre: TyreState) => Math.hypot(tyre.slip, tyre.locked ? tyre.roll : tyre.spin);
     let hardest: TyreState | undefined;
     for (const tyre of car.tyres) if (tyre.attached && tyre.grounded && (!hardest || slipOf(tyre) > slipOf(hardest))) hardest = tyre;
     if (hardest) this.squeal.set(slipOf(hardest), hardest.roll, hardest.load, MIX.tyres * this.level * g.stone, pitch, now);

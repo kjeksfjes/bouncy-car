@@ -290,7 +290,7 @@ export class Squeal {
   }
 
   /**
-   * @param slip slip (m/s: sideways, and a wheel spinning); `speed` road speed (m/s, for the slip angle); `load` what
+   * @param slip slip (m/s: sideways, a wheel spinning, a locked wheel skidding); `speed` road speed (m/s, for the slip angle); `load` what
    * the tyres carry (car weights); `level` the overall gain, already scaled by the stone share
    */
   set(slip: number, speed: number, load: number, level: number, pitch: number, at: number): void {

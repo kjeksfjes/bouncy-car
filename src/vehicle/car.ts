@@ -345,7 +345,7 @@ export class Car {
   braking = false;
   /** Headlights on (L switches them); a new car starts with them on. */
   headlightsOn = true;
-  /** Average slip of the grounded tyres, sideways and spinning (m/s). */
+  /** Average slip of the grounded tyres, sideways, spinning and skidding locked (m/s). */
   slip = 0;
   /** What the tyres carry together, in car weights: 1 standing still, more in compressions, less over crests. */
   tyreLoad = 0;
@@ -724,7 +724,8 @@ export class Car {
       this.body.applyImpulseAtPoint(_imp, _pt, true);
 
       wheel.spinSpeed = handbrake ? 0 : (vLong + wheel.spin) / radius;
-      slipSum += Math.hypot(vLat, wheel.spin);
+      // A locked wheel skids along the ground at the whole of its speed.
+      slipSum += Math.hypot(vLat, handbrake ? vLong : wheel.spin);
       wheel.contact.copy(_contact);
       wheel.slip = Math.abs(vLat);
       wheel.roll = Math.abs(vLong);
