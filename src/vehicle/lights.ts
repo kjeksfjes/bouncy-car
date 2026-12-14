@@ -51,6 +51,11 @@ export interface LightFixtureDef {
   /** Car-local direction the light faces. */
   normal: THREE.Vector3;
   /**
+   * Sits on the panel's outside rather than in an opening (side markers): rides the panel's
+   * surface under it, not only the crush at its ends, so a crumpled panel doesn't poke through it.
+   */
+  onSurface?: boolean;
+  /**
    * The lamp's inside behind its lens (a housing with its bulb), in the fixture's group: hidden
    * while the lens is whole, seen through the hole knocked in it once it's smashed (see breakLens).
    */
@@ -114,6 +119,11 @@ interface Fixture extends LightFixtureDef {
   half: THREE.Vector3;
   /** Size of the sphere kept outside the body while dangling (m). */
   radius: number;
+  /**
+   * For a lamp on the panel's surface (see onSurface): its ends' and middle's rest positions less
+   * the surface under each as built (null where no surface was found), to ride that surface.
+   */
+  surfaceOffset?: (THREE.Vector3 | null)[];
   /** The socket patch's shape as built (socket-local positions), bent onto the panel from it (see bendSocket). */
   socketShape?: Float32Array;
   /** The shell's triangles near the empty socket (their first index), found when it's first laid (see bendSocket). */
@@ -342,6 +352,18 @@ export class CarLights {
         socketShape: def.socket && Float32Array.from(def.socket.geometry.getAttribute('position').array),
       };
     });
+    for (const f of this.fixtures) {
+      if (!f.onSurface) continue;
+      const centre = new THREE.Vector3().addVectors(f.endsRest[0], f.endsRest[1]).multiplyScalar(0.5);
+      f.surfaceOffset = [f.endsRest[0], f.endsRest[1], centre].map((at) => (this.surfaceUnder(f, at, _w) ? at.clone().sub(_w) : null));
+    }
+  }
+
+  /** The shell's surface straight under `at` (car-local) along `f`'s normal, into `point`; false if there's none near. */
+  private surfaceUnder(f: Fixture, at: THREE.Vector3, point: THREE.Vector3): boolean {
+    _ray.origin.copy(at).addScaledVector(f.normal, SOCKET_RAY_START);
+    _ray.direction.copy(f.normal).negate();
+    return this.castNear(f, point);
   }
 
   /** Mounted fixtures pick up a body dent like the panels around them (same falloff and cap as applyDent). */
@@ -363,19 +385,31 @@ export class CarLights {
     for (const f of this.fixtures) {
       f.socketNow.copy(crush.displace(_v.copy(f.socketRest))).add(f.dent);
       f.socket?.position.copy(f.socketNow);
+      // Behind the lamp while it's there: it only shows once the lamp is out (it wouldn't tilt with a bent lamp).
+      if (f.socket) f.socket.visible = !this.mounted(f);
       if (!this.mounted(f)) {
         this.snapSocket(f);
         continue;
       }
       // Both ends ride on the body; the fixture sits between them, tilted along the line through them.
       let pushed = 0;
+      const offset = f.surfaceOffset;
       for (let k = 0; k < 2; k++) {
         f.endsNow[k].copy(crush.displace(_v.copy(f.endsRest[k]))).add(f.dent);
+        // On the panel's surface: as far out from the surface under it as it was built.
+        const o = offset?.[k];
+        if (o && this.surfaceUnder(f, f.endsNow[k], _w)) f.endsNow[k].copy(_w).add(o);
         pushed = Math.max(pushed, f.endsNow[k].distanceTo(f.endsRest[k]));
       }
       _v.addVectors(f.endsNow[0], f.endsNow[1]).multiplyScalar(0.5);
       _d.addVectors(f.endsRest[0], f.endsRest[1]).multiplyScalar(0.5);
-      f.group.position.copy(f.mountRest).add(_v.sub(_d));
+      f.group.position.copy(f.mountRest).add(_d.subVectors(_v, _d));
+      // A panel bulging out between its ends lifts it clear of the bulge.
+      const middle = offset?.[2];
+      if (middle && this.surfaceUnder(f, _v, _w)) {
+        const lift = _w.add(middle).sub(_v).dot(f.normal);
+        if (lift > 0) f.group.position.addScaledVector(f.normal, lift);
+      }
       _v.subVectors(f.endsRest[1], f.endsRest[0]).normalize();
       _d.subVectors(f.endsNow[1], f.endsNow[0]).normalize();
       f.group.quaternion.setFromUnitVectors(_v, _d);
@@ -698,8 +732,10 @@ export class CarLights {
   /**
    * Bends an empty socket patch onto the panel under it, so it follows a curved or dented panel
    * instead of lying flat across it: each of its points is laid SOCKET_LIFT over the panel straight
-   * under it (along `out`, car-local). Only the shell's triangles near the socket are tried
-   * (found once), so it's a few rays against a few dozen triangles.
+   * under it (along `out`, car-local). A point with no panel under it (past a crumpled edge) is
+   * pulled in to the nearest one that has, so the patch ends at the edge instead of hanging in the
+   * air. Only the shell's triangles near the socket are tried (found once), so it's a few dozen
+   * rays against a few dozen triangles.
    */
   private bendSocket(f: Fixture, out: THREE.Vector3): void {
     const socket = f.socket!;
@@ -707,14 +743,33 @@ export class CarLights {
     socket.updateMatrix();
     _toSocket.copy(socket.matrix).invert();
     const attr = socket.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const missed: number[] = [];
     for (let i = 0; i < attr.count; i++) {
       // The point as built, where the patch lies now, car-local; a ray down onto the panel.
       _v.fromArray(shape, i * 3).applyMatrix4(socket.matrix);
       _ray.origin.copy(_v).addScaledVector(out, SOCKET_RAY_START);
       _ray.direction.copy(out).negate();
       if (this.castNear(f, _w)) _v.copy(_w).addScaledVector(out, SOCKET_LIFT);
+      else missed.push(i);
       _v.applyMatrix4(_toSocket);
       attr.setXYZ(i, _v.x, _v.y, _v.z);
+    }
+    if (missed.length > 0 && missed.length < attr.count) {
+      for (const i of missed) {
+        // The nearest point (as built) that found the panel.
+        let best = -1;
+        let bestD = Infinity;
+        _v.fromArray(shape, i * 3);
+        for (let j = 0; j < attr.count; j++) {
+          if (missed.includes(j)) continue;
+          const d = _v.distanceToSquared(_w.fromArray(shape, j * 3));
+          if (d < bestD) {
+            bestD = d;
+            best = j;
+          }
+        }
+        attr.setXYZ(i, attr.getX(best), attr.getY(best), attr.getZ(best));
+      }
     }
     attr.needsUpdate = true;
     socket.geometry.computeBoundingSphere();

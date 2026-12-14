@@ -83,6 +83,7 @@ const LAMP_INSIDE = {
  */
 let headlampLook: THREE.Texture | null = null;
 let taillampLook: THREE.Texture | null = null;
+let markerHoleLook: THREE.Texture | null = null;
 
 /**
  * Lights a taillight lens `w` m wide from its bulbs (see LAMP_INSIDE.hot): its glow stronger in
@@ -161,6 +162,50 @@ function taillampTexture(): THREE.Texture {
   taillampLook.anisotropy = 4;
   return taillampLook;
 }
+/**
+ * The hole a side marker leaves in the panel, across its whole patch (see SIDE_MARKER_HOLE): a
+ * rounded slot, outside it see-through. Its edge is the panel's cut lip (`lip` of the patch's
+ * height), inside it's dark, blackest under the upper lip, whose shadow falls in, and with the
+ * bulb's holder (`holder`, its share of the height) in the middle. Colours by eye.
+ */
+const MARKER_HOLE_LOOK = { lip: 0.09, corner: 0.35, holder: 0.42, lipColour: '#4a4540', shade: ['#000000', '#141313', '#2a2826'], holderColour: '#3b3936' };
+
+function markerHoleTexture(): THREE.Texture {
+  if (markerHoleLook) return markerHoleLook;
+  const L = MARKER_HOLE_LOOK;
+  const w = 192;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const g = canvas.getContext('2d')!;
+  const slot = (inset: number) => {
+    g.beginPath();
+    g.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, Math.max(1, (h / 2 - inset) * L.corner * 2));
+  };
+  g.fillStyle = L.lipColour;
+  slot(1);
+  g.fill();
+  const inside = g.createLinearGradient(0, 0, 0, h);
+  L.shade.forEach((c, i) => inside.addColorStop(i / (L.shade.length - 1), c));
+  g.fillStyle = inside;
+  slot(1 + L.lip * h);
+  g.fill();
+  const r = (L.holder * h) / 2;
+  g.fillStyle = L.holderColour;
+  g.beginPath();
+  g.arc(w / 2, h / 2, r, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#000000';
+  g.beginPath();
+  g.arc(w / 2, h / 2, r * 0.55, 0, Math.PI * 2);
+  g.fill();
+  markerHoleLook = new THREE.CanvasTexture(canvas);
+  markerHoleLook.colorSpace = THREE.SRGBColorSpace;
+  markerHoleLook.anisotropy = 4;
+  return markerHoleLook;
+}
+
 function headlampTexture(): THREE.Texture {
   if (headlampLook) return headlampLook;
   const n = 128;
@@ -323,6 +368,8 @@ interface CarMaterials {
   surround: THREE.Material;
   /** An empty light socket: a hole, so unlit and near black (a lit dark face catches the sky's sheen). */
   hole: THREE.Material;
+  /** The hole a side marker leaves (see markerHoleTexture): unlit as `hole`, see-through round its slot. */
+  markerHole: THREE.Material;
   tire: THREE.Material;
   headlight: THREE.Material;
   taillight: THREE.Material;
@@ -475,6 +522,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       recess: std('#1c1d20', { roughness: 0.7 }),
       surround: std('#1c1d20', { roughness: 0.7 }),
       hole: new THREE.MeshBasicMaterial({ color: '#0b0b0c' }),
+      markerHole: new THREE.MeshBasicMaterial({ map: markerHoleTexture(), alphaTest: 0.5 }),
       tire: std('#1a1a1c', { roughness: 0.9 }),
       headlight: std('#ffffff', { map: headlampTexture(), emissive: '#ffe9bd', emissiveMap: headlampTexture(), emissiveIntensity: 0.7, roughness: 0.25 }),
       taillight: std('#c4161f', { map: taillampTexture(), emissive: '#7a0a10', emissiveMap: taillampTexture(), emissiveIntensity: 0.5, roughness: 0.35 }),
@@ -848,6 +896,9 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     socketGeometry?: THREE.BufferGeometry,
     /** How far in front of the mount (m, along `normal`) the socket starts; negative is behind it. */
     socketAt = 0.003,
+    /** On the panel's outside rather than in an opening (see LightFixtureDef.onSurface). */
+    onSurface = false,
+    socketMaterial = mat.hole,
   ) => {
     const group = new THREE.Group();
     group.position.copy(mount);
@@ -861,12 +912,12 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     root.add(group);
     let socket: THREE.Mesh | undefined;
     if (socketGeometry) {
-      socket = new THREE.Mesh(socketGeometry, mat.hole);
+      socket = new THREE.Mesh(socketGeometry, socketMaterial);
       socket.position.copy(mount).addScaledVector(normal, socketAt);
       root.add(socket);
     }
     // The lens is the last part (the ring, if any, comes first).
-    lights.push({ name, kind, group, lens: meshes[meshes.length - 1], socket, normal });
+    lights.push({ name, kind, group, lens: meshes[meshes.length - 1], socket, normal, onSurface });
   };
   /**
    * Tilt (about X) of the end panel at `z` (front or rear) at (x, h): the slope the end shape
@@ -1120,6 +1171,11 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // Side markers near each end, turned with the side as it curves in toward the end (in plan,
   // with the end shapes), standing MARKER_PROUD proud of it.
   const MARKER_PROUD = 0.005;
+  /**
+   * The hole left once a marker is out: its size (m, a little inside the lamp's 0.14 × 0.05) and
+   * its grid (along, up), fine enough to bend onto a crumpled panel (see CarLights.bendSocket).
+   */
+  const SIDE_MARKER_HOLE = { size: [0.12, 0.04], grid: [10, 3] } as const;
   const marker = (name: string, kind: LightKind, material: THREE.Material, side: number, z: number, h: number) => {
     const sideAt = (zz: number) => {
       const x = sideHalfWidth(bp, zz, h);
@@ -1130,7 +1186,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     const normal = new THREE.Vector3(side, 0, 0).applyAxisAngle(THREE.Object3D.DEFAULT_UP, turn);
     fixture(name, kind, onEnd(side * sideHalfWidth(bp, z, h), h, z), normal, [
       [box(0.02, 0.05, 0.14).rotateY(turn), material, normal.clone().multiplyScalar(MARKER_PROUD - 0.01)],
-    ], new THREE.PlaneGeometry(0.13, 0.045, 4, 1).rotateY((side * Math.PI) / 2 + turn));
+    ], new THREE.PlaneGeometry(...SIDE_MARKER_HOLE.size, ...SIDE_MARKER_HOLE.grid).rotateY((side * Math.PI) / 2 + turn), undefined, true, mat.markerHole);
   };
   for (const side of [-1, 1]) {
     marker(`marker-front-${side}`, 'marker', frontMarker, side, bp.front + 0.25, 0.72);
