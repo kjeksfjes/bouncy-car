@@ -3,6 +3,66 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.15.0 – "Races and Rivals" (2026-12-14)
+
+The mountain gets rivals: races against a mixed field of AI drivers to a
+finish, with a dashboard to follow them by. Pausing gets a proper menu
+with settings, the camera's lens catches what the tyres throw, and the
+storm's lightning sets the ground alight.
+
+- **Races:** Shift+R lines you up with four AI drivers and races them
+  3 km down the mountain to a checked finish band. The board counts down
+  the distance, shows each car's time as it crosses, and turns into the
+  results once you're in. The start is calm: AI cars honk only when
+  blocked.
+- **AI drivers with character:** each has its own boldness (how close to
+  the limit it goes) and precision (how well it does what it means to).
+  A race lines up a top driver, a reckless one, a timid one and one drawn
+  freely; free-ride traffic draws from every kind. They plan their speed
+  ahead, take the flatter line, find their way round and out of the
+  trees, land flat, countersteer and j-turn out of trouble, and honk at
+  each other (angrily when blocked). Each gets a paint of its own and a
+  colour name.
+- **Dashboard:** a position board ranks every car on the road, rows
+  sliding as cars pass; a speedometer with an integrity arc and warning
+  lights; a compass strip with downhill as south and a marker for each
+  car; name plates sit in the scene behind nearer things. The HUD's ink
+  turns light or dark with what's behind it.
+- **Pause menu:** Esc opens a side panel with three tabs – Pause,
+  Controls and Settings – switched with the arrow keys. Settings: traction
+  control, camera shake, dirt on the lens, km/h or mph, and volume. The
+  controls live there now, with a short hint at the start instead of a
+  card.
+- **Driving:** driven wheels spin past their grip, the car launches from
+  the rear, and traction control is a setting. Holding the brake now runs
+  straight into reverse once stopped, and the tap that parked the car is
+  gone. Hits and landings shake the camera much harder.
+- **Trees that give:** living trees sway when hit, small trees bend over
+  and get run over (only smaller spruces), and shrubs bend and spring back.
+- **The camera's lens:** snow and dirt that fly into it stick as
+  out-of-focus spots – bright bokeh, dark smudges of mud – and snow melts
+  into drops that run down the glass. Photo mode has a lens of its own.
+- **Photo mode:** Esc leaves it and Enter plays and pauses; with the
+  autopilot driving, a Shift-drag goes straight to photo mode following
+  the car.
+- **Storm lightning:** four kinds, from far flashes to a near miss that
+  whites out and blasts the car with sand. Strikes set the ground on fire
+  with embers on the wind and leave it charred; sparks drift through the
+  storm. Taillights glow faintly all the time.
+- **Fixes:** snow no longer shows inside a sunk car's cabin; dangling
+  lights no longer shake at speed or poke into the body; torn-off parts no
+  longer wreck the car from inside; cars aren't flung back off a trunk;
+  resets turn a car away from walls; one crash counts once, not once per
+  step; no sky at the edge of the loaded ground; horns sound like real
+  cars; the rush of air no longer loops audibly.
+- **Smoother:** a paused game stops redrawing a still picture, crashing
+  into a tree no longer stalls, and tyre spray and crest plumes are
+  capped.
+- **Dev:** a split timer, an AI log (Shift+S), AI pace runs, a grid start
+  (Shift+N), brakes that lock as a 70s car's (5, Shift+5), the AI's
+  reasons as a ticker by the car, dev shortcuts grouped on the card and
+  kept across reloads.
+
 ## v0.14.1 – "Unstuck in Deep Snow" (2026-12-04)
 
 - **Fix:** the car no longer gets stuck in deep snow. Its body box sank
