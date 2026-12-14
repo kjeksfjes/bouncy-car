@@ -818,6 +818,13 @@ export class Game {
     for (const car of this.allCars) car.syncVisual(alpha, gt);
     const pos = this.car.position;
     this.terrain.update(this.streamCenters(), STREAM_BUDGET);
+    // With the autopilot driving, a right-drag, Shift+drag or Option+drag hands the camera to photo
+    // mode at once, following the car (paused, the same drag starts it free, see above).
+    if (this.autopilot && !this.photoMode && !this.mapView && this.pointer.freeLook) {
+      this.setPhotoMode(true);
+      this.photo.setLock('follow', pos);
+      this.hud.setPhotoLock('follow');
+    }
     if (this.photoMode) {
       // While the action runs, the keys drive the car as usual; the photo camera takes the mouse.
       this.holdTurning();
