@@ -203,7 +203,10 @@ const _sinkDir = new THREE.Vector3();
  * A 1970s car's brakes (see Car.brakes): `front` of the braking on the front wheels (discs in front,
  * drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on rather than spinning),
  * `soft` × engine.brakeForce for the weaker brake, and a locked wheel rolls again below `unlockBelow`
- * m/s (stopped, it holds still either way). Estimates, for trying by feel.
+ * m/s (stopped, it holds still either way). A wheel locks when the brake asks more than its grip,
+ * and rolls again once the brake asks less than its sliding friction (tire.lockedSlide of that
+ * grip): with more weight back on it, the ground spins it up against the brake. Estimates, for
+ * trying by feel.
  */
 const PERIOD_BRAKES = { front: 0.65, soft: 0.73, unlockBelow: 0.5 };
 const _contactLocal = new THREE.Vector3();
@@ -657,6 +660,7 @@ export class Car {
       const brakeAsk = braking * E.brakeForce * (Car.brakes === 'soft' ? B.soft : 1) * (lockable ? (wheel.front ? B.front : 1 - B.front) / 2 : 1 / 4);
       if (!lockable || braking === 0 || Math.abs(vLong) < B.unlockBelow) wheel.brakeLocked = false;
       else if (brakeAsk > maxF) wheel.brakeLocked = true;
+      else if (brakeAsk < maxF * Ti.lockedSlide) wheel.brakeLocked = false;
       const handbrake = (input.handbrake && !wheel.front) || wheel.brakeLocked;
       let fLat: number;
       let fLong: number;
