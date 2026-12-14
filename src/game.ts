@@ -685,7 +685,11 @@ export class Game {
       if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
       else location.reload();
     }
-    // Dev: splash the camera's lens with everything that sticks to it (4).
+    // Dev: splash the camera's lens with everything that sticks to it (4), or clean it (Shift+4).
+    if (this.devMode && this.input.consume('shift:Digit4')) {
+      this.input.consume('Digit4');
+      this.lensDirt.clear();
+    }
     if (this.devMode && this.input.consume('Digit4')) this.lensDirt.splash();
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
