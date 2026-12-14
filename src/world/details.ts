@@ -49,10 +49,10 @@ export const ROCKS = {
   density: 2700,
   /**
    * Bedded in the ground, a boulder breaks loose only from a hit whose impulse in one physics step
-   * (N·s) would set it moving at this speed (m/s) or more: ≈ 1–2 m/s of car speed for the smallest
-   * stones, ≈ 80 km/h for a 2.4 m one, never for the biggest.
+   * (N·s) would set it moving at this speed (m/s) or more: ≈ 1 m/s of car speed for the smallest
+   * stones, ≈ 60 km/h for a 2.4 m one (estimated from 80 km/h at 2.5), never for the biggest.
    */
-  breakout: 2.5,
+  breakout: 1.8,
   /** A varde's stones lie loose on each other: a knock that would set one moving at this speed (m/s) brings the varde down. */
   looseBreakout: 0.3,
 };
