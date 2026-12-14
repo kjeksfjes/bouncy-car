@@ -15,9 +15,10 @@ const THIN = { thin: 0.75, wood: 0.45, block: 2 };
 /**
  * When a tree thins: the camera's sight lines to `points` on the car's body (car-local m: its
  * corners, sides, middle and roof; front is −z, the ground ≈ −0.75) are checked against the
- * trees every frame, and once trees block at least `hiddenShare` of them, every tree on those lines
- * thins out over `fadeIn` s, and fills in again over `fadeOut` s when it no longer hides the car.
- * A tree hiding only a corner, a side or a strip of the car is left alone: enough of it still shows.
+ * trees every frame, and while trees block at least `hiddenShare` of them, the fewest trees that
+ * leave less than that hidden thin out (the one hiding the most first) over `fadeIn` s, and fill
+ * in again over `fadeOut` s when they're no longer needed. A tree hiding only a corner, a side or a
+ * strip of the car is left alone: enough of it still shows.
  * At most `max` trees are thinned at once.
  */
 const OPEN = {
@@ -89,14 +90,16 @@ export class SightCut {
   }
 
   /**
-   * Fills `blocking` with the roots of the trees on the sight lines from `eye` to the car's points,
-   * if they hide enough of them (see OPEN).
+   * Fills `blocking` with the roots of the fewest trees on the sight lines from `eye` to the car's
+   * points that, thinned, leave less than OPEN.hiddenShare of them hidden.
    */
   private findBlocking(eye: THREE.Vector3, car: THREE.Object3D): void {
     const points = OPEN.points;
     this.blockers.length = 0;
     for (const b of sightBlockers) this.blockers.push(b);
-    let hidden = 0;
+    /** The trees on the sight lines, by root, and for each hidden point the trees (indices) in its way. */
+    const trees: THREE.Vector3[] = [];
+    const hiddenBy: Set<number>[] = [];
     for (const local of points) {
       car.localToWorld(_point.copy(local));
       const distance = _dir.subVectors(_point, eye).length();
@@ -104,7 +107,9 @@ export class SightCut {
       this.ray.far = distance;
       this.hits.length = 0;
       this.ray.intersectObjects(this.blockers, false, this.hits);
-      if (this.hits.length > 0) hidden++;
+      if (this.hits.length === 0) continue;
+      const inWay = new Set<number>();
+      hiddenBy.push(inWay);
       for (const hit of this.hits) {
         // An instanced tree's root is its instance's origin; an oak's own foot (a plain mesh) stands
         // where its crown's instance does, so the two thin together.
@@ -115,10 +120,23 @@ export class SightCut {
         } else {
           root.setFromMatrixPosition(hit.object.matrixWorld);
         }
-        if (!this.blocking.some((b) => b.distanceToSquared(root) < 1e-4)) this.blocking.push(root);
+        let i = trees.findIndex((t) => t.distanceToSquared(root) < 1e-4);
+        if (i < 0) i = trees.push(root) - 1;
+        inWay.add(i);
       }
     }
-    if (hidden / points.length < OPEN.hiddenShare) this.blocking.length = 0;
+    // Thinned, a tree no longer hides: the one in the way of the most points still hidden goes
+    // first, till enough of the car shows.
+    const thin = new Set<number>();
+    const stillHidden = () => hiddenBy.filter((inWay) => [...inWay].some((i) => !thin.has(i)));
+    for (let hidden = stillHidden(); hidden.length / points.length >= OPEN.hiddenShare; hidden = stillHidden()) {
+      const counts = new Map<number, number>();
+      for (const inWay of hidden) for (const i of inWay) if (!thin.has(i)) counts.set(i, (counts.get(i) ?? 0) + 1);
+      let best = -1;
+      for (const [i, n] of counts) if (best < 0 || n > counts.get(best)!) best = i;
+      thin.add(best);
+    }
+    for (const i of thin) this.blocking.push(trees[i]);
   }
 }
 
