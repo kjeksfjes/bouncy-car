@@ -9,7 +9,7 @@ import type { FluidStain } from '../world/fluids';
 import type { TerrainField } from '../world/terrainField';
 import type { CarConfig } from './carConfig';
 import { buildCarModel, GLASS_OPACITY, GLASS_TINT, type CarModel, type CarPiece, type WheelVisual } from './carModel';
-import { hullBoxes } from './blueprint';
+import { hullBoxes, rearViewHang } from './blueprint';
 import { Crush, type CrushEnd } from './crush';
 import { CarLights, lightWireWarmUp } from './lights';
 import { BodyOutline } from './outline';
@@ -19,6 +19,7 @@ import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
+import { buildFreshener, FreshenerSwing } from './freshener';
 import { crackTexture } from '../render/crackTexture';
 import type { StepSample, Touch } from './aiTrace';
 
@@ -199,6 +200,7 @@ const _pt = new THREE.Vector3();
 const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
+const _carVelocity = new THREE.Vector3();
 /**
  * Brakes without ABS, as a 1970s car's (see Car.abs): `front` of the braking on the front wheels
  * (discs in front, drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on
@@ -315,6 +317,8 @@ export class Car {
   /** Panels that broke onto their hinge in this crash, with the steps left until it's over (see Crush.deform). */
   private readonly justLoose = new Map<CarPiece, number>();
   private readonly lights: CarLights;
+  /** The air freshener on the rear-view mirror, if it has one (see hangFreshener). */
+  private freshener: FreshenerSwing | null = null;
   /** The lower-body box and its uncrushed shape: its ends follow the crumple zones in. */
   private readonly lowerCollider: RAPIER.Collider;
   readonly lowerHull: { center: THREE.Vector3; half: THREE.Vector3 };
@@ -1511,6 +1515,16 @@ export class Car {
     this.prevPos.copy(this.currPos);
     this.prevQuat.copy(this.currQuat);
     this.lights.teleport();
+    this.freshener?.reset();
+  }
+
+  /** Hangs an air freshener from the rear-view mirror (the player's car has one), swinging as the car goes. */
+  hangFreshener(): void {
+    if (this.freshener) return;
+    const hang = rearViewHang(this.cfg.blueprint);
+    const { pivot, length } = buildFreshener(hang.at, hang.clear);
+    this.model.root.add(pivot);
+    this.freshener = new FreshenerSwing(pivot, length);
   }
 
   /** Interpolates the visual between the last two physics states. */
@@ -1547,6 +1561,10 @@ export class Car {
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
     this.panels.sync(alpha, _sinkDir);
+    if (this.freshener) {
+      const v = this.body.linvel();
+      this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
+    }
     this.leak(frameDt);
     this.lights.update(frameDt);
     this.emitEngineSmoke(frameDt);

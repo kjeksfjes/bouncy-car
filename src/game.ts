@@ -418,6 +418,7 @@ export class Game {
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0);
+    this.car.hangFreshener();
     this.splits.setStart(start);
     if (this.devMode && this.devKept.grid) this.lineUp();
   }
@@ -1495,6 +1496,7 @@ export class Game {
     const to = clearPose(this.obstacles, this.groundHeight, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
     this.car.dispose();
     this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw);
+    this.car.hangFreshener();
   }
 }
 
