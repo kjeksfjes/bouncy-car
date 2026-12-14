@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
 import { PHYSICS_STEP } from '../constants';
 import type { CactusLanding } from '../audio/cactus';
-import { armHalves, breaksClear, CACTUS_PLANS, cactusPieces, lowestArm, type CactusPiece, type PiecePart, type TrunkBreak } from './cactus';
+import { armHalves, breaksClear, CACTUS_PLANS, cactusPieces, type CactusPiece, type PiecePart, type TrunkBreak } from './cactus';
 import type { Debris } from './debris';
 import { Sways } from './sway';
 import type { Terrain } from './terrain';
@@ -12,14 +12,15 @@ import type { Tree, TreeLayout } from './trees';
  * Cacti hit by a car (see CactusBreaks). A cactus's flesh is `density` kg/m³ (a real one is mostly
  * water, ≈950: lighter here, so a car can still knock one over). A hit closing on it at
  * `breakSpeed` m/s or more breaks one whose trunk is up to `typical` m thick (a thicker one takes
- * a harder hit, by the square root of its thickness; none breaks slower), where it was hit: the trunk snaps there (no lower than `low` m, at scale 1, and below its lowest
- * arm; the stump stays), the break sloping up away from the hit by `slant` (min..max, rad: the
- * more the harder the hit, up to twice the breaking speed). A hit just hard enough breaks it only
- * there: the rest falls whole. From `more[0]` × the breaking speed the trunk breaks again above,
+ * a harder hit, by the square root of its thickness; none breaks slower) low down, wherever it was
+ * hit: the trunk snaps `low` m up (min..max, at scale 1), leaving a stump short enough for a car
+ * to pass over (its belly ≈45 cm up), the break sloping up away from the hit by `slant`
+ * (min..max, rad: the more the harder the hit, up to twice the breaking speed). A hit just hard
+ * enough breaks it only there: the rest falls whole. From `more[0]` × the breaking speed the trunk breaks again above,
  * from `more[1]` × twice, at random heights at least `gap` m apart and `gap` m under its top, each
  * a little aslant (up to `tilt`); each arm comes off with a chance rising from none at `arms[0]` ×
  * the breaking speed to sure at `arms[1]` × (else it stays on its stretch of trunk). A hit on an
- * arm counts as one on the trunk just below its arms, and breaking, it takes that arm off. The
+ * arm breaks the trunk as one on it does, and takes that arm off. The
  * pieces topple away from the hit, turning `topple` × as fast as the hit piece's speed over half
  * the height above the stump would. Rooted, it holds until it snaps: breaking it takes `hold` ×
  * its breaking speed off the hitter as something fixed would (see CactusBreaks). A lighter hit makes it give: it leans
@@ -41,7 +42,7 @@ const BREAK = {
   density: 450,
   breakSpeed: 13.9,
   typical: 0.55,
-  low: 0.3,
+  low: [0.08, 0.2] as const,
   slant: [0.15, 0.55] as const,
   more: [1.4, 2] as const,
   arms: [1.2, 2] as const,
@@ -221,7 +222,7 @@ export class CactusBreaks {
     const hitY = ((this.contactAt(struck, other)?.y ?? at.y) - t.y) / s;
     const cut = upper
       ? THREE.MathUtils.clamp(hitY, BREAK.ground, upper.y - BREAK.stub)
-      : THREE.MathUtils.clamp(hitY, BREAK.low, Math.min(lowestArm(t.shape) - 0.25, plan.height - 2 * BREAK.gap));
+      : BREAK.low[0] + Math.random() * (BREAK.low[1] - BREAK.low[0]);
 
     // How hard: how fast the hitter was closing on it before the step (the contact force a fixed
     // collider reports runs far above what the hitter's momentum could give: no measure of the hit).

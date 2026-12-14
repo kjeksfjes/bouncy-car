@@ -463,11 +463,6 @@ export function cactusReach(i: number): number {
   return reach;
 }
 
-/** How high (m, at scale 1) the trunk of cactus shape `i` can break and still leave every arm above the break. */
-export function lowestArm(i: number): number {
-  return Math.min(Infinity, ...CACTUS_PLANS[i].arms.map((a) => a.at - a.radius));
-}
-
 /**
  * Cactus shape `i`'s trunk from the first of `breaks` up to `upper` (null: over its dome), with
  * arms `arms` on it, broken at the rest of `breaks` (lowest first): it comes off in pieces
