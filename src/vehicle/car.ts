@@ -246,20 +246,22 @@ const CRUSH_AFTER_HINGE = 15;
 
 export class Car {
   /**
-   * Traction control, for every car: a driven wheel gets no more push than its grip has room for
+   * Traction control, this car's: a driven wheel gets no more push than its grip has room for
    * beside what it holds sideways, so it never spins (as a car's traction control cuts the power to
-   * a spinning wheel). Off (as it starts), push past the grip spins the wheel up (see
-   * tire.spinInertia), and what a spinning wheel does to its surroundings (spray, squeal, torn
-   * turf, rubber on rock) follows TyreState.spin. Either way the same car: the same split of the
-   * push and the same launch (see wheels.rearShare, wheels.launch). The player's setting (see Settings).
+   * a spinning wheel). Off, push past the grip spins the wheel up (see tire.spinInertia), and what
+   * a spinning wheel does to its surroundings (spray, squeal, torn turf, rubber on rock) follows
+   * TyreState.spin. Either way the same car: the same split of the push and the same launch (see
+   * wheels.rearShare, wheels.launch). On as it starts, as the AI drives; the player's car follows
+   * the player's setting (see Settings) while the player drives it.
    */
-  static tractionControl = false;
+  tractionControl = true;
   /**
-   * ABS, for every car: on (as it starts), the brake never locks a wheel (it brakes as hard as the
-   * grip allows, and the car still steers). Off, a wheel the brake asks more of than its grip locks
-   * and slides as the handbrake's do (see PERIOD_BRAKES). The player's setting (see Settings).
+   * ABS, this car's: on, the brake never locks a wheel (it brakes as hard as the grip allows, and
+   * the car still steers). Off, a wheel the brake asks more of than its grip locks and slides as
+   * the handbrake's do (see PERIOD_BRAKES). On as it starts, as the AI drives; the player's car
+   * follows the player's setting (see Settings) while the player drives it.
    */
-  static abs = true;
+  abs = true;
 
   readonly body: RAPIER.RigidBody;
   readonly model: CarModel;
@@ -654,7 +656,7 @@ export class Car {
       let maxF = Ti.mu * surfaceGrip * load;
       // What the brake asks of this wheel (N): with brakes that can lock, more of the front's.
       const B = PERIOD_BRAKES;
-      const lockable = !Car.abs;
+      const lockable = !this.abs;
       const brakeAsk = braking * E.brakeForce * (lockable ? (wheel.front ? B.front : 1 - B.front) / 2 : 1 / 4);
       if (!lockable || braking === 0 || Math.abs(vLong) < B.unlockBelow) wheel.brakeLocked = false;
       else if (brakeAsk > maxF) wheel.brakeLocked = true;
@@ -678,7 +680,7 @@ export class Car {
         const push = shareOf(wheel) * launchPush * driveAt(vLong + wheel.spin);
         // Push it can't put down spins the wheel up (or, spinning, on), the tyre's pull back on it slowing it.
         const spinUp = (radius * radius * dt) / Ti.spinInertia;
-        if (Car.tractionControl) {
+        if (this.tractionControl) {
           // Traction control: as much push as its grip has room for beside what it holds sideways, the rest cut.
           const room = Math.sqrt(Math.max(0, maxF * maxF - fLat * fLat));
           fLong = THREE.MathUtils.clamp(push, -room, room);

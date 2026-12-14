@@ -759,6 +759,9 @@ export class Game {
     // the lined-up cars do.
     this.ai.racing = this.devMode;
     const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car();
+    // The AI drives with traction control and ABS (see Car.tractionControl, Car.abs); the player as they've set them.
+    this.car.tractionControl = this.autopilot || this.settings.tractionControl;
+    this.car.abs = this.autopilot || this.settings.abs;
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) {
       this.traffic.go();
@@ -1132,8 +1135,6 @@ export class Game {
   /** Puts the player's settings (see Settings) into effect. */
   private applySettings(): void {
     const s = this.settings;
-    Car.tractionControl = s.tractionControl;
-    Car.abs = s.abs;
     this.orbit.shakeScale = SHAKE_SCALE[s.shake];
     if (!s.lensDirt) this.lensDirt.clear();
     this.hud.setSpeedUnit(s.speedUnit);
