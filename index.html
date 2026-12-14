@@ -319,6 +319,22 @@
       #paused .bar { display: flex; gap: 2px; padding: 0 3px; cursor: pointer; }
       #paused .bar b { width: 4px; height: 12px; background: var(--line); }
       #paused .bar b.on { background: var(--ink); }
+      /*
+       * The reset button under the settings: the tabs' toggle in small, lettered as the tabs, with a
+       * circling arrow; chosen (by the arrow keys, or under the mouse) it fills with the profile
+       * colour as a chosen setting does. With nothing to reset it stands faded, and chosen it
+       * lifts white as the toggle's thumb.
+       */
+      #paused .reset {
+        display: flex; align-items: center; gap: 6px; width: fit-content; margin: 14px 0 2px -8px; padding: 7px 12px 6px 9px;
+        border: 0; border-radius: calc(var(--radius) - var(--inset)); background: rgb(29 39 51 / 0.07); color: var(--soft); cursor: pointer;
+        font: 600 13px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+        transition: background 0.15s, color 0.15s, box-shadow 0.15s, opacity 0.2s;
+      }
+      #paused .reset svg { flex: none; width: 13px; height: 13px; margin-top: -1px; }
+      #paused .reset.chosen { background: rgb(var(--profile)); color: #fff; }
+      #paused .reset.spent { opacity: 0.5; cursor: default; }
+      #paused .reset.spent.chosen { background: #fff; color: var(--soft); box-shadow: 0 1px 3px rgb(29 39 51 / 0.15); }
       #paused .keys { margin: 10px 0 0; padding-top: 6px; border-top: 1px solid var(--line); font-size: 13px; color: var(--soft); }
       #paused .keys kbd { margin: 0 2px; }
       #paused .keys kbd:first-child { margin-left: 0; }

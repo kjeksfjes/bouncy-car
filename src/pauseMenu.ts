@@ -1,5 +1,5 @@
 import type { Input } from './input';
-import type { Settings } from './settings';
+import { DEFAULT_SETTINGS, type Settings } from './settings';
 
 /** A setting on the Settings tab: its values in order, how each is shown, and whether stepping past the last comes round to the first. */
 interface Option<K extends keyof Settings> {
@@ -29,6 +29,11 @@ const TABS: readonly Tab[] = ['pause', 'controls', 'settings'];
 const ROUND_SLIDE = 110;
 /** How far an arrow key scrolls the controls (px): about two rows. */
 const SCROLL_STEP = 60;
+/** The reset button's place among the settings, for choosing it: after the last. */
+const RESET = OPTIONS.length;
+/** A circling arrow, for the reset button. */
+const RESET_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4.5h4.5"/></svg>';
 
 /** A setting's row: its value, its arrows, and its bar's steps (the volume). */
 interface Row {
@@ -45,13 +50,14 @@ interface Row {
  * its arrows or a click on its value (the volume to the step clicked on its bar), and the one under
  * the mouse is the chosen one. By keys while it shows (see keys): Tab opens the next tab (Shift+Tab
  * the one before), and so do the left and right arrows at the tabs; on Settings, down goes from
- * the tabs into the settings (up round to the last), up and down choose one (past either end back
- * to the tabs), left and right step it, Enter steps it on. On Controls, up and down scroll. Each change goes to
- * `changed`.
+ * the tabs into the settings (up round to the reset button), up and down choose one (past either
+ * end back to the tabs), left and right step it, Enter steps it on. Below them the reset button
+ * puts them all back as they start (see DEFAULT_SETTINGS), by a click or Enter; while they are,
+ * it stands faded. On Controls, up and down scroll. Each change goes to `changed`.
  */
 export class PauseMenu {
   private tab: Tab = 'pause';
-  /** The chosen setting (its index in OPTIONS), or -1 for none: the arrow keys are at the tabs. */
+  /** The chosen setting (its index in OPTIONS, or RESET), or -1 for none: the arrow keys are at the tabs. */
   private chosen = 0;
   /** Whether the keys chose it (not the mouse): only then does the toggle step back. */
   private chosenByKeys = false;
@@ -61,6 +67,7 @@ export class PauseMenu {
   private readonly leaving = document.createElement('i');
   private readonly pages = new Map<Tab, HTMLElement>();
   private readonly rows: Row[] = [];
+  private readonly reset = document.createElement('button');
 
   constructor(
     root: HTMLElement,
@@ -107,6 +114,15 @@ export class PauseMenu {
       list.append(li);
       this.rows.push({ li, value, prev, next, steps });
     });
+    // Out of the browser's own Tab order and focus: the panel's keys work it (see keys).
+    this.reset.type = 'button';
+    this.reset.className = 'reset';
+    this.reset.tabIndex = -1;
+    this.reset.innerHTML = `${RESET_ICON}Reset to defaults`;
+    this.reset.addEventListener('pointerdown', (e) => e.preventDefault());
+    this.reset.addEventListener('click', () => this.resetAll());
+    this.reset.addEventListener('pointerenter', () => this.choose(RESET));
+    list.after(this.reset);
     this.render();
   }
 
@@ -128,13 +144,15 @@ export class PauseMenu {
       // The controls scroll by up and down, if the screen is too low for them all.
       if (this.tab === 'controls' && (up || down)) this.pages.get('controls')!.scrollBy({ top: down ? SCROLL_STEP : -SCROLL_STEP, behavior: 'smooth' });
       // Into the settings: down to the first, up round to the last.
-      if (this.tab === 'settings' && (up || down)) this.choose(down ? 0 : OPTIONS.length - 1, true);
+      if (this.tab === 'settings' && (up || down)) this.choose(down ? 0 : RESET, true);
       return;
     }
-    // Among the settings: up from the first, or down from the last, goes back to the tabs.
+    // Among the settings: up from the first, or down from the reset button, goes back to the tabs.
     if (up) this.choose(this.chosen - 1, true);
-    if (down) this.choose(this.chosen + 1 === OPTIONS.length ? -1 : this.chosen + 1, true);
-    if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
+    if (down) this.choose(this.chosen === RESET ? -1 : this.chosen + 1, true);
+    if (this.chosen === RESET) {
+      if (enter) this.resetAll();
+    } else if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
   }
 
   /** The open tab. */
@@ -198,6 +216,19 @@ export class PauseMenu {
     this.changed(this.settings);
   }
 
+  /** Puts every setting back as it starts, the button's arrow going round once. */
+  private resetAll(): void {
+    if (this.atDefaults()) return;
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.reset.querySelector('svg')!.animate([{ transform: 'none' }, { transform: 'rotate(-360deg)' }], { duration: 450, easing: 'ease-in-out' });
+    this.render();
+    this.changed(this.settings);
+  }
+
+  private atDefaults(): boolean {
+    return OPTIONS.every((option) => this.settings[option.key] === DEFAULT_SETTINGS[option.key]);
+  }
+
   /** Where setting `option`'s value is among its values. */
   private index(option: AnyOption): number {
     return (option.values as readonly unknown[]).indexOf(this.settings[option.key]);
@@ -229,6 +260,9 @@ export class PauseMenu {
         row.value.textContent = name;
       }
     });
+    this.reset.classList.toggle('chosen', this.chosen === RESET);
+    this.reset.classList.toggle('spent', this.atDefaults());
+    this.reset.setAttribute('aria-disabled', String(this.atDefaults()));
   }
 }
 
