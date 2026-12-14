@@ -3,6 +3,34 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.16.0 – "Brakes, Mud and Chrome" (2026-12-15)
+
+Brakes that can lock like a 70s car's, more mud flying at the camera,
+and a coupe dressed up with period details – down to an air freshener
+on the mirror.
+
+- **Brakes:** an ABS setting, on by default. Off, the brakes lock past
+  grip, the fronts first, and locked wheels skid audibly on every ground
+  and squeal on stone; a locked wheel rolls again once its weight
+  returns. Traction control and ABS are per car: the AI and the
+  autopilot always drive with both. A button resets the settings to
+  their defaults.
+- **Mud on the lens:** tyres fling a low rooster tail off their treads
+  at speed (more from a spinning wheel), and a really hard landing
+  throws a clump at the chase camera. Spray crossing the middle of the
+  picture is likelier to stick, and each mud smudge has its own shape
+  and focus.
+- **The coupe:** wheel arches cut cleanly into the side, a hood scoop,
+  slimmer windshield and rear-glass pillars, bullet door mirrors, a
+  rear-view mirror, reshaped chrome bumper guards with rubber strips,
+  and side markers set flush in deeper amber and ruby. A pine air
+  freshener swings from the player's mirror. Side markers stay on a crumpled
+  panel, and leave a proper hole once knocked out.
+- **The world:** cacti snap low, leaving stumps cars clear; bedded
+  rocks are easier to knock loose; only the trees actually hiding the
+  car go see-through.
+- **Dev:** 6 launches the car up as it goes; Shift+4 cleans the lens.
+
 ## v0.15.1 – "Runs in Firefox" (2026-12-14)
 
 - **Fix:** the game runs in Firefox. Placing the sound's listener used a
