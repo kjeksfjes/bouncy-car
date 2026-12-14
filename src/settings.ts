@@ -6,6 +6,8 @@ export type SpeedUnit = 'kmh' | 'mph';
 export interface Settings {
   /** See Car.tractionControl. */
   tractionControl: boolean;
+  /** See Car.abs. */
+  abs: boolean;
   shake: Shake;
   /** Snow and dirt sticking to the camera's lens (see LensDirt). */
   lensDirt: boolean;
@@ -14,7 +16,7 @@ export interface Settings {
   volume: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { tractionControl: false, shake: 'full', lensDirt: true, speedUnit: 'kmh', volume: 1 };
+export const DEFAULT_SETTINGS: Settings = { tractionControl: false, abs: true, shake: 'full', lensDirt: true, speedUnit: 'kmh', volume: 1 };
 
 /** How much of the full shake each setting keeps (see OrbitCamera.shakeScale). Feel values. */
 export const SHAKE_SCALE: Record<Shake, number> = { full: 1, reduced: 0.4, off: 0 };
@@ -33,6 +35,7 @@ export function loadSettings(): Settings {
   const oneOf = <T>(value: unknown, values: readonly T[], fallback: T): T => (values.includes(value as T) ? (value as T) : fallback);
   return {
     tractionControl: oneOf(parsed.tractionControl, [true, false], D.tractionControl),
+    abs: oneOf(parsed.abs, [true, false], D.abs),
     shake: oneOf(parsed.shake, ['full', 'reduced', 'off'] as const, D.shake),
     lensDirt: oneOf(parsed.lensDirt, [true, false], D.lensDirt),
     speedUnit: oneOf(parsed.speedUnit, ['kmh', 'mph'] as const, D.speedUnit),

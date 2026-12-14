@@ -16,6 +16,7 @@ const onOff = (on: boolean) => (on ? 'On' : 'Off');
 
 const OPTIONS: readonly AnyOption[] = [
   { key: 'tractionControl', label: 'Traction control', values: [false, true], name: onOff },
+  { key: 'abs', label: 'ABS', values: [true, false], name: onOff },
   { key: 'shake', label: 'Camera shake', values: ['full', 'reduced', 'off'], name: (s) => ({ full: 'Full', reduced: 'Reduced', off: 'Off' })[s] },
   { key: 'lensDirt', label: 'Snow and dirt on the lens', values: [true, false], name: onOff },
   { key: 'speedUnit', label: 'Speed', values: ['kmh', 'mph'], name: (u) => (u === 'kmh' ? 'km/h' : 'mph') },

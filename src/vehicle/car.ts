@@ -73,7 +73,7 @@ export interface TyreState {
   readonly roll: number;
   /** What this tyre carries, as a share of a quarter of the car's weight: 1 standing still on four wheels. */
   readonly load: number;
-  /** Locked by the handbrake (or the brake, see Car.brakes) while on the ground: skidding along instead of rolling. */
+  /** Locked by the handbrake (or the brake, see Car.abs) while on the ground: skidding along instead of rolling. */
   readonly locked: boolean;
   /** Turned by the engine (the rear wheels on a rear-wheel-drive car). */
   readonly driven: boolean;
@@ -92,7 +92,7 @@ interface Wheel extends TyreState {
   knocks: number;
   grounded: boolean;
   locked: boolean;
-  /** Locked by the brake: asked for more than its grip, it slides till the brake lets go (see Car.brakes). */
+  /** Locked by the brake: asked for more than its grip, it slides till it can roll again (see Car.abs). */
   brakeLocked: boolean;
   compression: number;
   /** Current spring length, also drives the visual wheel position. */
@@ -200,15 +200,14 @@ const _tmp = new THREE.Vector3();
 const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
 /**
- * A 1970s car's brakes (see Car.brakes): `front` of the braking on the front wheels (discs in front,
- * drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on rather than spinning),
- * `soft` × engine.brakeForce for the weaker brake, and a locked wheel rolls again below `unlockBelow`
- * m/s (stopped, it holds still either way). A wheel locks when the brake asks more than its grip,
- * and rolls again once the brake asks less than its sliding friction (tire.lockedSlide of that
- * grip): with more weight back on it, the ground spins it up against the brake. Estimates, for
- * trying by feel.
+ * Brakes without ABS, as a 1970s car's (see Car.abs): `front` of the braking on the front wheels
+ * (discs in front, drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on
+ * rather than spinning), and a locked wheel rolls again below `unlockBelow` m/s (stopped, it holds
+ * still either way). A wheel locks when the brake asks more than its grip, and rolls again once
+ * the brake asks less than its sliding friction (tire.lockedSlide of that grip): with more weight
+ * back on it, the ground spins it up against the brake. Estimates, for trying by feel.
  */
-const PERIOD_BRAKES = { front: 0.65, soft: 0.73, unlockBelow: 0.5 };
+const PERIOD_BRAKES = { front: 0.65, unlockBelow: 0.5 };
 const _contactLocal = new THREE.Vector3();
 const _give = { give: 1, spread: 1 };
 /** A hit's middle, car-local (see groundGive). */
@@ -256,12 +255,11 @@ export class Car {
    */
   static tractionControl = false;
   /**
-   * Dev, for trying a 1970s car's brakes (see PERIOD_BRAKES): `abs` the brake never locks a wheel
-   * (it brakes as hard as the grip allows, and the car still steers); `lock` a wheel the brake asks
-   * more of than its grip locks and slides as the handbrake's do, till the brake lets go; `soft`
-   * as `lock`, with a weaker brake that locks only on slippery ground. All cars alike.
+   * ABS, for every car: on (as it starts), the brake never locks a wheel (it brakes as hard as the
+   * grip allows, and the car still steers). Off, a wheel the brake asks more of than its grip locks
+   * and slides as the handbrake's do (see PERIOD_BRAKES). The player's setting (see Settings).
    */
-  static brakes: 'abs' | 'lock' | 'soft' = 'abs';
+  static abs = true;
 
   readonly body: RAPIER.RigidBody;
   readonly model: CarModel;
@@ -656,8 +654,8 @@ export class Car {
       let maxF = Ti.mu * surfaceGrip * load;
       // What the brake asks of this wheel (N): with brakes that can lock, more of the front's.
       const B = PERIOD_BRAKES;
-      const lockable = Car.brakes !== 'abs';
-      const brakeAsk = braking * E.brakeForce * (Car.brakes === 'soft' ? B.soft : 1) * (lockable ? (wheel.front ? B.front : 1 - B.front) / 2 : 1 / 4);
+      const lockable = !Car.abs;
+      const brakeAsk = braking * E.brakeForce * (lockable ? (wheel.front ? B.front : 1 - B.front) / 2 : 1 / 4);
       if (!lockable || braking === 0 || Math.abs(vLong) < B.unlockBelow) wheel.brakeLocked = false;
       else if (brakeAsk > maxF) wheel.brakeLocked = true;
       else if (brakeAsk < maxF * Ti.lockedSlide) wheel.brakeLocked = false;
