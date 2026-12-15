@@ -322,6 +322,8 @@ export interface WheelVisual {
 
 export interface CarModel {
   root: THREE.Group;
+  /** The cabin's lid (see cabinLid): the car shows it only while sunk deep enough to need it. */
+  cabinLid: THREE.Mesh;
   /** The exhaust tips' mouths, left then right (car-local), and the way each points (unit). */
   exhaustMouths: { at: THREE.Vector3; dir: THREE.Vector3 }[];
   pieces: CarPiece[];
@@ -1269,7 +1271,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     [put(new THREE.CylinderGeometry(0.025, 0.025, 0.35, 6), -0.42, 0.9, -0.52, Math.PI / 2 - 0.45), mat.dark],
   );
   assemble('interior', cabin);
-  root.add(cabinLid(bp));
+  const lid = cabinLid(bp);
+  root.add(lid);
 
   // Engine bay: a V8 and what's in front of it, after the user's reference (09.11.2026). See engineParts.
   const bay = engineParts(cfg, mat);
@@ -1365,6 +1368,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
 
   return {
     root,
+    cabinLid: lid,
     exhaustMouths,
     pieces,
     wheels,
@@ -1385,7 +1389,8 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
  * there (firewall to rear deck, inside the sills). It draws no colour, only depth, and after the car
  * but before the ground (see CABIN_LID_ORDER): a car sunk into deep snow or sand has its floor below
  * the ground's surface, and this keeps that ground from showing inside it through the windows.
- * Seen from the side through a door's opening, which is under it, nothing changes.
+ * It's only shown while the car is sunk that deep (see Car's LID_FROM): otherwise it would blank
+ * out the ground seen down through a missing door's opening.
  */
 const CABIN_LID = { below: 0.04, inside: 0.04, front: -0.74, back: 1.5 };
 const LID_MATERIAL = new THREE.MeshBasicMaterial({ colorWrite: false });

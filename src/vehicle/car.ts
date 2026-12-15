@@ -205,6 +205,11 @@ const _tyreMid = new THREE.Vector3();
 const _sinkDir = new THREE.Vector3();
 const _carVelocity = new THREE.Vector3();
 /**
+ * The cabin's lid (see cabinLid) is shown once the belly is this close to the ground's surface or
+ * in it (m, see bellyIn): ground then rises inside the cabin and the lid hides it. Margin by eye.
+ */
+const LID_FROM = -0.1;
+/**
  * Brakes without ABS, as a 1970s car's (see Car.abs): `front` of the braking on the front wheels
  * (discs in front, drums behind, ≈ 65 %, so the fronts lock first and the car runs straight on
  * rather than spinning), and a locked wheel rolls again below `unlockBelow` m/s (stopped, it holds
@@ -1572,6 +1577,7 @@ export class Car {
       const v = this.body.linvel();
       this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
     }
+    this.model.cabinLid.visible = this.bellyIn > LID_FROM;
     this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive);
     this.leak(frameDt);
     this.lights.update(frameDt);
