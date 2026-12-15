@@ -11,12 +11,21 @@ export const FOOTPRINT = {
 };
 
 /**
+ * The car seen from the side, for whether it fits the ground's shape: its wheels touch down at these
+ * car-local z (m, front negative), its body runs `front` to `rear`, and the ground may come no
+ * closer than `clear` m under the line through the wheels' contacts (the body's underside sits
+ * ≈ 0.31 m up, less for sag): in a dip shorter than the car its ends would rest on the banks.
+ */
+export const PROFILE = { wheels: [-1.505, 1.335], front: -2.46, rear: 2.44, step: 0.35, clear: 0.2 };
+
+/**
  * Where a reset puts a car: rings round it, `ringStep` m apart out to `maxReach` m, `perRing` spots
  * on the first ring (more further out, so they stay about as far apart), each tried at `yaws`
  * headings. A spot fits when the whole footprint is `margin` m clearer than touching a trunk or
  * boulder and the ground under it tilts no more than `maxTilt` (rise per m) along or across. From
- * a fit, the car can drive on as far as nothing touches its footprint and the ground ahead rises
- * no more than `maxRise` per m (no climbing a wall), up to `lookAhead` m; a fit is good when that's
+ * a fit, the car can drive on as far as nothing touches its footprint, the ground ahead rises no
+ * more than `maxRise` per m (no climbing a wall) and the car fits its shape (see PROFILE), up to
+ * `lookAhead` m; a fit is good when that's
  * at least `minRun` m. Of the good fits on the nearest ring, the best faces the longest run, less
  * `costOffDownhill` per radian off downhill; with no good fit in reach, the longest run of any.
  */
@@ -99,18 +108,41 @@ export function clearPose(obstacles: Obstacles, ground: GroundHeight, x: number,
   return fallback;
 }
 
-/** Whether the ground under a car at (x, z, yaw) tilts no more than RESET.maxTilt along and across it. */
+/**
+ * Whether the ground under a car at (x, z, yaw) tilts no more than RESET.maxTilt along and across
+ * it, and the car fits its shape (see fits).
+ */
 function level(ground: GroundHeight, x: number, z: number, yaw: number): boolean {
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
   const along = Math.abs(ground(x + fx * 1.7, z + fz * 1.7) - ground(x - fx * 1.7, z - fz * 1.7)) / 3.4;
   const across = Math.abs(ground(x - fz * 0.9, z + fx * 0.9) - ground(x + fz * 0.9, z - fx * 0.9)) / 1.8;
-  return along <= RESET.maxTilt && across <= RESET.maxTilt;
+  return along <= RESET.maxTilt && across <= RESET.maxTilt && fits(ground, x, z, yaw);
+}
+
+/**
+ * Whether a car at (x, z, yaw) stands on its wheels with its body clear of the ground (see
+ * PROFILE): not lodged in a dip with its nose and tail on the banks, or bellied on a crest.
+ */
+function fits(ground: GroundHeight, x: number, z: number, yaw: number): boolean {
+  const P = PROFILE;
+  const sx = Math.sin(yaw);
+  const cz = Math.cos(yaw);
+  const at = (local: number) => ground(x + sx * local, z + cz * local);
+  const [zf, zr] = P.wheels;
+  const hf = at(zf);
+  const hr = at(zr);
+  for (let local = P.front; local <= P.rear + 1e-6; local += P.step) {
+    const under = hf + ((hr - hf) * (local - zf)) / (zr - zf);
+    if (at(local) > under + P.clear) return false;
+  }
+  return true;
 }
 
 /**
  * How far (m, up to RESET.lookAhead) the car could drive straight on from (x, z, yaw) before its
- * footprint touches anything or the ground ahead rises too steeply to climb (RESET.maxRise).
+ * footprint touches anything, the ground ahead rises too steeply to climb (RESET.maxRise) or the
+ * car no longer fits its shape (see fits).
  */
 function clearRun(obstacles: Obstacles, ground: GroundHeight, x: number, z: number, yaw: number): number {
   const dx = -Math.sin(yaw);
@@ -120,7 +152,7 @@ function clearRun(obstacles: Obstacles, ground: GroundHeight, x: number, z: numb
     const ax = x + dx * d;
     const az = z + dz * d;
     const next = ground(ax, az);
-    if (next - height > RESET.maxRise || !footprintClear(obstacles, ax, az, yaw)) return d - 1;
+    if (next - height > RESET.maxRise || !footprintClear(obstacles, ax, az, yaw) || !fits(ground, ax, az, yaw)) return d - 1;
     height = next;
   }
   return RESET.lookAhead;
