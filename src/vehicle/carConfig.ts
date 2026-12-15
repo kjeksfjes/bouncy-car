@@ -407,7 +407,7 @@ const COUPE_BLUEPRINT: CarBlueprint = {
 
 export const COUPE_70S: CarConfig = {
   name: '70s Coupe',
-  mass: 1600,
+  mass: 1800,
   centerOfMass: [0, -0.45, -0.1],
   inertia: [3200, 3600, 850],
 
@@ -436,8 +436,8 @@ export const COUPE_70S: CarConfig = {
   suspension: {
     restLength: 0.42,
     stiffness: 30000,
-    dampCompression: 2600,
-    dampRebound: 3200,
+    dampCompression: 3600,
+    dampRebound: 4800,
     bumpStopAt: 0.85,
     bumpStopStiffness: 120000,
   },
@@ -479,7 +479,7 @@ export const COUPE_70S: CarConfig = {
     // mass × g × sin 35° ≈ 9 kN) to back out of them, with some to spare.
     reverseForce: 14000,
     reverseMaxSpeed: 14,
-    // Above what snow can take (mu 1.2 × 1600 kg × g ≈ 19 kN), so braking on snow is limited by
+    // Above what snow can take (mu 1.2 × 1800 kg × g ≈ 21 kN), so braking on snow is limited by
     // grip, and bites harder on the grippier bare grounds.
     brakeForce: 22000,
   },
