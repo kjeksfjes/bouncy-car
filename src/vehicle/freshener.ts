@@ -20,9 +20,12 @@ const FRESHENER = {
   below: 0.03,
   /** How far (m) the print stands off the card's faces, so it doesn't flicker against them. */
   print: 0.0002,
-  /** Points per curve of the artwork. */
-  curve: 3,
+  /** The longest straight piece (m) a curve of the artwork is drawn with, and the points round the thread's hole. */
+  piece: 0.001,
+  holePoints: 20,
   threadRadius: 0.0005,
+  /** How far (m) above the card's tip the thread parts into the loop's two strands. */
+  knot: 0.012,
   smoothing: 0.05,
   damping: 1.2,
   maxSwing: (60 * Math.PI) / 180,
@@ -45,24 +48,49 @@ const materials = {
  */
 let artwork: { card: THREE.BufferGeometry; print: THREE.BufferGeometry } | null = null;
 
+/**
+ * `path`'s outline as points, each of its curves cut into pieces no longer than `step` (a long
+ * sweep gets many, a short bend few; a straight one stays one), without repeating its first point.
+ */
+function pointsAlong(path: THREE.Path, step: number): THREE.Vector2[] {
+  const points: THREE.Vector2[] = [];
+  for (const curve of path.curves) {
+    const n = (curve as THREE.LineCurve).isLineCurve ? 1 : Math.max(1, Math.ceil(curve.getLength() / step));
+    for (let i = points.length > 0 ? 1 : 0; i <= n; i++) {
+      const p = curve.getPoint(i / n) as THREE.Vector2;
+      if (points.length === 0 || p.distanceTo(points[points.length - 1]) > step * 1e-3) points.push(p);
+    }
+  }
+  if (points.length > 1 && points[0].distanceTo(points[points.length - 1]) <= step * 1e-3) points.pop();
+  return points;
+}
+
 function buildArtwork(): { card: THREE.BufferGeometry; print: THREE.BufferGeometry } {
   const F = FRESHENER;
   const paths = new SVGLoader().parse(FRESHENER_SVG).paths;
-  const outline = paths[0].subPaths[0].getPoints(F.curve);
-  const top = Math.min(...outline.map((p) => p.y));
-  const bottom = Math.max(...outline.map((p) => p.y));
-  const tip = outline.reduce((a, b) => (b.y < a.y ? b : a));
+  // Its size from a fine pass round the tree's outline first, which sets how long a piece is in the artwork's units.
+  const rough = paths[0].subPaths[0].getPoints(24);
+  const top = Math.min(...rough.map((p) => p.y));
+  const bottom = Math.max(...rough.map((p) => p.y));
+  const tip = rough.reduce((a, b) => (b.y < a.y ? b : a));
   const scale = F.height / (bottom - top);
+  const step = F.piece / scale;
   const toMetres = (points: THREE.Vector2[]) => points.map((p) => new THREE.Vector2((p.x - tip.x) * scale, -(p.y - top) * scale));
-  const hole = () => new THREE.Path().absarc(0, -F.hole.at * F.height, F.hole.radius, 0, Math.PI * 2, true);
+  const hole = () => {
+    const points: THREE.Vector2[] = [];
+    for (let i = 0; i < F.holePoints; i++) {
+      const a = (-i / F.holePoints) * Math.PI * 2;
+      points.push(new THREE.Vector2(F.hole.radius * Math.cos(a), -F.hole.at * F.height + F.hole.radius * Math.sin(a)));
+    }
+    return new THREE.Path(points);
+  };
 
-  const card = new THREE.Shape(toMetres(outline));
+  const card = new THREE.Shape(toMetres(pointsAlong(paths[0].subPaths[0], step)));
   card.holes.push(hole());
   const printShapes = paths.flatMap((path) =>
     SVGLoader.createShapes(path).map((shape) => {
-      const { shape: points, holes } = shape.extractPoints(F.curve);
-      const out = new THREE.Shape(toMetres(points));
-      out.holes = holes.map((h) => new THREE.Path(toMetres(h)));
+      const out = new THREE.Shape(toMetres(pointsAlong(shape, step)));
+      out.holes = shape.holes.map((h) => new THREE.Path(toMetres(pointsAlong(h, step))));
       return out;
     }),
   );
@@ -70,8 +98,8 @@ function buildArtwork(): { card: THREE.BufferGeometry; print: THREE.BufferGeomet
   const area = (s: THREE.Shape) => Math.abs(THREE.ShapeUtils.area(s.getPoints()));
   printShapes.reduce((a, b) => (area(b) > area(a) ? b : a)).holes.push(hole());
   return {
-    card: new THREE.ExtrudeGeometry(card, { depth: F.thick, bevelEnabled: false, curveSegments: F.curve }).translate(0, 0, -F.thick / 2),
-    print: new THREE.ShapeGeometry(printShapes, F.curve),
+    card: new THREE.ExtrudeGeometry(card, { depth: F.thick, bevelEnabled: false, curveSegments: 1 }).translate(0, 0, -F.thick / 2),
+    print: new THREE.ShapeGeometry(printShapes, 1),
   };
 }
 
@@ -91,14 +119,36 @@ export function buildFreshener(at: THREE.Vector3, clear: number): { pivot: THREE
   // Printed on both faces, the back one turned round so it reads the right way from behind.
   const front = artwork.print.clone().translate(0, drop, F.thick / 2 + F.print);
   const back = artwork.print.clone().translate(0, drop, F.thick / 2 + F.print).rotateY(Math.PI);
-  const string = new THREE.CylinderGeometry(F.threadRadius, F.threadRadius, thread, 4).translate(0, -thread / 2, 0);
+  const tip = drop;
+  const knot = tip + F.knot;
+  const string = new THREE.CylinderGeometry(F.threadRadius, F.threadRadius, -knot, 4).translate(0, knot / 2, 0);
+  const loop = threadLoop(knot, tip, -thread + F.hole.radius);
 
   const pivot = new THREE.Group();
   pivot.position.copy(at);
-  for (const [geometry, material] of [[card, materials.card], [front, materials.print], [back, materials.print], [string, materials.thread]] as const) {
+  for (const [geometry, material] of [[card, materials.card], [front, materials.print], [back, materials.print], [string, materials.thread], [loop, materials.thread]] as const) {
     pivot.add(new THREE.Mesh(geometry, material));
   }
   return { pivot, length: thread + (1 - F.hole.at) * H * 0.5 };
+}
+
+/**
+ * The thread's loop through the hole (pivot-local, the card in the z = 0 plane): from the knot
+ * down over the tip onto the card's front face, down it to the hole's top edge, round that edge
+ * through the hole (where the card's weight hangs on it) and back up the back face to the knot.
+ */
+function threadLoop(knot: number, tip: number, holeTop: number): THREE.BufferGeometry {
+  const F = FRESHENER;
+  // Its middle's distance from the card's middle plane, lying on either face.
+  const off = F.thick / 2 + F.threadRadius;
+  const points = [new THREE.Vector3(0, knot, 0), new THREE.Vector3(0, tip + 0.002, off), new THREE.Vector3(0, holeTop + 0.002, off)];
+  const ARC = 8;
+  for (let i = 0; i <= ARC; i++) {
+    const a = (i / ARC) * Math.PI;
+    points.push(new THREE.Vector3(0, holeTop - off * Math.sin(a), off * Math.cos(a)));
+  }
+  points.push(new THREE.Vector3(0, holeTop + 0.002, -off), new THREE.Vector3(0, tip + 0.002, -off), new THREE.Vector3(0, knot, 0));
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, 'centripetal'), 64, F.threadRadius, 5, false);
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);
