@@ -117,7 +117,7 @@ export const SCRAPE = {
     drive: 3,
     level: 1,
     grains: [
-      // Pebbles kicked loose: tiny stone clacks (stone Q, see ROCK in audio.ts).
+      // Pebbles kicked loose: tiny stone clacks.
       { rate: 10, band: [2000, 5000], q: 30, length: [0.001, 0.003], level: 0.9 },
     ],
   },
@@ -133,7 +133,7 @@ export const SCRAPE = {
     drive: 3,
     level: 0.5,
     grains: [
-      // Pebbles kicked loose: tiny stone clacks (stone Q, see ROCK in audio.ts).
+      // Pebbles kicked loose: tiny stone clacks.
       { rate: 10, band: [2000, 5000], q: 30, length: [0.001, 0.003], level: 0.5 },
     ],
   },

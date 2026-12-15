@@ -137,26 +137,25 @@ const ROOKS = { cawPerBirds: 4, cawsMax: 4, cawSpread: 1.2, cawVoices: 3, cawWin
 /** At most this many rock clacks and thuds start within ROCK_WINDOW s: a collapsing heap would otherwise pile up voices. */
 const ROCK_VOICES = 6;
 /**
- * Stone strikes (see modalStrike): the lowest mode at `stoneFrom` Hz for a mid-sized stone (higher
- * for smaller ones), modes at irregular ratios like an irregular stone's, filter Q (1 / tan φ: the
- * stone's internal friction) and the strike's length (s; stone on stone is a hard, instant contact).
- * Feel values, after modal synthesis of impact sounds: material is heard mostly in how fast each
- * frequency dies out.
+ * Stone on stone (see stoneStrike): an irregular, heavily damped body with no clear pitch. A burst
+ * of noise `strike` s long rings `modes` broad resonances (Q within `q`), each at a random spot
+ * from `from` Hz up to `spread` times that (spread evenly in octaves), so no two strikes share a
+ * pitch; the higher ones quieter (∝ 1 / √f). `from` is for a stone `stoneSize` m in radius (∝ 1 /
+ * size, within `pitch` of that). Under them, the stones' weight: a short knock of low-passed noise
+ * at `knock.at` × `from`. Picked by ear (15.12.2026) over a single crack and a crack with rebounds:
+ * fewer, narrower modes (Q 40–60) read as wood.
  */
 const ROCK = {
-  stoneFrom: 1100,
-  q: 40,
-  strike: 0.003,
-  /** Make-up gain: a 3 ms burst through narrow filters comes out quiet; this brings its peak up to the other one-shots'. */
-  gain: 3.5,
-  modes: [
-    { ratio: 1, level: 1 },
-    { ratio: 1.47, level: 0.8 },
-    { ratio: 2.09, level: 0.65 },
-    { ratio: 2.83, level: 0.5 },
-    { ratio: 3.9, level: 0.35 },
-    { ratio: 5.2, level: 0.25 },
-  ],
+  from: 700,
+  stoneSize: 0.4,
+  pitch: [0.6, 1.6],
+  modes: 18,
+  spread: 8,
+  q: [6, 12],
+  strike: 0.004,
+  /** Make-up gain: a short burst through narrow-ish filters comes out quiet; this brings its peak up to the other one-shots'. */
+  gain: 2.2,
+  knock: { at: 0.93, level: 0.8, decay: 0.035 },
 };
 const ROCK_WINDOW = 0.1;
 
@@ -1205,9 +1204,9 @@ class AudioEngine {
     // Smaller stones ring higher; each strike lands a little differently.
     const pitch = THREE.MathUtils.clamp(0.4 / Math.max(0.15, size), 0.5, 2) * (0.85 + Math.random() * 0.3);
     if (on === 'stone') {
-      // Stone on stone: a near-instant, bright strike rings the stones' modes briefly (see ROCK).
+      // Stone on stone: a hard strike rings broad resonances at random spots, over the knock of their weight (see ROCK).
       const out = this.oneShotOut(at, MIX.rock * (0.25 + 0.75 * k));
-      this.modalStrike(out, ROCK.stoneFrom * pitch, ROCK.q, ROCK.strike, 1);
+      this.stoneStrike(out, ROCK.from * THREE.MathUtils.clamp(ROCK.stoneSize / Math.max(0.1, size), ROCK.pitch[0], ROCK.pitch[1]));
       return;
     }
     if (on === 'sand') {
@@ -1230,31 +1229,25 @@ class AudioEngine {
     this.noiseBurst(out, 'bandpass', 160 * pitch, 1.2, 0.7, 0.035);
   }
 
-  /**
-   * Filter-based modal synthesis: a burst of noise `strike` s long rings a bank of resonant
-   * bandpass filters at irregular ratios (ROCK.modes) from `from` Hz. One Q for all of them is one
-   * internal friction (tan φ = 1 / Q), so higher modes die out faster, as in a real material.
-   */
-  private modalStrike(out: AudioNode, from: number, q: number, strike: number, peak: number): void {
+  /** A stone striking stone (see ROCK), its resonances from `from` Hz. */
+  private stoneStrike(out: AudioNode, from: number): void {
+    const R = ROCK;
     from *= this.pitch;
-    strike /= this.pitch;
+    const strike = R.strike / this.pitch;
     const t = this.ctx.currentTime;
-    // Long enough for the lowest mode to ring out (its decay time is Q / (π f)).
-    const ring = (q / (Math.PI * from)) * 8;
     const src = new AudioBufferSourceNode(this.ctx, { buffer: this.noise, playbackRate: this.pitch });
-    // An instant strike (envelope's 5 ms attack is longer than a hard contact).
     const hit = new GainNode(this.ctx, { gain: 0 });
-    hit.gain.setValueAtTime(peak, t);
+    hit.gain.setValueAtTime(1, t);
     hit.gain.exponentialRampToValueAtTime(0.0001, t + strike);
     src.connect(hit);
-    for (const m of ROCK.modes) {
-      const filter = new BiquadFilterNode(this.ctx, { type: 'bandpass', frequency: from * m.ratio * (0.92 + Math.random() * 0.16), Q: q });
-      // A narrow band passes little of a noise burst: make up for it (∝ √Q).
-      hit.connect(filter).connect(new GainNode(this.ctx, { gain: ROCK.gain * m.level * Math.sqrt(q) })).connect(out);
+    for (let i = 0; i < R.modes; i++) {
+      const f = from * Math.exp(Math.random() * Math.log(R.spread));
+      const filter = new BiquadFilterNode(this.ctx, { type: 'bandpass', frequency: f, Q: R.q[0] + Math.random() * (R.q[1] - R.q[0]) });
+      hit.connect(filter).connect(new GainNode(this.ctx, { gain: R.gain * (0.5 + Math.random() * 0.5) * Math.sqrt(1000 / f) })).connect(out);
     }
-    // A little of the strike itself, unfiltered, for the click of contact.
-    hit.connect(new BiquadFilterNode(this.ctx, { type: 'highpass', frequency: 1500 })).connect(new GainNode(this.ctx, { gain: ROCK.gain * 0.25 })).connect(out);
-    src.start(t, Math.random() * (this.noise.duration - 1), strike + ring);
+    // Long enough for the lowest, most ringing band to die out.
+    src.start(t, Math.random() * (this.noise.duration - 1), 0.15 / this.pitch);
+    this.noiseBurst(out, 'lowpass', (from / this.pitch) * R.knock.at, 0.7, R.knock.level, R.knock.decay);
   }
 
   // --- Impact layers.
