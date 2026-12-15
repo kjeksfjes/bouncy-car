@@ -10,7 +10,7 @@ import type { Tree, TreeLayout } from './trees';
 
 /**
  * Cacti hit by a car (see CactusBreaks). A cactus's flesh is `density` kg/m³ (a real one is mostly
- * water, ≈950: lighter here, so a car can still knock one over). A hit closing on it at
+ * water, ≈950: far lighter here, so a car knocks even a big one over without stopping dead). A hit closing on it at
  * `breakSpeed` m/s or more breaks one whose trunk is up to `typical` m thick (a thicker one takes
  * a harder hit, by the square root of its thickness; none breaks slower) low down, wherever it was
  * hit: the trunk snaps `low` m up (min..max, at scale 1), leaving a stump short enough for a car
@@ -39,8 +39,8 @@ import type { Tree, TreeLayout } from './trees';
  * piece, the rest that much less.
  */
 const BREAK = {
-  density: 450,
-  breakSpeed: 13.9,
+  density: 150,
+  breakSpeed: 9,
   typical: 0.55,
   low: [0.08, 0.2] as const,
   slant: [0.15, 0.55] as const,
@@ -49,7 +49,7 @@ const BREAK = {
   gap: 0.8,
   tilt: 0.15,
   topple: 0.6,
-  hold: 0.35,
+  hold: 0.2,
   sway: { kick: 0.5, max: 0.12, hz: 0.9, damping: 0.2 },
   stub: 0.3,
   ground: 0.1,
