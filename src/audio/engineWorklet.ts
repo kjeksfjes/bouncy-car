@@ -13,6 +13,8 @@
  *   second (the revs only a little: a big swing in pitch sounds like a synth's vibrato), and in the
  *   lull between surges some cylinders fire weak; it fades out with revs and throttle.
  * - A failing engine (health < 1) misfires, runs rough, backfires and knocks.
+ * - Afterfire pops come from the game (a `{ pop: bank, strength }` message; see Afterfire), so
+ *   each one goes with its flame out of the tip.
  *
  * Output channel 0 is the exhaust, for the caller's chest/muffler filters; channel 1 the mechanical
  * knock, unfiltered. Loaded from a Blob URL (see loadEngineWorklet), so it's plain JavaScript in a string.
@@ -70,7 +72,15 @@ class V8Engine extends AudioWorkletProcessor {
   constructor() {
     super();
     this.alive = true;
-    this.port.onmessage = () => (this.alive = false);
+    this.port.onmessage = (e) => {
+      if (e.data === 'stop') this.alive = false;
+      else if (e.data && e.data.pop !== undefined) {
+        // Unburnt fuel going off in the hot pipe: a bang down that bank's pipe.
+        const bank = e.data.pop;
+        this.kick[bank] += 1.6 + 1.8 * e.data.strength;
+        this.crack[bank] += 2 * e.data.strength;
+      }
+    };
     this.phase = Math.random();
     this.cylinder = 0;
     // Per bank: the pulse's kick and blowdown, the crack, and the pipe (delay line + its damping).
@@ -89,8 +99,6 @@ class V8Engine extends AudioWorkletProcessor {
     this.lopeRate = LOPE.rate[0];
     this.lopeDepth = 1;
     this.pop = 0;
-    // Seconds since the throttle was lifted (overrun pops only come just after).
-    this.lifted = 99;
     // A little unevenness per cylinder, in strength and timing (share of a firing interval).
     this.strength = [1.0, 0.9, 0.96, 0.86, 1.04, 0.92, 0.97, 0.88];
     this.offset = [0, 0.02, -0.015, 0.02, -0.02, 0.01, -0.01, 0.015];
@@ -133,9 +141,6 @@ class V8Engine extends AudioWorkletProcessor {
     const noisy = 0.1 + 0.35 * load;
     const misfire = sick * sick * 0.45;
     const jitter = 0.03 + 0.25 * sick;
-    this.lifted = load < 0.05 ? this.lifted + block : 0;
-    // Overrun: lifting off from high revs pops for a moment, then it settles (not for as long as you coast).
-    const overrun = rpm > 3500 && this.lifted < 1.2 ? 0.03 * (1 - this.lifted / 1.2) : 0;
     for (let i = 0; i < exhaust.length; i++) {
       this.phase += step * (1 + (Math.random() - 0.5) * jitter);
       if (this.phase >= this.next) {
@@ -150,7 +155,6 @@ class V8Engine extends AudioWorkletProcessor {
           // Unburnt fuel sometimes goes off in the hot exhaust a moment later: a backfire.
           if (Math.random() < 0.25) this.pop = Math.round(sampleRate * (0.01 + Math.random() * 0.03));
         }
-        if (Math.random() < overrun) amp = 2.4;
         const bank = BANK[this.cylinder];
         this.kick[bank] += amp;
         this.crack[bank] += amp;

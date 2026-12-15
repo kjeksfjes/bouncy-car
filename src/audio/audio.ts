@@ -7,6 +7,7 @@ import { glassBreak, prepareGlass } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
+import { IDLE_RPM, SHIFT_RPM, gearRpm } from '../vehicle/engineRevs';
 import { loadNoiseWorklet, noiseNode } from './noiseWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
 import { Squeal, TYRE_ROLL, TYRE_SLIDE, loadLoudness, slideWildness, wilder } from './tyres';
@@ -213,12 +214,8 @@ const ENGINE = {
   mufflerLoad: 1400,
 };
 
-/** Simulated gearbox for engine pitch: upper speed (m/s) of each gear. */
-const GEAR_TOPS = [9, 17, 27, 40, 70];
-const IDLE_RPM = 750;
 /** How long (s) a dying engine sputters and winds down before it's silent. */
 const STALL = 1.6;
-const SHIFT_RPM = 5800;
 
 /** Panners: full volume within `ref` metres, fading with distance. */
 const PANNER: PannerOptions = {
@@ -466,6 +463,11 @@ class CarVoice {
     if (dragShare > 0.02) scrapeGrains(this.ctx, this.noise, this.panner, soft.grains, slide, level * dragShare, pitch, dt, now);
   }
 
+  /** An afterfire pop in the pipe of `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
+  afterfire(side: number, strength: number): void {
+    this.engine.port.postMessage({ pop: side < 0 ? 0 : 1, strength });
+  }
+
   dispose(): void {
     const now = this.ctx.currentTime;
     this.panner.disconnect();
@@ -596,6 +598,10 @@ export class GameAudio implements CarEvents {
 
   land(car: Car, at: THREE.Vector3, strength: number): void {
     this.engine?.land(car, at, strength);
+  }
+
+  afterfire(car: Car, side: number, strength: number): void {
+    this.engine?.afterfire(car, side, strength);
   }
 
   bump(car: Car): void {
@@ -1110,6 +1116,11 @@ class AudioEngine {
     this.rockHit(at, 1, size * 0.6, 'stone');
   }
 
+  /** An afterfire pop out of `car`'s exhaust: in its own engine's pipe, so only for a car that has a voice. */
+  afterfire(car: Car, side: number, strength: number): void {
+    this.voices.get(car)?.afterfire(side, strength);
+  }
+
   cactusKnock(at: THREE.Vector3, k: number, size: number): void {
     if (this.cactusVoice()) cactusKnock(this.ctx, this.oneShotOut(at, MIX.cactus, true), k, size, this.pitch);
   }
@@ -1423,20 +1434,6 @@ function envelope(ctx: AudioContext, t: number, peak: number, decay: number): Ga
   g.gain.linearRampToValueAtTime(peak, t + 0.005);
   g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
   return g;
-}
-
-function gearRpm(speed: number, throttle: number): number {
-  let lo = 0;
-  for (const hi of GEAR_TOPS) {
-    if (speed <= hi) {
-      const t = (speed - lo) / (hi - lo);
-      // First gear starts from idle; higher gears pick up where the last shift dropped them.
-      const floor = lo === 0 ? IDLE_RPM : SHIFT_RPM * 0.6;
-      return floor + t * (SHIFT_RPM - floor) + throttle * 300;
-    }
-    lo = hi;
-  }
-  return SHIFT_RPM;
 }
 
 function whiteNoise(ctx: AudioContext, seconds: number): AudioBuffer {

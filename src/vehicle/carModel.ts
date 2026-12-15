@@ -322,6 +322,8 @@ export interface WheelVisual {
 
 export interface CarModel {
   root: THREE.Group;
+  /** The exhaust tips' mouths, left then right (car-local), and the way each points (unit). */
+  exhaustMouths: { at: THREE.Vector3; dir: THREE.Vector3 }[];
   pieces: CarPiece[];
   wheels: WheelVisual[];
   lights: LightFixtureDef[];
@@ -1295,6 +1297,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   // length so it dents and crushes with the floor.
   const ex = bp.exhaust;
   const Y = new THREE.Vector3(0, 1, 0);
+  const exhaustMouths: CarModel['exhaustMouths'] = [];
   for (const side of [-1, 1]) {
     const name = side > 0 ? 'right' : 'left';
     const route = ex.route.map(([x, h, z]) => at(side * x, h, z));
@@ -1311,6 +1314,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
     // The tip flares toward its mouth; a dark disc just proud of the mouth reads as the opening.
     const tipCentre = end.clone().addScaledVector(dir, ex.tip.length / 2 - 0.04);
     const mouth = end.clone().addScaledVector(dir, ex.tip.length - 0.04 + 0.002);
+    exhaustMouths.push({ at: mouth.clone(), dir: dir.clone() });
     assemble(`exhaust-tip-${name}`, [
       [new THREE.CylinderGeometry(ex.tip.radius, ex.tip.radius * 0.85, ex.tip.length, 10).applyQuaternion(facing).translate(tipCentre.x, tipCentre.y, tipCentre.z), mat.chrome],
       [new THREE.CylinderGeometry(ex.tip.radius * 0.8, ex.tip.radius * 0.8, 0.004, 10).applyQuaternion(facing).translate(mouth.x, mouth.y, mouth.z), mat.recess],
@@ -1361,6 +1365,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
 
   return {
     root,
+    exhaustMouths,
     pieces,
     wheels,
     lights,

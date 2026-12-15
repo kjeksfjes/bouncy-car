@@ -1513,6 +1513,7 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
     clank: (...args) => targets.forEach((t) => t.clank?.(...args)),
     land: (...args) => targets.forEach((t) => t.land?.(...args)),
     bump: (...args) => targets.forEach((t) => t.bump?.(...args)),
+    afterfire: (...args) => targets.forEach((t) => t.afterfire?.(...args)),
   };
 }
 

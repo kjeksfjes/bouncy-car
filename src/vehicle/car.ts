@@ -20,6 +20,7 @@ import { HingedPanels, createPanelBody } from './panels';
 import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
 import { buildFreshener, FreshenerSwing } from './freshener';
+import { Afterfire } from './afterfire';
 import { crackTexture } from '../render/crackTexture';
 import type { StepSample, Touch } from './aiTrace';
 
@@ -135,6 +136,8 @@ export interface CarEvents {
   land(car: Car, at: THREE.Vector3, strength: number): void;
   /** Its body knocking against `other`'s, at `dv` m/s (from BUMP_DV: far gentler than what dents, see impact). */
   bump?(car: Car, other: Car, dv: number): void;
+  /** An afterfire pop out of its exhaust tip on `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
+  afterfire?(car: Car, side: number, strength: number): void;
 }
 
 /** The gentlest knock between two cars that counts as a bump (m/s of Δv in one step). Feel value. */
@@ -317,6 +320,8 @@ export class Car {
   /** Panels that broke onto their hinge in this crash, with the steps left until it's over (see Crush.deform). */
   private readonly justLoose = new Map<CarPiece, number>();
   private readonly lights: CarLights;
+  /** Pops and flames out of the exhaust on lifting off from high revs. */
+  private readonly afterfire: Afterfire;
   /** The air freshener on the rear-view mirror, if it has one (see hangFreshener). */
   private freshener: FreshenerSwing | null = null;
   /** The lower-body box and its uncrushed shape: its ends follow the crumple zones in. */
@@ -449,6 +454,7 @@ export class Car {
     this.hullHalf = envelope.getSize(new THREE.Vector3()).multiplyScalar(0.5);
 
     this.model = buildCarModel(cfg, paint);
+    this.afterfire = new Afterfire(this.model.root, this.model.exhaustMouths, (side, strength) => this.events?.afterfire?.(this, side, strength));
     scene.add(this.model.root);
     this.crush = new Crush(cfg.blueprint, cfg.damage);
     this.crush.prepare(this.model.pieces);
@@ -1516,6 +1522,7 @@ export class Car {
     this.prevQuat.copy(this.currQuat);
     this.lights.teleport();
     this.freshener?.reset();
+    this.afterfire.reset();
   }
 
   /** Hangs an air freshener from the rear-view mirror (the player's car has one), swinging as the car goes. */
@@ -1565,6 +1572,7 @@ export class Car {
       const v = this.body.linvel();
       this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
     }
+    this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive);
     this.leak(frameDt);
     this.lights.update(frameDt);
     this.emitEngineSmoke(frameDt);
@@ -1864,6 +1872,7 @@ export class Car {
     this.panels.dispose();
     this.lights.dispose();
     this.smoke.dispose();
+    this.afterfire.dispose();
     for (const piece of this.model.pieces) this.disposeCrack(piece);
     for (const handle of this.colliders.keys()) hullRoles.delete(handle);
     this.world.removeRigidBody(this.body);
