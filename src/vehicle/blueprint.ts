@@ -339,8 +339,10 @@ export function buildPanels(bp: CarBlueprint): Panels {
   const lowerPart = (zm: number, seg: number, side: number): [string, PanelMaterial] | null => {
     if (seg === LIP - 1) return null; // the paint's own edge closes it (see point 4)
     if (seg < LIP) return ['shell', 'dark']; // floor, wheel wells and the ledge under the lip
-    // The door is the side up to the shoulder; the rounded top edge above it stays on the body.
-    if (seg < DECK_EDGE - 1) return within(zm, bp.door) ? [`door-${sideName(side)}`, 'paint'] : ['shell', 'paint'];
+    // The door is the side all the way up to its window: the shoulder, the rounded top edge and the
+    // ledge in to the sill line, so a door gone leaves the opening clear up to the glass.
+    if (seg <= DECK_EDGE && within(zm, bp.door)) return [`door-${sideName(side)}`, 'paint'];
+    if (seg < DECK_EDGE - 1) return ['shell', 'paint'];
     if (seg >= DECK_EDGE && within(zm, bp.hood)) return ['hood', 'paint'];
     if (seg >= DECK_EDGE && within(zm, bp.trunk)) return ['trunk', 'paint'];
     // Between the sills the cabin opens up into the greenhouse; only a beltline ledge remains.
