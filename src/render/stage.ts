@@ -103,16 +103,16 @@ const OVERCAST = {
  * the dust, see setDust) the distance haze thins by up to `clearAhead`. Feel values: scary to start with.
  */
 const DUST = {
-  skyTop: '#5c4433',
-  horizon: '#72553c',
-  belowHorizon: '#664a35',
-  /** The light the sand bounces back up under the dust: dim and greyed, not the clear day's orange. */
-  bounce: '#605a4c',
+  skyTop: '#66432a',
+  horizon: '#825833',
+  belowHorizon: '#744d30',
+  /** The light the sand bounces back up under the dust: dim and dulled, not the clear day's orange. */
+  bounce: '#665844',
   /**
    * The light from the sky all round under the dust: a dull tan, less red than the dust's sky
    * looks, so the orange sand doesn't go red in it and yellow paint still reads as yellow.
    */
-  light: '#6e6550',
+  light: '#76664a',
   curve: 1.2,
   sunLight: 0.05,
   sunWarm: '#ffa860',

@@ -29,6 +29,14 @@ export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value
  * billows there, see BILLOWS) instead of the sky's, `amount` of the way (0 with none), so far land fades into the storm rather than
  * standing pale against it; where the wall thins out edge-on, back toward the sky's haze.
  */
+/**
+ * The haze takes on the wall's colours only beyond the dust's veil (see fogThick.veil), from where
+ * its share passes the veil's to `WALL_HAZE_IN` past it: close by it keeps its own colour. Gradual,
+ * not at once: the haze is measured from the camera, so a sudden change shows as a ring round it
+ * (on the wall's foot, where it fills the view close up). Feel value.
+ */
+const WALL_HAZE_IN = 0.2;
+
 export const fogStorm = {
   centre: { value: new THREE.Vector2() },
   radius: { value: 1 },
@@ -148,7 +156,7 @@ export function installFogFade(): void {
 			vec2 fogOnWall = fogFromCentre + fogFlat * fogWallAt;
 			float fogFacing = dot( fogOnWall / fogStormRadius, - fogFlat );
 			float fogWallUp = fogWorldDir.y * fogWallAt / fogFlatLength;
-			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * stormFlank( fogFlat, - fogFromCentre, fogStormRadius ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
+			float fogBehind = fogStormAmount * smoothstep( fogVeil, fogVeil + ${WALL_HAZE_IN.toFixed(3)}, fogFactor ) * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * stormFlank( fogFlat, - fogFromCentre, fogStormRadius ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
 			// Its billows there: metres along it as its mesh measures them (turned back by its heading).
 			vec2 fogLocal = vec2( fogOnWall.x * fogStormTurn.x - fogOnWall.y * fogStormTurn.y, fogOnWall.x * fogStormTurn.y + fogOnWall.y * fogStormTurn.x );
 			float fogBillows = stormBillows( vec2( atan( fogLocal.x, - fogLocal.y ) * fogStormRadius + fogStormAlong, fogWallUp ), fogStormTime, stormBlur( fogFacing ) );
