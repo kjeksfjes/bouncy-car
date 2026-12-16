@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { LensDirt } from './lensDirt';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
+import { groundDust } from './sandRipples';
 import { createSunFlare } from './sunFlare';
 import { stormFront } from './stormFront';
 import { STORM_SKY, STORM_SKY_GLSL, stormSky, stormSkyDarkAt, stormSkyUniforms } from './stormSky';
@@ -95,23 +96,32 @@ const OVERCAST = {
  * A sandstorm's dust in the air (Stage.setDust, see Sandstorm): the sky and the haze turn a murky
  * orange-brown (`skyTop`, `horizon`, `belowHorizon`, `curve`), the sun dims to `sunLight` of its
  * light and warms toward `sunWarm` (its disc, glow and flare gone), the light all round to
- * `ambient` ×, shadows soft (`shadowRadius`); the haze starts `near` m from the camera, builds
+ * `ambient` × and the sand's bounce toward `bounce`, shadows soft (`shadowRadius`); the haze starts `near` m from the camera, builds
  * over `hazeScale` m toward `hazeReach` of the way, and the rest by `far` m (well past, so
  * the view fades out rather than stopping at a line; eased in by distance on a log scale, so the
  * view shrinks steadily as the dust thickens). Ahead of the storm (its tint without
  * the dust, see setDust) the distance haze thins by up to `clearAhead`. Feel values: scary to start with.
  */
 const DUST = {
-  skyTop: '#735540',
-  horizon: '#8e6a4b',
-  belowHorizon: '#7f5d42',
+  skyTop: '#5c4433',
+  horizon: '#72553c',
+  belowHorizon: '#664a35',
+  /** The light the sand bounces back up under the dust: dim and greyed, not the clear day's orange. */
+  bounce: '#605a4c',
+  /**
+   * The light from the sky all round under the dust: a dull tan, less red than the dust's sky
+   * looks, so the orange sand doesn't go red in it and yellow paint still reads as yellow.
+   */
+  light: '#6e6550',
   curve: 1.2,
-  sunLight: 0.16,
+  sunLight: 0.05,
   sunWarm: '#ffa860',
   ambient: 0.6,
   shadowRadius: 12,
-  near: 6,
+  near: 3,
   far: 90,
+  /** The least haze anywhere at the worst of the dust, right up to the camera: the dust's veil over the car and the ground by it. */
+  veil: 0.4,
   hazeScale: 18,
   hazeReach: 0.95,
   /** The air ahead of a storm front is clear: the distance haze thins by this share at full tint (see setDust). */
@@ -391,11 +401,14 @@ export class Stage {
     const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast) * (1 - this.dustTint);
     env.top.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     env.horizon.value.lerp(_warm.set(DESERT.ambientWarm), fill);
+    env.top.value.lerp(_warm.set(DUST.light), this.dustTint);
+    env.horizon.value.lerp(_warm.set(DUST.light), this.dustTint);
     // The ambient light sees the ground below the horizon, not the haze.
     (this.envSky.material as THREE.ShaderMaterial).uniforms.below.value
       .set(GROUND_BOUNCE.snow)
       .lerp(_warm.set(GROUND_BOUNCE.grass), t)
-      .lerp(_warm.set(this.look.bounce), this.dryness);
+      .lerp(_warm.set(this.look.bounce), this.dryness)
+      .lerp(_warm.set(DUST.bounce), this.dustTint);
     const fog = this.scene.fog as THREE.Fog;
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
     // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
@@ -509,6 +522,8 @@ export class Stage {
       fogThick.reach.value *= 1 - D.clearAhead * Math.max(0, c - s);
     }
     this.scene.environmentIntensity *= 1 + FLASH.ambient * this.flash;
+    fogThick.veil.value = DUST.veil * s;
+    groundDust.value = s;
     if (s > 0) {
       const D = DUST;
       fogThick.scale.value = lerp(fogThick.scale.value, D.hazeScale, s);

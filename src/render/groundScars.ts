@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { dullGround } from './sandRipples';
 import { IMPRINT } from '../world/imprints';
 import { GROUND_ORDER } from './groundOrder';
 import { replaceOnce } from './shaderPatch';
@@ -358,6 +359,8 @@ export class GroundScars {
           '#include <normal_fragment_begin>\nnormal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), scarFlat ) );',
           'Sand track',
         );
+        // Dulled in a sandstorm as the ground round it is (see groundDust).
+        dullGround(shader);
       };
     }
     if (look.snow) {

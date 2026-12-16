@@ -83,6 +83,30 @@ const RIPPLES = {
   loose: [0.2, 0.7] as const,
 };
 
+/**
+ * How thick a sandstorm's dust is (0..1, Stage.setDust sets it): the ground's own colour drains by
+ * up to `GROUND_DULL` of its saturation, as under a layer of blowing dust, so the orange sand
+ * doesn't glow red in the storm's dim light. Feel value. The ground and the tracks in it share it
+ * (see dullGround), so they stay one colour.
+ */
+export const groundDust = { value: 0 };
+const GROUND_DULL = 0.55;
+
+/** Puts the storm's dulling (see groundDust) into a ground material's shader, after its colour is read. */
+export function dullGround(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.uniforms.groundDust = groundDust;
+  const once = (text: string, from: string, to: string) => {
+    if (!text.includes(from)) throw new Error(`Ground dust: ${from} not found in the shader`);
+    return text.replace(from, to);
+  };
+  shader.fragmentShader = once(
+    once(shader.fragmentShader, '#include <common>', '#include <common>\nuniform float groundDust;'),
+    '#include <color_fragment>',
+    `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), ${GROUND_DULL.toFixed(4)} * groundDust);`,
+  );
+}
+
 /** How much of the ripples sand this soft keeps (1 firm .. 0 loose; see RIPPLES.loose). */
 export function rippleFirmness(softness: number): number {
   const [a, b] = RIPPLES.loose;
@@ -184,5 +208,7 @@ if (vRipple > 0.001) {
     addSastrugi(shader);
     // A sandstorm's front darkens the ground at its foot (see stormFront).
     addStormFront(shader);
+    // A sandstorm's dust dulls the ground's colour (see groundDust).
+    dullGround(shader);
   };
 }

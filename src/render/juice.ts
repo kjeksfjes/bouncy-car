@@ -548,8 +548,19 @@ function storedGrainLook(): GrainLook {
 
 /** A sandstorm's dust on the cars, as puffs of their own plume per second at its worst (see Juice.sandstorm): a full coat in about a minute. */
 const STORM_DUST = 40;
-/** How much darker the thrown sand is in a sandstorm's light at its thickest (see Juice.stormDust). */
-const STORM_DIM = 0.3;
+const _stormHue = new THREE.Color();
+/**
+ * The thrown sand in a sandstorm's light at its thickest (see Juice.stormDust): `dim` darker, and
+ * `toward` of the way to the haze's brown (`hue`, the dust's horizon, see Stage's DUST) at its own
+ * brightness, so it reads as the same dust as the haze. Toward plain grey instead, the sand's
+ * orange-red left in it shows pink when pale, or lilac when greyed further. Feel values.
+ */
+const STORM_SAND = { dim: 0.6, toward: 0.6, hue: '#72553c' };
+/** STORM_SAND.hue scaled to brightness 1, for the thrown sand's colour in a storm at its own brightness. */
+const STORM_HUE = (() => {
+  const c = new THREE.Color(STORM_SAND.hue);
+  return c.multiplyScalar(1 / (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b));
+})();
 
 /**
  * Crest plumes: in a sandstorm's wind, sand blows off the big dunes' knife-edge crests in soft
@@ -790,7 +801,7 @@ export class Juice implements CarEvents {
   sandstorm = 0;
   /**
    * How thick a sandstorm's dust is in the air (0..1, see Sandstorm.haze): it hides the sun, so the
-   * sand the cars throw is lit as in shade, and dims it `STORM_DIM` in the flat light (see sandTint);
+   * sand the cars throw is lit as in shade, and dims and dulls it in the flat light (see STORM_SAND);
    * the tracks in the sand lose their lit and shaded halves (see GroundScars.flatten).
    */
   stormDust = 0;
@@ -1624,7 +1635,7 @@ export class Juice implements CarEvents {
     const grey = 0.2126 * _sandTint.r + 0.7152 * _sandTint.g + 0.0722 * _sandTint.b;
     _sandTint.lerp(_shadeLight.setRGB(grey, grey, grey), P.shadeGrey * Math.max(0, 1 - sun));
     // In a sandstorm's flat, dim light.
-    _sandTint.multiplyScalar(1 - STORM_DIM * this.stormDust);
+    this.inStorm(_sandTint);
     _sandGrain.copy(_sandTint).multiplyScalar(S.grainShade);
     _sandDust.copy(_sandTint).multiplyScalar(S.dustShade);
   }
@@ -1644,7 +1655,15 @@ export class Juice implements CarEvents {
   /** `colour` (a surface's own, as dust) as particles at `at` show it: lit as the ground is there, dimmed in a sandstorm. */
   private lit(at: THREE.Vector3, colour: THREE.Color, out: THREE.Color): THREE.Color {
     this.lightAt(this.sunAt(at));
-    return out.copy(colour).multiply(_light).multiplyScalar(1 - STORM_DIM * this.stormDust);
+    return this.inStorm(out.copy(colour).multiply(_light));
+  }
+
+  /** Dims `colour` (in place) and turns it toward the haze's brown for a sandstorm's light, by how thick its dust is (see STORM_SAND). */
+  private inStorm(colour: THREE.Color): THREE.Color {
+    const d = this.stormDust;
+    if (d <= 0) return colour;
+    const brightness = 0.2126 * colour.r + 0.7152 * colour.g + 0.0722 * colour.b;
+    return colour.lerp(_stormHue.copy(STORM_HUE).multiplyScalar(brightness), STORM_SAND.toward * d).multiplyScalar(1 - STORM_SAND.dim * d);
   }
 
   /** Whether the ground hides the sun from `at` (see JUICE.sand.shadowStep). */
