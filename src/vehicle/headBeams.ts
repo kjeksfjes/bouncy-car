@@ -9,7 +9,8 @@ import type { CarModel } from './carModel';
  * out from `ground[1]` m down to `ground[0]` m above the ground under it (see fitBeamGround), before
  * it runs into the sand, which would cut it off in a hard line. Seen
  * from in front, looking into the lamps, it fades out between `endOn` (cos of the angle off its
- * axis), as does what's within `near` m of the camera: from there it would fill the view as a flat
+ * axis), as does what's within `near` m of the camera (and, into the haze, what's from `far[0]` to
+ * `far[1]` m off): from there it would fill the view as a flat
  * wash, where a real one shows mostly as the lamps' glare. From behind, looking along it through
  * the most lit dust, it shows at least `behindLight` as bright as from the side, rising between
  * `behind` (cos of the angle off its axis, looking forward): there its sides are seen edge-on and
@@ -18,7 +19,7 @@ import type { CarModel } from './carModel';
  * show as far as `strength` (Game sets it from the dust in the air: there's none to catch them
  * otherwise), `brightness` at full. A material each (for its own ground), one shader. Feel values.
  */
-const BEAM = { length: 11, start: 0.1, radius: 1.5, fadeIn: 0.15, ground: [0.05, 0.6], behind: [0.2, 0.9], behindLight: 0.8, rim: 0.4, tilt: 0.05, brightness: 0.09, colour: '#ffe3bd', endOn: [0.6, 0.92], near: [1, 4] };
+const BEAM = { length: 11, start: 0.1, radius: 1.5, fadeIn: 0.15, ground: [0.05, 0.6], behind: [0.2, 0.9], behindLight: 0.8, rim: 0.4, tilt: 0.05, brightness: 0.09, colour: '#ffe3bd', endOn: [0.6, 0.92], near: [1, 4], far: [12, 55] };
 
 export const headBeamStrength = { value: 0 };
 
@@ -68,7 +69,7 @@ const beamMaterial = () =>
       vec3 view = normalize(vView);
       float endOn = 1.0 - smoothstep(${BEAM.endOn[0].toFixed(3)}, ${BEAM.endOn[1].toFixed(3)}, dot(view, normalize(vAxis)));
       float behind = smoothstep(${BEAM.behind[0].toFixed(2)}, ${BEAM.behind[1].toFixed(2)}, -dot(view, normalize(vAxis)));
-      float near = smoothstep(${BEAM.near[0].toFixed(2)}, ${BEAM.near[1].toFixed(2)}, length(vView));
+      float near = smoothstep(${BEAM.near[0].toFixed(2)}, ${BEAM.near[1].toFixed(2)}, length(vView)) * (1.0 - smoothstep(${BEAM.far[0].toFixed(1)}, ${BEAM.far[1].toFixed(1)}, length(vView)));
       // Looking across the cone's middle, the eye passes through the most lit dust; at its edges, little.
       float facing = abs(dot(normalize(vNormal), view));
       float across = max(pow(facing, 3.0), ${BEAM.behindLight.toFixed(2)} * behind * smoothstep(0.0, ${BEAM.rim.toFixed(2)}, facing));
@@ -123,9 +124,10 @@ export function fitBeamGround(beam: THREE.Mesh, height: (x: number, z: number) =
  * cos of the angle off its axis, to the power `focus`), as the beam (headBeamStrength). Drawn
  * `toward` m nearer the camera than the lamp, so the car's own nose doesn't cut it, and over
  * everything (the ground in front would cut its lower half off in a hard line): it shows through a
- * dune that hides the lamp too, though from in front of a car that rarely does. Feel values.
+ * dune that hides the lamp too, though from in front of a car that rarely does. Into the haze it
+ * fades out from `far[0]` to `far[1]` m off. Feel values.
  */
-const GLARE = { size: [0.3, 1.6], brightness: 0.9, focus: 4, toward: 0.4, colour: '#fff0d8' };
+const GLARE = { size: [0.3, 1.6], brightness: 0.9, focus: 4, toward: 0.4, far: [15, 70], colour: '#fff0d8' };
 
 const glareGeometry = new THREE.PlaneGeometry(1, 1);
 const glareColour = { value: new THREE.Color(GLARE.colour) };
@@ -145,7 +147,7 @@ const glareMaterial = (seen: { value: number }) =>
       vec4 centre = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
       vec3 toCamera = normalize(-centre.xyz);
       vec3 axis = normalize((modelViewMatrix * vec4(0.0, 0.0, -1.0, 0.0)).xyz);
-      vFacing = pow(max(dot(axis, toCamera), 0.0), ${GLARE.focus.toFixed(1)});
+      vFacing = pow(max(dot(axis, toCamera), 0.0), ${GLARE.focus.toFixed(1)}) * (1.0 - smoothstep(${GLARE.far[0].toFixed(1)}, ${GLARE.far[1].toFixed(1)}, length(centre.xyz)));
       float size = mix(${GLARE.size[0].toFixed(2)}, ${GLARE.size[1].toFixed(2)}, vFacing);
       vAt = position.xy * 2.0;
       centre.xyz += toCamera * ${GLARE.toward.toFixed(2)};
