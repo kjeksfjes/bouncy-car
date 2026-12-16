@@ -1,5 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { fitBeamGround, HEAD_BEAM_SHAPE, headBeamStrength } from './vehicle/headBeams';
+import { lightGround } from './render/headlightGround';
 import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './constants';
 import { GameAudio } from './audio/audio';
 import { Hud } from './hud';
@@ -157,6 +159,29 @@ const FAR_STRIKE = { meets: 0.5, distance: [150, 280] as const, bearing: 0.5 };
  */
 const NEAR_MISS = { distance: [3, 8] as const, angle: [0.3, 1.7] as const, shake: 0.6, kick: 0.3 };
 const _thunderWay = new THREE.Vector3();
+/**
+ * The player's headlights lighting the ground ahead (one spotlight from between the lamps, aimed
+ * `ahead` m on and `drop` m down, nearly level: wide (`angle`, rad) and soft all the way out from
+ * its middle (`penumbra`), so it lights a fan from just in front of the bumper out under both
+ * beams, fading as it goes). From `lift` m above the lamps and `back` m behind them, with a
+ * gentle falloff (`decay`): from the lamps, the light close by grows so strong that the ground just
+ * ahead of the bumper burns in a hot spot with a hard edge, where real low beams light it faintly: `intensity` (cd) in a sandstorm's thickest dust, nothing out of one
+ * (by day they'd hardly show). A faint fill under the brighter patches where the beams land (see
+ * headlightGround), lighting the car's nose and what stands ahead too. Always in the scene, only its strength changing: adding or removing
+ * a light rebuilds every shader, a stutter. No shadows. Feel values.
+ */
+const HEADLIGHT_POOL = { intensity: 4, decay: 1, lift: 1.3, back: 1.2, distance: 35, angle: 0.75, penumbra: 1, ahead: 14, drop: 1.2, colour: '#ffe8c8' };
+const _beamFrom = new THREE.Vector3();
+/** Dev: how far ahead Shift+X puts a sandstorm's wall (m). */
+const STORM_AHEAD = 300;
+const _stormAhead = new THREE.Vector3();
+/** Glares hidden behind a car or the ground (see Game.seeGlares). */
+const GLARE_SIGHT = { steps: 12, margin: 0.15, rate: 25 };
+const _lamps = new THREE.Vector3();
+const _sight = new THREE.Vector3();
+/** The player's beams that shine, for the grit they light (see Snowfall.lightBeams). */
+const _shining = [0, 1].map(() => ({ from: new THREE.Vector3(), dir: new THREE.Vector3() }));
+const _beamTo = new THREE.Vector3();
 const _strikeWay = new THREE.Vector3();
 
 /** A random number in [lo, hi). */
@@ -321,6 +346,8 @@ export class Game {
   private readonly aiDebug: AiDebugView;
   /** Dev: the physics colliders near the car, as wireframe (0). */
   private readonly colliderView: ColliderView;
+  /** The player's headlights on the ground ahead (see HEADLIGHT_POOL). */
+  private readonly headlightPool: THREE.SpotLight;
   private autopilot = false;
   /** The autopilot has asked for a new car (see drive). */
   private autopilotWantsCar = false;
@@ -350,6 +377,9 @@ export class Game {
     const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
     this.obstacles = obstacles;
     this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks);
+    const H = HEADLIGHT_POOL;
+    this.headlightPool = new THREE.SpotLight(H.colour, 0, H.distance, H.angle, H.penumbra, H.decay);
+    this.stage.scene.add(this.headlightPool, this.headlightPool.target);
     this.section = FEATURES.groundSection ? new GroundSection(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z)) : null;
     this.ai = new AiDriver(this.field, obstacles, STYLE);
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
@@ -640,13 +670,14 @@ export class Game {
     if (this.devMode && this.input.consume('KeyY')) {
       this.hud.toast(this.juice.toggleGrainLook() === 'fine' ? 'Sand grains: fine and many' : 'Sand grains: coarse dots');
     }
-    // Dev: start a sandstorm (X), or send one on its way; or be in one at its worst right away
-    // (Shift+X, which also presses X, so it goes first).
+    // Dev: start a sandstorm (X), or send one on its way; or have one's wall STORM_AHEAD m ahead of
+    // the camera, to drive straight into (Shift+X, which also presses X, so it goes first).
     if (this.devMode) {
       if (this.input.consume('shift:KeyX')) {
         this.input.consume('KeyX');
-        this.sandstorm.surround();
-        this.hud.toast('Sandstorm all round');
+        this.stage.camera.getWorldDirection(_stormAhead);
+        this.sandstorm.arriveFrom(_stormAhead, STORM_AHEAD);
+        this.hud.toast(`Sandstorm ${STORM_AHEAD} m ahead`);
       } else if (this.input.consume('KeyX')) {
         this.hud.toast(this.sandstorm.toggle() ? 'Sandstorm coming' : 'Sandstorm easing off');
       }
@@ -754,6 +785,8 @@ export class Game {
       this.stage.follow(this.car.position);
       // The camera moves round the frozen smoke: the snow in front of it changes.
       this.snowfall.smokeAt(this.nearestSmoke());
+      // And round the cars: a car or dune comes between it and a headlamp (on real time, as the camera).
+      this.seeGlares(dt, this.allCars);
       // Nothing moves, so this only rebuilds chunks marked stale (e.g. by switching the inspection view).
       this.terrain.update(this.streamCenters(), STREAM_BUDGET);
       this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);
@@ -909,6 +942,8 @@ export class Game {
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.stormShade = this.stage.sunShade;
     this.juice.stormHaze = this.sandstorm.haze;
+    this.aimHeadlights(this.sandstorm.haze);
+    this.seeGlares(dt, live);
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.strikeFire.update(gt, this.stage.camera.position, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.stormSparks.update(gt, this.stage.camera, storm.active ? storm.haze : 0, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
@@ -1487,6 +1522,50 @@ export class Game {
     if (was !== null || time === null) return;
     const place = racers.filter((r) => (race.finishTime(r.name) ?? Infinity) < time).length + 1;
     this.hud.toast(`FINISHED ${ordinal(place)} · ${clock(time)}`);
+  }
+
+  /**
+   * The headlights in a sandstorm, as thick as the dust in the air (0..1): their beams and glare on
+   * every car (they show only where dust catches their light), and the player's lighting the grit
+   * blowing through them and the ground ahead (see HEADLIGHT_POOL, headlightGround: in the clear
+   * air before the storm's wall the day is still too bright for them to show on the sand).
+   */
+  private aimHeadlights(dust: number): void {
+    const H = HEADLIGHT_POOL;
+    headBeamStrength.value = dust;
+    // Each beam fades out above the ground under it (see fitBeamGround).
+    if (dust > 0) for (const car of this.allCars) for (const beam of car.headBeams) if (beam.parent?.visible) fitBeamGround(beam, this.groundHeight);
+    const beams = dust > 0 ? this.car.shiningBeams(_shining) : 0;
+    this.grit.lightBeams(_shining.slice(0, beams), HEAD_BEAM_SHAPE, dust);
+    lightGround(_shining.slice(0, beams), dust);
+    const lit = dust > 0 && this.car.headlightAim(_beamFrom, _beamTo, H.ahead, H.drop, H.lift, H.back);
+    this.headlightPool.intensity = lit ? H.intensity * dust : 0;
+    if (!lit) return;
+    this.headlightPool.position.copy(_beamFrom);
+    this.headlightPool.target.position.copy(_beamTo);
+  }
+
+  /**
+   * How much of each car's headlamps the camera sees, for their glare (see Car.glareSeen): none
+   * behind another car's body or behind the ground (sampled at GLARE_SIGHT.steps points along the
+   * line, `margin` m under it counting), easing there at GLARE_SIGHT.rate (1/s) so a glare doesn't
+   * blink as an edge passes. Feel values.
+   */
+  private seeGlares(dt: number, cars: readonly Car[]): void {
+    if (headBeamStrength.value <= 0) return;
+    const S = GLARE_SIGHT;
+    const eye = this.stage.camera.position;
+    const ease = 1 - Math.exp(-S.rate * dt);
+    for (const car of cars) {
+      if (!car.headlampsAt(_lamps)) continue;
+      let seen = 1;
+      for (let i = 1; i < S.steps && seen > 0; i++) {
+        _sight.lerpVectors(eye, _lamps, i / S.steps);
+        if (_sight.y < this.field.height(_sight.x, _sight.z) - S.margin) seen = 0;
+      }
+      for (const other of cars) if (seen > 0 && other !== car && other.blocks(eye, _lamps)) seen = 0;
+      car.glareSeen.value += (seen - car.glareSeen.value) * ease;
+    }
   }
 
   private replaceCar(): void {

@@ -21,6 +21,7 @@ import { sample } from './blueprint';
 import { Smoke } from '../render/smoke';
 import { buildFreshener, FreshenerSwing } from './freshener';
 import { Afterfire } from './afterfire';
+import { addHeadBeams, HEAD_BEAM_DIR } from './headBeams';
 import { crackTexture } from '../render/crackTexture';
 import type { StepSample, Touch } from './aiTrace';
 
@@ -247,6 +248,10 @@ const _corner = new THREE.Vector3();
 /** Contacts closer than this (m) count as touching. */
 const CONTACT_TOUCH_DIST = 0.02;
 
+const _inv = new THREE.Matrix4();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+
 /**
  * Steps (0.25 s) a panel that broke onto its hinge keeps taking the crash's crush: a crash pushes
  * the body in over several steps, and the panel goes in with it. After that, an open panel
@@ -329,6 +334,14 @@ export class Car {
   private readonly afterfire: Afterfire;
   /** The air freshener on the rear-view mirror, if it has one (see hangFreshener). */
   private freshener: FreshenerSwing | null = null;
+  /** Its headlights' beams in the dust, one a side (see addHeadBeams). */
+  readonly headBeams: THREE.Mesh[];
+  /** How much of its headlamps the camera sees, 0..1, for their glare (see Game.seeGlares). */
+  readonly glareSeen: { value: number };
+  private readonly glareMaterial: THREE.Material;
+  /** The box round the car as drawn, car-local (see blocks). */
+  private readonly drawnCenter: THREE.Vector3;
+  private readonly drawnHalf: THREE.Vector3;
   /** The lower-body box and its uncrushed shape: its ends follow the crumple zones in. */
   private readonly lowerCollider: RAPIER.Collider;
   readonly lowerHull: { center: THREE.Vector3; half: THREE.Vector3 };
@@ -459,6 +472,15 @@ export class Car {
     this.hullHalf = envelope.getSize(new THREE.Vector3()).multiplyScalar(0.5);
 
     this.model = buildCarModel(cfg, paint);
+    // The body as drawn (the hull's boxes sit lower and narrower than its roof and mirrors), built at the origin.
+    this.model.root.updateMatrixWorld(true);
+    const drawn = new THREE.Box3().setFromObject(this.model.root);
+    this.drawnCenter = drawn.getCenter(new THREE.Vector3());
+    this.drawnHalf = drawn.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+    const lamps = addHeadBeams(this.model);
+    this.headBeams = lamps.beams;
+    this.glareSeen = lamps.glareSeen;
+    this.glareMaterial = lamps.glareMaterial;
     this.afterfire = new Afterfire(this.model.root, this.model.exhaustMouths, (side, strength) => this.events?.afterfire?.(this, side, strength));
     scene.add(this.model.root);
     this.crush = new Crush(cfg.blueprint, cfg.damage);
@@ -1539,6 +1561,82 @@ export class Car {
     this.freshener = new FreshenerSwing(pivot, length);
   }
 
+  /**
+   * Where the headlights shine from (world: between the lamps that shine, moved `lift` m up and
+   * `back` m back) and a point `ahead` m on along the car's forward from the lamps, `drop` m lower,
+   * that they aim at; false (and both unset) when none shines. After syncVisual, which sets which do.
+   */
+  headlightAim(from: THREE.Vector3, to: THREE.Vector3, ahead: number, drop: number, lift: number, back: number): boolean {
+    let lit = 0;
+    from.set(0, 0, 0);
+    for (const { glow, brake } of this.model.lampGlows) {
+      if (brake || !glow.visible) continue;
+      from.add(glow.position);
+      lit++;
+    }
+    if (lit === 0) return false;
+    from.divideScalar(lit);
+    const root = this.model.root;
+    to.set(from.x, from.y - drop, from.z - ahead).applyQuaternion(root.quaternion).add(root.position);
+    from.y += lift;
+    from.z += back;
+    from.applyQuaternion(root.quaternion).add(root.position);
+    return true;
+  }
+
+  /** Where its shining headlamps are, on average (world), into `out`; false with none shining. */
+  headlampsAt(out: THREE.Vector3): boolean {
+    let lit = 0;
+    out.set(0, 0, 0);
+    for (const { glow, brake } of this.model.lampGlows) {
+      if (brake || !glow.visible) continue;
+      out.add(glow.position);
+      lit++;
+    }
+    if (lit === 0) return false;
+    out.divideScalar(lit).applyMatrix4(this.model.root.matrixWorld);
+    return true;
+  }
+
+  /** Whether the line from `from` to `to` (world) passes through its body (the box round it as drawn). */
+  blocks(from: THREE.Vector3, to: THREE.Vector3): boolean {
+    _inv.copy(this.model.root.matrixWorld).invert();
+    _a.copy(from).applyMatrix4(_inv).sub(this.drawnCenter);
+    _b.copy(to).applyMatrix4(_inv).sub(this.drawnCenter).sub(_a);
+    // The segment a + t·b, t in 0..1, against the box ±drawnHalf, axis by axis (slabs).
+    let t0 = 0;
+    let t1 = 1;
+    for (const k of ['x', 'y', 'z'] as const) {
+      const h = this.drawnHalf[k];
+      if (Math.abs(_b[k]) < 1e-9) {
+        if (Math.abs(_a[k]) > h) return false;
+        continue;
+      }
+      let near = (-h - _a[k]) / _b[k];
+      let far = (h - _a[k]) / _b[k];
+      if (near > far) [near, far] = [far, near];
+      t0 = Math.max(t0, near);
+      t1 = Math.min(t1, far);
+      if (t0 > t1) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The headlight beams that shine (see addHeadBeams), as `out`'s first entries (world: where each
+   * starts and the way it points); returns how many. After syncVisual, which sets which shine.
+   */
+  shiningBeams(out: { from: THREE.Vector3; dir: THREE.Vector3 }[]): number {
+    let n = 0;
+    for (const beam of this.headBeams) {
+      if (!beam.parent?.visible || n >= out.length) continue;
+      beam.getWorldPosition(out[n].from);
+      out[n].dir.copy(HEAD_BEAM_DIR).applyQuaternion(this.model.root.quaternion);
+      n++;
+    }
+    return n;
+  }
+
   /** Interpolates the visual between the last two physics states. */
   syncVisual(alpha: number, frameDt: number): void {
     this.drawnAlpha = alpha;
@@ -1889,6 +1987,8 @@ export class Car {
     });
     this.model.brakeLight.dispose();
     this.model.headLight.dispose();
+    for (const beam of this.headBeams) (beam.material as THREE.Material).dispose();
+    this.glareMaterial.dispose();
     for (const material of [...this.model.dustyFixtures.front, ...this.model.dustyFixtures.back, ...this.model.dustyUnder]) material.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
     for (const material of this.model.lampInsides) material.dispose();

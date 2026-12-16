@@ -78,6 +78,13 @@ const FLAKES: {
   lit: new THREE.Color('#ffffff'),
 };
 
+/**
+ * Grains passing through a headlight's beam (see Snowfall.lightBeams) catch its light: brighter by
+ * up to `bright` × the beam's colour, and up to `opaque` × more solid, so they flash out of the
+ * haze as they cross it. Feel values.
+ */
+const BEAM_GRAINS = { bright: 1.6, opaque: 2, colour: new THREE.Color('#ffe3bd') };
+
 const VERTEX = /* glsl */ `
   attribute vec4 seed;
   attribute vec4 traits;
@@ -103,12 +110,28 @@ const VERTEX = /* glsl */ `
   uniform float amount;
   uniform vec3 split;
   uniform vec2 ceiling;
+  uniform vec3 beamFrom[2];
+  uniform vec3 beamDir[2];
+  uniform vec3 beamShape;
+  uniform float beamLight;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
   varying float vTone;
+  varying float vBeam;
   #include <fog_pars_vertex>
+  // How lit a grain at p is by the beam from 'from' along dir (see Snowfall.lightBeams): inside its
+  // cone (beamShape: its width at the lamp and at its end, and its length), most near the lamp.
+  float inBeam( vec3 p, vec3 from, vec3 dir ) {
+    vec3 d = p - from;
+    float t = dot( d, dir );
+    if ( t <= 0.0 || t >= beamShape.z ) return 0.0;
+    float f = t / beamShape.z;
+    float radius = mix( beamShape.x, beamShape.y, f );
+    float r = length( d - t * dir );
+    return ( 1.0 - smoothstep( 0.5 * radius, radius, r ) ) * pow( 1.0 - f, 1.5 );
+  }
   // A sway round a circle: its offset (amplitude a, angular rate w, phase f) and its velocity.
   vec3 circle( float a, float w, float f ) { return a * vec3( cos( time * w + f ), 0.0, sin( time * w * 0.8 + f ) ); }
   vec3 circleVelocity( float a, float w, float f ) { return a * w * vec3( -sin( time * w + f ), 0.0, 0.8 * cos( time * w * 0.8 + f ) ); }
@@ -157,6 +180,7 @@ const VERTEX = /* glsl */ `
     if ( ceiling.y > ceiling.x ) vAlpha *= 1.0 - smoothstep( ceiling.x, ceiling.y, world.y - eye.y );
     // Tumbling, it catches the light and loses it.
     vAlpha *= 1.0 - mix( flicker.x, flicker.y, heavy ) * ( 0.5 + 0.5 * sin( time * flutterW * 1.7 + phase * 3.1 ) );
+    vBeam = beamLight > 0.0 ? beamLight * max( inBeam( world, beamFrom[0], beamDir[0] ), inBeam( world, beamFrom[1], beamDir[1] ) ) : 0.0;
     vToSun = dot( -toEye, normalize( vec3( ${SUN_DIR.x.toFixed(4)}, ${SUN_DIR.y.toFixed(4)}, ${SUN_DIR.z.toFixed(4)} ) ) );
     vec4 mvPosition = viewMatrix * vec4( corner, 1.0 );
     gl_Position = projectionMatrix * mvPosition;
@@ -170,16 +194,19 @@ const FRAGMENT = /* glsl */ `
   uniform float alpha;
   uniform vec3 split;
   uniform float vary;
+  uniform vec3 beamColour;
   varying vec2 vUv;
   varying float vAlpha;
   varying float vToSun;
   varying float vBehind;
   varying float vTone;
+  varying float vBeam;
   #include <fog_pars_fragment>
   void main() {
     // A soft round flake (an ellipse along a streak).
     float d = length( vUv );
-    float a = ( 1.0 - smoothstep( 0.35, 1.0, d ) ) * vAlpha * alpha;
+    // In a headlight's beam it shines out of the haze (see Snowfall.lightBeams).
+    float a = ( 1.0 - smoothstep( 0.35, 1.0, d ) ) * min( 1.0, vAlpha * alpha * ( 1.0 + ${BEAM_GRAINS.opaque.toFixed(2)} * vBeam ) );
     // Split between the passes round the smoke (see the vertex shader) so that, with no smoke
     // between them, the two drawn over each other make the whole flake: in front, its share of it;
     // behind, what's left to make up the rest.
@@ -188,7 +215,8 @@ const FRAGMENT = /* glsl */ `
     if ( a < 0.004 ) discard;
     // Looking toward the sun, flakes glow.
     float glow = smoothstep( 0.2, 0.95, vToSun );
-    gl_FragColor = vec4( mix( shade, lit, 0.35 + 0.65 * glow ) * ( 1.0 + vary * ( 2.0 * vTone - 1.0 ) ), a );
+    vec3 colour = mix( shade, lit, 0.35 + 0.65 * glow ) * ( 1.0 + vary * ( 2.0 * vTone - 1.0 ) );
+    gl_FragColor = vec4( colour + beamColour * ${BEAM_GRAINS.bright.toFixed(2)} * vBeam, a );
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>
@@ -290,6 +318,11 @@ export class Snowfall {
             split: { value: new THREE.Vector3(0, 0, 0) },
             ceiling: { value: new THREE.Vector2(...(F.ceiling ?? [0, 0])) },
             vary: { value: F.vary ?? 0 },
+            beamFrom: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+            beamDir: { value: [new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, -1)] },
+            beamShape: { value: new THREE.Vector3(0, 0, 1) },
+            beamLight: { value: 0 },
+            beamColour: { value: BEAM_GRAINS.colour },
           },
         ]),
         fog: true,
@@ -327,6 +360,26 @@ export class Snowfall {
       m.uniforms.split.value.z = distance === null ? 0 : this.flakes.smokeDepth;
     }
     for (const mesh of this.front) mesh.visible = distance !== null && this.amount > 0.001;
+  }
+
+  /**
+   * Headlight beams lighting the grains that pass through them (see BEAM_GRAINS): up to two, each
+   * from `from` along `dir` (world, unit), `shape` their width at the lamp and at the end and their
+   * length (m); `strength` 0..1 (0 for none). The uniforms' arrays hold exactly two.
+   */
+  lightBeams(beams: readonly { from: THREE.Vector3; dir: THREE.Vector3 }[], shape: THREE.Vector3, strength: number): void {
+    for (const m of this.materials) {
+      const u = m.uniforms;
+      u.beamLight.value = beams.length > 0 ? strength : 0;
+      u.beamShape.value.copy(shape);
+      for (let i = 0; i < 2; i++) {
+        // With one beam, the second repeats it.
+        const beam = beams[Math.min(i, beams.length - 1)];
+        if (!beam) continue;
+        u.beamFrom.value[i].copy(beam.from);
+        u.beamDir.value[i].copy(beam.dir);
+      }
+    }
   }
 
   /**

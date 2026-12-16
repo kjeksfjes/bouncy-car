@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lightGroundByBeams } from './headlightGround';
 import { dullGround } from './sandRipples';
 import { IMPRINT } from '../world/imprints';
 import { GROUND_ORDER } from './groundOrder';
@@ -359,8 +360,9 @@ export class GroundScars {
           '#include <normal_fragment_begin>\nnormal = normalize( mix( normal, normalize( cross( dFdx( vViewPosition ), dFdy( vViewPosition ) ) ), scarFlat ) );',
           'Sand track',
         );
-        // Dulled in a sandstorm as the ground round it is (see groundDust).
+        // Dulled in a sandstorm and lit by the headlights as the ground round it is (see groundDust, headlightGround).
         dullGround(shader);
+        lightGroundByBeams(shader);
       };
     }
     if (look.snow) {

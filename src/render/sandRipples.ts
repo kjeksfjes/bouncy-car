@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lightGroundByBeams } from './headlightGround';
 import { DESERT_WIND } from '../world/biome';
 import { addSandStreamers } from './sandStreamers';
 import { addSastrugi } from './sastrugi';
@@ -210,5 +211,7 @@ if (vRipple > 0.001) {
     addStormFront(shader);
     // A sandstorm's dust dulls the ground's colour (see groundDust).
     dullGround(shader);
+    // The player's headlights land on it in a storm (see headlightGround).
+    lightGroundByBeams(shader);
   };
 }

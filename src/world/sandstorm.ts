@@ -73,8 +73,8 @@ export class Sandstorm {
    * turning brown and the sun dimming as it rolls in (up to `approach.tint`), the view still clear.
    */
   tint = 0;
-  /** The way the storm comes from (horizontal, unit): its wall stands that way while it rolls in. */
-  readonly from = SANDSTORM.from;
+  /** The way the storm comes from (horizontal, unit): its wall stands that way while it rolls in. Turned only by arriveFrom. */
+  readonly from = SANDSTORM.from.clone();
   /** The way its wind blows on the whole (horizontal, unit; it gusts and wanders round this: see wind). */
   readonly way = SANDSTORM.from.clone().negate();
   /** Its wall: how far off (m, the way `wallFrom` points) or null with none, and how much of it shows. */
@@ -96,16 +96,26 @@ export class Sandstorm {
       this.next('easing');
       return false;
     }
+    this.facing(SANDSTORM.from);
     this.next('approaching');
     this.receding = null;
     return true;
   }
 
-  /** Dev: a storm at its worst all round at once (holding, its wall already past), for a look inside. */
-  surround(): void {
-    this.next('holding');
+  /**
+   * Dev: a storm rolling in with its wall `distance` m off, the way `from` points (horizontal), its
+   * wind turned to blow from there: to drive into it at once.
+   */
+  arriveFrom(from: THREE.Vector3, distance: number): void {
+    this.facing(from);
+    this.next('approaching');
     this.receding = null;
-    this.haze = 1;
+    this.time = Math.max(0, SANDSTORM.approach.from - distance) / SANDSTORM.approach.speed;
+  }
+
+  private facing(from: THREE.Vector3): void {
+    this.from.set(from.x, 0, from.z).normalize();
+    this.way.copy(this.from).negate();
   }
 
   /**
