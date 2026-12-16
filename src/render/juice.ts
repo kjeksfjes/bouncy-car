@@ -555,7 +555,7 @@ const _stormHue = new THREE.Color();
  * brightness, so it reads as the same dust as the haze. Toward plain grey instead, the sand's
  * orange-red left in it shows pink when pale, or lilac when greyed further. Feel values.
  */
-const STORM_SAND = { dim: 0.6, toward: 0.6, hue: '#72553c' };
+const STORM_SAND = { dim: 0.6, toward: 0.6, hue: '#8a5a2c' };
 /** STORM_SAND.hue scaled to brightness 1, for the thrown sand's colour in a storm at its own brightness. */
 const STORM_HUE = (() => {
   const c = new THREE.Color(STORM_SAND.hue);

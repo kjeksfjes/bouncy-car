@@ -17,10 +17,9 @@ export const fogSun = { dir: { value: new THREE.Vector3(0, 1, 0) }, color: { val
  */
 /**
  * How thick the haze is (Stage sets it, thicker as it snows): the distance it builds over (m, see
- * HAZE.scale), how far toward full it gets (see HAZE.reach), and the least of it anywhere, right
- * up to the camera (`veil`: a sandstorm's dust in the air washes out even what's close).
+ * HAZE.scale) and how far toward full it gets (see HAZE.reach).
  */
-export const fogThick = { scale: { value: 0 }, reach: { value: 0 }, veil: { value: 0 } };
+export const fogThick = { scale: { value: 0 }, reach: { value: 0 } };
 export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value: new THREE.Color(1, 1, 1) }, curve: { value: 1 } };
 /**
  * A sandstorm's wall out there (StormWall sets it: see its WALL for the meaning of each): the haze
@@ -29,14 +28,6 @@ export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value
  * billows there, see BILLOWS) instead of the sky's, `amount` of the way (0 with none), so far land fades into the storm rather than
  * standing pale against it; where the wall thins out edge-on, back toward the sky's haze.
  */
-/**
- * The haze takes on the wall's colours only beyond the dust's veil (see fogThick.veil), from where
- * its share passes the veil's to `WALL_HAZE_IN` past it: close by it keeps its own colour. Gradual,
- * not at once: the haze is measured from the camera, so a sudden change shows as a ring round it
- * (on the wall's foot, where it fills the view close up). Feel value.
- */
-const WALL_HAZE_IN = 0.2;
-
 export const fogStorm = {
   centre: { value: new THREE.Vector2() },
   radius: { value: 1 },
@@ -113,7 +104,7 @@ export function installFogFade(): void {
   replace(
     'fog_pars_fragment',
     'uniform vec3 fogColor;',
-    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogVeil;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL + STORM_SKY_GLSL,
+    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL + STORM_SKY_GLSL,
   );
   replace(
     'fog_fragment',
@@ -123,7 +114,7 @@ export function installFogFade(): void {
 		float fogBuilt = max( fogDistance - fogNear, 0.0 ) / fogScale;
 		float fogFactor = fogReach * ( 1.0 - exp( - pow( fogBuilt, ${H.power.toFixed(2)} ) ) );
 		float fogEdge = smoothstep( fogEdgeStart, fogFar, fogDistance );
-		fogFactor = max( max( fogFactor, fogVeil ), fogEdge );`,
+		fogFactor = max( fogFactor, fogEdge );`,
   );
   replace(
     'fog_fragment',
@@ -142,9 +133,8 @@ export function installFogFade(): void {
 	// In front of a sandstorm's wall, the colour it shows behind (see fogStorm; as StormWall's shader
 	// colours it). Where the view's line meets its circle from outside, seen from above (relative to
 	// the circle's middle: its radius is km, so squares would lose the metres). Not where there's no
-	// haze to colour (close by: the car, its dust, the ground round it, under only the dust's veil),
-	// which saves the billows.
-	if ( fogStormAmount > 0.001 && fogFactor > fogVeil + 0.002 ) {
+	// haze to colour (close by: the car, its dust, the ground round it), which saves the billows.
+	if ( fogStormAmount > 0.001 && fogFactor > 0.002 ) {
 		float fogFlatLength = max( length( fogWorldDir.xz ), 1e-4 );
 		vec2 fogFlat = fogWorldDir.xz / fogFlatLength;
 		vec2 fogFromCentre = cameraPosition.xz - fogStormCentre;
@@ -156,7 +146,7 @@ export function installFogFade(): void {
 			vec2 fogOnWall = fogFromCentre + fogFlat * fogWallAt;
 			float fogFacing = dot( fogOnWall / fogStormRadius, - fogFlat );
 			float fogWallUp = fogWorldDir.y * fogWallAt / fogFlatLength;
-			float fogBehind = fogStormAmount * smoothstep( fogVeil, fogVeil + ${WALL_HAZE_IN.toFixed(3)}, fogFactor ) * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * stormFlank( fogFlat, - fogFromCentre, fogStormRadius ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
+			float fogBehind = fogStormAmount * smoothstep( fogStormEdgeOn.x, fogStormEdgeOn.y, fogFacing ) * stormFlank( fogFlat, - fogFromCentre, fogStormRadius ) * ( 1.0 - smoothstep( fogStormTop - 200.0, fogStormTop, fogWallUp ) );
 			// Its billows there: metres along it as its mesh measures them (turned back by its heading).
 			vec2 fogLocal = vec2( fogOnWall.x * fogStormTurn.x - fogOnWall.y * fogStormTurn.y, fogOnWall.x * fogStormTurn.y + fogOnWall.y * fogStormTurn.x );
 			float fogBillows = stormBillows( vec2( atan( fogLocal.x, - fogLocal.y ) * fogStormRadius + fogStormAlong, fogWallUp ), fogStormTime, stormBlur( fogFacing ) );
@@ -178,7 +168,6 @@ export function installFogFade(): void {
     shader.uniforms.fogFade = fogFade;
     shader.uniforms.fogScale = fogThick.scale;
     shader.uniforms.fogReach = fogThick.reach;
-    shader.uniforms.fogVeil = fogThick.veil;
     shader.uniforms.fogSunDir = fogSun.dir;
     shader.uniforms.fogSunColor = fogSun.color;
     shader.uniforms.fogSkyTop = fogSky.top;
