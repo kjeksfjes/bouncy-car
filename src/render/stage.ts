@@ -125,8 +125,28 @@ const DUST = {
   hazeScale: 18,
   hazeReach: 0.95,
   /** The air ahead of a storm front is clear: the distance haze thins by this share at full tint (see setDust). */
-  clearAhead: 0.65,
+  clearAhead: 0.4,
+  /**
+   * On the way from the clear day's colours to the dust's, at `at` of the storm's tint (the air
+   * ahead of its wall browns to about there, see SANDSTORM.approach.tint), they pass through these
+   * warm ambers rather than straight across: the pale day sky and the dark brown dust mixed half and
+   * half make a washed-out grey-beige, where the light ahead of a real sandstorm goes amber as the
+   * dust first dims the sun. The sand starts dulling as the light does, `groundDull` of the way by
+   * then (see groundDust: amber light on orange sand goes brick red otherwise). Feel values.
+   */
+  amber: { at: 0.55, skyTop: '#76563a', horizon: '#9a6c42', belowHorizon: '#8a5f3c', light: '#8f7752', bounce: '#766049', groundDull: 0.5 },
 };
+
+const _amber = new THREE.Color();
+/**
+ * `colour` taken `c` (0..1) of the way to the dust's `dust`, through DUST.amber's `amber` at
+ * DUST.amber.at (see there).
+ */
+function towardDust(colour: THREE.Color, amber: string, dust: string, c: number): THREE.Color {
+  const at = DUST.amber.at;
+  if (c <= at) return colour.lerp(_amber.set(amber), c / at);
+  return colour.set(amber).lerp(_amber.set(dust), (c - at) / (1 - at));
+}
 /**
  * Lightning in a sandstorm's dust (Stage.setFlash, see StormLightning): at a full flash the sky and
  * the haze go `sky` of the way to `colour` (the dust lit up from inside), and the light all round
@@ -382,9 +402,10 @@ export class Stage {
       u.curve.value = THREE.MathUtils.lerp(curve, OVERCAST.curve, k);
       // A sandstorm's dust over all of it.
       const s = this.dustTint;
-      u.top.value.lerp(_warm.set(DUST.skyTop), s);
-      u.horizon.value.lerp(_warm.set(DUST.horizon), s);
-      u.below.value.lerp(_warm.set(DUST.belowHorizon), s);
+      const A = DUST.amber;
+      towardDust(u.top.value, A.skyTop, DUST.skyTop, s);
+      towardDust(u.horizon.value, A.horizon, DUST.horizon, s);
+      towardDust(u.below.value, A.belowHorizon, DUST.belowHorizon, s);
       u.curve.value = THREE.MathUtils.lerp(u.curve.value, DUST.curve, s);
       u.overcast.value = Math.max(k, s);
       // A lightning flash lights up the sky (and with it the haze) but not the ambient light's
@@ -401,14 +422,19 @@ export class Stage {
     const fill = this.look.ambientWarmth * this.dryness * (1 - this.overcast) * (1 - this.dustTint);
     env.top.value.lerp(_warm.set(DESERT.ambientWarm), fill);
     env.horizon.value.lerp(_warm.set(DESERT.ambientWarm), fill);
-    env.top.value.lerp(_warm.set(DUST.light), this.dustTint);
-    env.horizon.value.lerp(_warm.set(DUST.light), this.dustTint);
+    towardDust(env.top.value, DUST.amber.light, DUST.light, this.dustTint);
+    towardDust(env.horizon.value, DUST.amber.light, DUST.light, this.dustTint);
     // The ambient light sees the ground below the horizon, not the haze.
     (this.envSky.material as THREE.ShaderMaterial).uniforms.below.value
       .set(GROUND_BOUNCE.snow)
       .lerp(_warm.set(GROUND_BOUNCE.grass), t)
-      .lerp(_warm.set(this.look.bounce), this.dryness)
-      .lerp(_warm.set(DUST.bounce), this.dustTint);
+      .lerp(_warm.set(this.look.bounce), this.dryness);
+    towardDust(
+      (this.envSky.material as THREE.ShaderMaterial).uniforms.below.value,
+      DUST.amber.bounce,
+      DUST.bounce,
+      this.dustTint,
+    );
     const fog = this.scene.fog as THREE.Fog;
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
     // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
@@ -523,7 +549,8 @@ export class Stage {
     }
     this.scene.environmentIntensity *= 1 + FLASH.ambient * this.flash;
     fogThick.veil.value = DUST.veil * s;
-    groundDust.value = s;
+    // The sand dulls with the dust, and partly already ahead of it, as the light goes amber (see DUST.amber).
+    groundDust.value = Math.max(s, (DUST.amber.groundDull * Math.min(c, DUST.amber.at)) / DUST.amber.at);
     if (s > 0) {
       const D = DUST;
       fogThick.scale.value = lerp(fogThick.scale.value, D.hazeScale, s);
