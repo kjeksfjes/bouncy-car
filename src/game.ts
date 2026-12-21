@@ -83,6 +83,11 @@ const SLOW_RAMP = 10;
  */
 const RESET_AGAIN = { within: 8, near: 3, further: 4, most: 16 };
 
+/**
+ * How fast the controller's right stick, held all the way, turns the helicopter and photo cameras:
+ * as a mouse drag of this many px a second. Feel value.
+ */
+const STICK_LOOK = 400;
 /** How quickly the sky and fog follow the biome's warmth (1/s): a few seconds. */
 const WARMTH_EASE = 0.8;
 const BIOME_JUMP = { ahead: 1010, ramp: 400, searchRange: 20_000 };
@@ -523,6 +528,13 @@ export class Game {
   private tick(now: number): void {
     const dt = Math.min(0.1, (now - this.lastTime) / 1000);
     this.lastTime = now;
+    this.input.poll();
+    // The controller's right stick: the chase camera looks where it points (see OrbitCamera.look);
+    // the others it turns as a mouse drag does.
+    const pad = this.input.controller;
+    const chase = this.cameraMode === 'orbit' && !this.photoMode;
+    this.orbit.look.set(chase ? pad.lookX : 0, chase ? pad.lookY : 0);
+    if (!chase && (pad.lookX !== 0 || pad.lookY !== 0)) this.pointer.nudge(pad.lookX * STICK_LOOK * dt, pad.lookY * STICK_LOOK * dt);
 
     if (this.input.consume('KeyT')) {
       this.slowMotion = !this.slowMotion;
@@ -546,8 +558,15 @@ export class Game {
       } else this.togglePause();
     }
     if (this.photoMode && this.input.consume('Enter')) this.togglePause();
-    // Paused, the card's keys: its tabs and settings (see PauseMenu).
-    if (this.paused && !this.photoMode) this.pauseMenu.keys(this.input);
+    // Paused, the card's keys: its tabs and settings (see PauseMenu). The controller's Circle, if
+    // the card didn't take it (back out of its controller guide), resumes.
+    if (this.paused && !this.photoMode) {
+      this.pauseMenu.keys(this.input);
+      if (this.input.consume('pad:Circle')) {
+        this.togglePause();
+        this.input.quietHorn();
+      }
+    }
     // ? (by the character, wherever it sits on the keyboard): in photo mode or dev mode it hides and
     // shows their card; else it pauses with the controls open, or resumes if they're open.
     if (this.input.consume('char:?')) {
@@ -951,6 +970,7 @@ export class Game {
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
     this.hud.followGround(this.warmth);
+    this.hud.setController(this.input.controller.name !== null);
     this.updateCarLabels(dt);
     const racers = this.racers();
     if (this.race) this.timeRace(gt, racers);

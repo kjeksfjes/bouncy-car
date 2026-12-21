@@ -147,6 +147,14 @@ export class PointerOrbit {
   }
 
   /**
+   * Moves the camera as a drag of (`dx`, `dy`) px would (the controller's right stick, see Game).
+   */
+  nudge(dx: number, dy: number): void {
+    this.dx += dx;
+    this.dy += dy;
+  }
+
+  /**
    * The drag, pan and look (px) and the scroll and Shift scroll since the last call, where a pan and
    * a drag started and where the mouse was at the last scroll since then, and how long
    * the mouse has been left alone (s).

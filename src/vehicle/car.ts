@@ -46,6 +46,8 @@ export interface CarInput {
   steer: number;
   /** Locks the rear wheels (held: for sliding the tail round). */
   handbrake: boolean;
+  /** In the air: levels out (0..1) as the brake does there, but without braking on the ground (the controller's left stick held back). */
+  level?: number;
   /** Brake only, never back up: it stops the car and holds it (a lined-up car waiting, see HOLD_STILL in game). */
   holdStill?: boolean;
   /**
@@ -784,11 +786,12 @@ export class Car {
       // Lying on the roof or side isn't air: only count truly airborne time.
       this.airTime = this.bodyTouching ? 0 : this.airTime + dt;
       // Throttle is usually held through jumps, so W does nothing here.
-      // S either lifts the nose ('auto') or engages the levelling ('hold').
+      // S (or the stick held back) either lifts the nose ('auto') or engages the levelling ('hold').
       const A = cfg.air;
-      const holdLevel = input.brake > 0;
+      const level = Math.max(input.brake, input.level ?? 0);
+      const holdLevel = level > 0;
       _imp.set(0, 0, 0);
-      if (A.leveling === 'auto') _imp.addScaledVector(_right, input.brake * A.pitchTorque * dt);
+      if (A.leveling === 'auto') _imp.addScaledVector(_right, level * A.pitchTorque * dt);
       _imp.addScaledVector(_fwd, -input.steer * A.rollTorque * dt);
       if (!this.bodyTouching) {
         if (input.airUp) this.addAirAim(_imp, input.airUp, dt);

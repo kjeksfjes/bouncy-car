@@ -76,6 +76,14 @@ const ORBIT = {
   clearance: 0.3,
 };
 
+/**
+ * The controller's right stick, as in driving games: the view looks the way the stick points, as
+ * far round as it's pushed (all the way back looks behind), and swings back behind the car as it's
+ * let go. Within `backZone` (rad) of straight back it keeps to the side it was already on, so a
+ * stick wobbling there doesn't flip the view from one side to the other.
+ */
+const STICK = { backZone: 0.15 * Math.PI };
+
 const _fwd = new THREE.Vector3();
 const _velDir = new THREE.Vector3();
 const _desired = new THREE.Vector3();
@@ -102,6 +110,10 @@ export class OrbitCamera {
   // Orbit offsets from the resting framing (yaw, elevation) and zoom: where the mouse is
   // taking them, and where they are now.
   private yawTarget = 0;
+  /** The stick was off its middle last frame (see look). */
+  private looking = false;
+  /** The controller's right stick (−1..1 each, + right and + toward you), set each frame (see STICK). */
+  readonly look = new THREE.Vector2();
   private pitchTarget = 0;
   private zoomTarget = 1;
   private yaw = 0;
@@ -204,6 +216,20 @@ export class OrbitCamera {
       const k = Math.exp(-O.recenter * dt);
       this.yawTarget *= k;
       this.pitchTarget *= k;
+    }
+    const pushed = Math.min(1, this.look.length());
+    if (pushed > 0 || this.looking) {
+      if (!this.looking) {
+        // Taking over from wherever the mouse left it: the short way round, as recentring does.
+        const wrapped = Math.atan2(Math.sin(this.yawTarget), Math.cos(this.yawTarget));
+        this.yaw += wrapped - this.yawTarget;
+        this.yawTarget = wrapped;
+      }
+      this.looking = pushed > 0;
+      // 0 is the stick pushed forward, + to the right; the yaw is + to the left.
+      let toward = Math.atan2(this.look.x, -this.look.y);
+      if (Math.abs(toward) > Math.PI - STICK.backZone) toward = Math.abs(toward) * (this.yawTarget > 0 ? -1 : 1);
+      this.yawTarget = -toward * pushed;
     }
     const s = 1 - Math.exp(-O.smoothing * dt);
     this.yaw += (this.yawTarget - this.yaw) * s;

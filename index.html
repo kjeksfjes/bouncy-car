@@ -42,6 +42,11 @@
       @property --scene-ink-soft { syntax: '<color>'; inherits: true; initial-value: rgb(255 255 255 / 0.82); }
       @property --scene-ink-faint { syntax: '<color>'; inherits: true; initial-value: rgb(255 255 255 / 0.62); }
       #hud { position: fixed; inset: 0; pointer-events: none; }
+      /*
+       * How to do things, by keyboard or by controller (class pad on #hud while one is connected, see
+       * Hud.setController): where the controller has a way, it shows in place of the keys.
+       */
+      #hud:not(.pad) [data-input='pad'], #hud.pad [data-input='keys'] { display: none; }
       #dial, #compass { transition: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s; }
       .dark-ink { --scene-ink: #1d2733; --scene-ink-strong: rgb(29 39 51 / 0.85); --scene-ink-soft: rgb(29 39 51 / 0.62); --scene-ink-faint: rgb(29 39 51 / 0.45); }
       #hud.photo > :not(#error) { display: none; }
@@ -332,6 +337,47 @@
       #paused .keys kbd:first-child { margin-left: 0; }
       #paused .keys .gap { margin-left: 10px; }
       /*
+       * The controller setup guide, in place of the settings (see PauseMenu): its steps numbered down
+       * the left, those the game can see done (the controller found) ticked in the profile colour;
+       * the try-out's meters fill and its face buttons light as they're pressed. Until a controller
+       * is found the try-out stands faded.
+       */
+      #paused .guide { display: none; }
+      #paused .guiding > :not(.guide) { display: none; }
+      #paused .guiding > .guide { display: block; }
+      #paused .guide header { display: flex; align-items: center; margin: 0 0 12px -6px; font-weight: 600; }
+      #paused .guide .back { padding: 0 6px; color: var(--faint); cursor: pointer; font-size: 17px; line-height: 1; }
+      #paused .guide .back:hover { color: rgb(var(--profile)); }
+      #paused .guide ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+      #paused .guide li { gap: 4px 8px; flex-wrap: wrap; white-space: normal; }
+      #paused .guide li > b {
+        flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+        border: 1px solid var(--cap); color: var(--soft); font-size: 12px; font-weight: 600;
+      }
+      #paused .guide.connected li:nth-child(-n + 3) > b { border-color: transparent; background: rgb(var(--profile)); color: #fff; font-size: 0; }
+      #paused .guide.connected li:nth-child(-n + 3) > b::after { content: '✓'; font-size: 12px; }
+      #paused .guide li > span { flex: 1; min-width: 0; }
+      #paused .guide em { font-style: normal; font-weight: 600; }
+      /* Under step 3: waiting, or the controller's name once found. */
+      #paused .guide .found small { flex-basis: 100%; padding-left: 26px; color: var(--faint); font-size: 13px; }
+      #paused .guide.connected .found small { color: var(--ink); }
+      #paused .guide .try { opacity: 0.45; transition: opacity 0.2s; }
+      #paused .guide.connected .try { opacity: 1; }
+      #paused .guide .meters { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-left: 26px; font-size: 13px; color: var(--soft); }
+      #paused .guide .meters > span { display: flex; align-items: center; gap: 5px; }
+      #paused .guide .meter { position: relative; width: 32px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+      #paused .guide .meter > i { position: absolute; inset: 0 auto 0 0; width: 0; background: rgb(var(--profile)); }
+      /* Steering's middle mark: it fills from there, toward the side it turns to. */
+      #paused .guide .meter.steer::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--cap); }
+      #paused .guide .face { gap: 3px; margin-left: auto; }
+      #paused .guide .face b {
+        display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+        background: var(--line); color: var(--soft); font-size: 11px; font-weight: 600;
+      }
+      #paused .guide .face b.on { background: rgb(var(--profile)); color: #fff; }
+      #paused .guide .done { display: none; margin: 14px 0 0; }
+      #paused .guide.connected .done { display: block; }
+      /*
        * Each action on the left, a tip in fainter type after it, and how to do it (the keys, or the
        * mouse move, or either) lined up on the right, so the keys read down a column.
        */
@@ -419,8 +465,8 @@
         <h2>Paused</h2>
         <div class="pages">
           <ul class="page actions open" data-page="pause" role="tabpanel">
-            <li>Resume<span class="how-to"><kbd>Esc</kbd></span></li>
-            <li>Look around<span class="how-to">Drag<span class="or">and</span>Scroll</span></li>
+            <li>Resume<span class="how-to" data-input="keys"><kbd>Esc</kbd></span><span class="how-to" data-input="pad"><kbd>Options</kbd><span class="or">or</span><kbd>○</kbd></span></li>
+            <li>Look around<span class="how-to" data-input="keys">Drag<span class="or">and</span>Scroll</span><span class="how-to" data-input="pad"><kbd>R stick</kbd></span></li>
             <li>Start photo mode<span class="how-to">Right-drag<span class="or">or</span><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span></span></li>
             <li>All the controls<span class="how-to"><kbd>?</kbd></span></li>
           </ul>
@@ -430,24 +476,24 @@
                 <section>
                   <h3>Drive</h3>
                   <ul class="actions">
-                    <li>Throttle<span class="how-to"><kbd>↑</kbd><span class="or">or</span><kbd>W</kbd></span></li>
-                    <li>Brake and reverse<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="aside">reverses once stopped</span></li>
-                    <li>Steer<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
-                    <li>Handbrake<span class="how-to"><kbd>Space</kbd></span><span class="aside">hold to slide</span></li>
-                    <li>Horn<span class="how-to"><kbd>H</kbd></span></li>
+                    <li>Throttle<span class="how-to" data-input="keys"><kbd>↑</kbd><span class="or">or</span><kbd>W</kbd></span><span class="how-to" data-input="pad"><kbd>R2</kbd></span></li>
+                    <li>Brake and reverse<span class="how-to" data-input="keys"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="how-to" data-input="pad"><kbd>L2</kbd></span><span class="aside">reverses once stopped</span></li>
+                    <li>Steer<span class="how-to" data-input="keys"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span><span class="how-to" data-input="pad"><kbd>L stick</kbd></span></li>
+                    <li>Handbrake<span class="how-to" data-input="keys"><kbd>Space</kbd></span><span class="how-to" data-input="pad"><kbd>✕</kbd></span><span class="aside">hold to slide</span></li>
+                    <li>Horn<span class="how-to" data-input="keys"><kbd>H</kbd></span><span class="how-to" data-input="pad"><kbd>○</kbd></span></li>
                   </ul>
                 </section>
                 <section>
                   <h3>In the air</h3>
                   <ul class="actions">
-                    <li>Level out<span class="how-to"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span></li>
-                    <li>Roll<span class="how-to"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span></li>
+                    <li>Level out<span class="how-to" data-input="keys"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="how-to" data-input="pad"><kbd>L stick ↓</kbd></span></li>
+                    <li>Roll<span class="how-to" data-input="keys"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span><span class="how-to" data-input="pad"><kbd>L stick</kbd></span></li>
                   </ul>
                 </section>
                 <section>
                   <h3>Camera and sound</h3>
                   <ul class="actions">
-                    <li>Camera<span class="how-to"><kbd>C</kbd></span><span class="aside">drag orbits, scroll zooms</span></li>
+                    <li>Camera<span class="how-to" data-input="keys"><kbd>C</kbd></span><span class="how-to" data-input="pad"><kbd>Touchpad</kbd></span><span class="aside" data-input="keys">drag orbits, scroll zooms</span><span class="aside" data-input="pad">right stick orbits</span></li>
                     <li>Slow motion<span class="how-to"><kbd>T</kbd></span></li>
                     <li class="sub">Slower<span class="how-to"><kbd>'</kbd></span></li>
                     <li class="sub">Faster<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>'</kbd></span></li>
@@ -459,8 +505,8 @@
                 <section>
                   <h3>Car</h3>
                   <ul class="actions">
-                    <li>Reset upright<span class="how-to"><kbd>R</kbd></span></li>
-                    <li>New car<span class="how-to"><kbd>N</kbd></span></li>
+                    <li>Reset upright<span class="how-to" data-input="keys"><kbd>R</kbd></span><span class="how-to" data-input="pad"><kbd>△</kbd></span></li>
+                    <li>New car<span class="how-to" data-input="keys"><kbd>N</kbd></span><span class="how-to" data-input="pad"><kbd>D-pad ↓</kbd></span></li>
                     <li>Autopilot<span class="how-to"><kbd>P</kbd></span></li>
                     <li class="sub">With what it weighs shown<span class="how-to"><kbd data-key="shift">⇧</kbd><kbd>P</kbd></span></li>
                   </ul>
@@ -478,7 +524,8 @@
           </div>
           <div class="page" data-page="settings" role="tabpanel">
             <ul class="settings"></ul>
-            <p class="keys"><kbd>Tab</kbd> next tab<span class="gap"></span><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>←</kbd><kbd>→</kbd> change</p>
+            <p class="keys" data-input="keys"><kbd>Tab</kbd> next tab<span class="gap"></span><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>←</kbd><kbd>→</kbd> change</p>
+            <p class="keys" data-input="pad"><kbd>L1</kbd><kbd>R1</kbd> tabs<span class="gap"></span>D-pad <kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>←</kbd><kbd>→</kbd> change</p>
           </div>
         </div>
       </div>
@@ -590,7 +637,7 @@
           <div id="slow"></div>
         </div>
         <svg id="dial" aria-label="Speed and integrity"></svg>
-        <div id="prompt"><kbd>N</kbd>New car</div>
+        <div id="prompt"><kbd data-input="keys">N</kbd><kbd data-input="pad">D-pad ↓</kbd>New car</div>
         <div id="where" hidden></div>
         <div id="splits" hidden></div>
       </div>

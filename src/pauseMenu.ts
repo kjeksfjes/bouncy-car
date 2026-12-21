@@ -1,3 +1,4 @@
+import type { Pad } from './gamepad';
 import type { Input } from './input';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
 
@@ -29,8 +30,35 @@ const TABS: readonly Tab[] = ['pause', 'controls', 'settings'];
 const ROUND_SLIDE = 110;
 /** How far an arrow key scrolls the controls (px): about two rows. */
 const SCROLL_STEP = 60;
-/** The reset button's place among the settings, for choosing it: after the last. */
-const RESET = OPTIONS.length;
+/** The controller row's place among the settings, for choosing it: after the last setting. */
+const CONTROLLER = OPTIONS.length;
+/** The reset button's place among the settings, for choosing it: after the controller row. */
+const RESET = OPTIONS.length + 1;
+/** The face buttons in the guide's try-out, in Pad.face's order. */
+const FACE = ['✕', '○', '□', '△'];
+
+/**
+ * The controller setup guide (see PauseMenu): its steps, the last two live. Pairing is the Mac's
+ * own: PS and Create on a DualSense, PS and Share on a DualShock 4 (the same button, left of the
+ * touchpad, renamed).
+ */
+const GUIDE = `
+  <header><span class="step back" aria-label="Back">‹</span>Set up a controller</header>
+  <ol>
+    <li><b>1</b><span>Hold <kbd>PS</kbd> and the small button left of the touchpad (<em>Create</em>, or <em>Share</em> on a PS4 controller) until the light flashes</span></li>
+    <li><b>2</b><span>In the Mac’s Bluetooth settings, choose <em>Connect</em> beside it</span></li>
+    <li class="found"><b>3</b><span>Press any button on it</span><small></small></li>
+    <li class="try"><b>4</b><span>Try it</span>
+      <div class="meters">
+        <span>Steer<i class="meter steer"><i></i></i></span>
+        <span>R2<i class="meter"><i></i></i></span>
+        <span>L2<i class="meter"><i></i></i></span>
+        <span class="face">${FACE.map((f) => `<b>${f}</b>`).join('')}</span>
+      </div>
+    </li>
+  </ol>
+  <p class="done">All set: press <kbd>Options</kbd> to drive</p>
+  <p class="keys"><kbd>←</kbd> or <kbd>○</kbd> back<span class="gap"></span>Works best in Chrome</p>`;
 /** A circling arrow, for the reset button. */
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4.5h4.5"/></svg>';
@@ -53,7 +81,9 @@ interface Row {
  * the tabs into the settings (up round to the reset button), up and down choose one (past either
  * end back to the tabs), left and right step it, Enter steps it on. Below them the reset button
  * puts them all back as they start (see DEFAULT_SETTINGS), by a click or Enter; while they are,
- * it stands faded. On Controls, up and down scroll. Each change goes to `changed`.
+ * it stands faded. Above it the controller's row says whether one is connected, and opens its
+ * setup guide (see GUIDE) in place of the settings, by a click, Enter or right; left goes back.
+ * On Controls, up and down scroll. Each change goes to `changed`.
  */
 export class PauseMenu {
   private tab: Tab = 'pause';
@@ -68,6 +98,12 @@ export class PauseMenu {
   private readonly pages = new Map<Tab, HTMLElement>();
   private readonly rows: Row[] = [];
   private readonly reset = document.createElement('button');
+  /** The controller row's value: connected or not. */
+  private readonly controllerValue = document.createElement('span');
+  private readonly controllerRow = document.createElement('li');
+  /** The controller setup guide, in place of the settings while open. */
+  private readonly guide = document.createElement('div');
+  private guideOpen = false;
 
   constructor(
     root: HTMLElement,
@@ -114,6 +150,20 @@ export class PauseMenu {
       list.append(li);
       this.rows.push({ li, value, prev, next, steps });
     });
+    // The controller: whether one is connected, and its setup guide.
+    const choice = document.createElement('span');
+    choice.className = 'choice';
+    this.controllerValue.className = 'value';
+    const into = arrow('›', 'Set up');
+    choice.append(this.controllerValue, into);
+    for (const el of [this.controllerValue, into]) el.addEventListener('click', () => this.openGuide(true));
+    this.controllerRow.addEventListener('pointerenter', () => this.choose(CONTROLLER));
+    this.controllerRow.append('Controller', choice);
+    list.append(this.controllerRow);
+    this.guide.className = 'guide';
+    this.guide.innerHTML = GUIDE;
+    this.guide.querySelector('.back')!.addEventListener('click', () => this.openGuide(false));
+    list.parentElement!.append(this.guide);
     // Out of the browser's own Tab order and focus: the panel's keys work it (see keys).
     this.reset.type = 'button';
     this.reset.className = 'reset';
@@ -137,6 +187,13 @@ export class PauseMenu {
     const left = input.consume('ArrowLeft');
     const right = input.consume('ArrowRight');
     const enter = input.consume('Enter');
+    this.showController(input.controller);
+    // In the guide: left, the controller's Circle (or its back arrow) goes back to the settings. Not
+    // Enter: the controller's Cross presses it, and it's the button you'd press for "any button".
+    if (this.guideOpen) {
+      if (input.consume('pad:Circle') || left) this.openGuide(false);
+      return;
+    }
     // At the tabs (on Settings, above its first setting): left and right open the tab beside,
     // round from the last to the first.
     if (this.tab !== 'settings' || this.chosen < 0) {
@@ -152,6 +209,8 @@ export class PauseMenu {
     if (down) this.choose(this.chosen === RESET ? -1 : this.chosen + 1, true);
     if (this.chosen === RESET) {
       if (enter) this.resetAll();
+    } else if (this.chosen === CONTROLLER) {
+      if (enter || right) this.openGuide(true);
     } else if (left || right || enter) this.step(this.chosen, left ? -1 : 1);
   }
 
@@ -163,6 +222,7 @@ export class PauseMenu {
   open(tab: Tab): void {
     // Settings opens with none of them chosen: the arrows start at the tabs.
     if (tab === 'settings' && tab !== this.tab) this.chosen = -1;
+    if (tab !== 'settings') this.guideOpen = false;
     this.tab = tab;
     this.render();
   }
@@ -192,6 +252,32 @@ export class PauseMenu {
     const timing = { duration: 220, easing: 'ease' };
     this.thumb.animate([{ transform: `translateX(${-by * ROUND_SLIDE}%)` }, { transform: 'none' }], timing);
     this.leaving.animate([{ transform: 'none', visibility: 'visible' }, { transform: out, visibility: 'visible' }], timing);
+  }
+
+  /** Opens the controller setup guide in place of the settings, or goes back from it. */
+  private openGuide(open: boolean): void {
+    this.guideOpen = open;
+    if (open) this.chosen = CONTROLLER;
+    this.render();
+  }
+
+  /**
+   * The controller as it is now (each frame while the card shows): connected or not on its row, and
+   * in the guide which steps are done and the try-out's meters and buttons.
+   */
+  private showController(pad: Readonly<Pad>): void {
+    const on = pad.name !== null;
+    setText(this.controllerValue, on ? 'Connected' : 'Set up');
+    this.guide.classList.toggle('connected', on);
+    if (!this.guideOpen) return;
+    setText(this.guide.querySelector<HTMLElement>('.found small')!, on ? pad.name! : 'Waiting…');
+    const [steer, r2, l2] = this.guide.querySelectorAll<HTMLElement>('.meter > i');
+    // Steering fills from the middle, toward the side it turns to (+ is left).
+    steer.style.left = `${50 - Math.max(0, pad.steer) * 50}%`;
+    steer.style.width = `${Math.abs(pad.steer) * 50}%`;
+    r2.style.width = `${pad.throttle * 100}%`;
+    l2.style.width = `${pad.brake * 100}%`;
+    this.guide.querySelectorAll('.face b').forEach((b, i) => b.classList.toggle('on', pad.face[i]));
   }
 
   private choose(i: number, byKeys = false): void {
@@ -260,10 +346,17 @@ export class PauseMenu {
         row.value.textContent = name;
       }
     });
+    this.controllerRow.classList.toggle('chosen', this.chosen === CONTROLLER);
+    this.guide.parentElement!.classList.toggle('guiding', this.guideOpen);
     this.reset.classList.toggle('chosen', this.chosen === RESET);
     this.reset.classList.toggle('spent', this.atDefaults());
     this.reset.setAttribute('aria-disabled', String(this.atDefaults()));
   }
+}
+
+/** Sets `el`'s text, only if it has changed (the guide updates every frame). */
+function setText(el: HTMLElement, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
 }
 
 /** A step arrow: `mark`, named `label` for screen readers. */

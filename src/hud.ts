@@ -63,6 +63,7 @@ export class Hud {
   private readonly goto = document.getElementById('goto') as HTMLFormElement;
   private readonly root = document.getElementById('hud')!;
   private darkInk = false;
+  private padShown = false;
   private devMode = DEV_FROM_URL;
   private photo = false;
   /** Whether the pause card shows (see setPaused). */
@@ -179,6 +180,13 @@ export class Hud {
     if (dark === this.darkInk) return;
     this.darkInk = dark;
     this.root.classList.toggle('dark-ink', dark);
+  }
+
+  /** With a game controller connected, how to do things shows its buttons in place of the keys (see #hud.pad). */
+  setController(connected: boolean): void {
+    if (connected === this.padShown) return;
+    this.padShown = connected;
+    this.root.classList.toggle('pad', connected);
   }
 
   /** Shows speeds in `unit` (see Settings.speedUnit). */

@@ -1,12 +1,14 @@
+import { Pad } from './gamepad';
 import type { CarInput } from './vehicle/car';
 
 const BLOCKED = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab']);
 /** A word counts as typed (see typed) only when all of it comes within this long (ms), first letter to last. */
 const TYPING_WINDOW = 700;
 
-/** Keyboard state with edge-triggered actions. */
+/** Keyboard state with edge-triggered actions, and a game controller's (see Pad), polled each frame. */
 export class Input {
   private readonly held = new Set<string>();
+  private readonly pad = new Pad();
   private readonly pressed = new Set<string>();
   /** The last few characters typed, and when (ms, event time). */
   private typing: { key: string; at: number }[] = [];
@@ -48,22 +50,41 @@ export class Input {
     return codes.some((c) => this.held.has(c));
   }
 
+  /** The game controller's state as of this frame (see Pad). */
+  get controller(): Readonly<Pad> {
+    return this.pad;
+  }
+
+  /** Reads the game controller, at the start of each frame: its buttons press their keys (see Pad). */
+  poll(): void {
+    this.pad.poll((code) => this.pressed.add(code));
+  }
+
   /**
-   * The car's controls from the keys. The brake brakes while the car rolls forward and backs it up
-   * once it's stopped, all in one press (see Car); Space locks the rear wheels while held.
+   * The car's controls from the keys and the controller, whichever pushes harder. The brake brakes
+   * while the car rolls forward and backs it up once it's stopped, all in one press (see Car);
+   * Space (or Cross) locks the rear wheels while held.
    */
   car(): CarInput {
+    const pad = this.pad;
+    const keySteer = (this.any('KeyA', 'ArrowLeft') ? 1 : 0) - (this.any('KeyD', 'ArrowRight') ? 1 : 0);
     return {
-      throttle: this.any('KeyW', 'ArrowUp') ? 1 : 0,
-      brake: this.any('KeyS', 'ArrowDown') ? 1 : 0,
-      steer: (this.any('KeyA', 'ArrowLeft') ? 1 : 0) - (this.any('KeyD', 'ArrowRight') ? 1 : 0),
-      handbrake: this.any('Space'),
+      throttle: Math.max(this.any('KeyW', 'ArrowUp') ? 1 : 0, pad.throttle),
+      brake: Math.max(this.any('KeyS', 'ArrowDown') ? 1 : 0, pad.brake),
+      steer: keySteer !== 0 ? keySteer : pad.steer,
+      handbrake: this.any('Space') || pad.handbrake,
+      level: pad.level,
     };
   }
 
-  /** The horn: sounding while H is held. */
+  /** Keeps the controller's current Circle press from sounding the horn (it left the pause). */
+  quietHorn(): void {
+    this.pad.quietHorn();
+  }
+
+  /** The horn: sounding while H (or Circle) is held. */
   get horn(): boolean {
-    return this.any('KeyH');
+    return this.any('KeyH') || this.pad.horn;
   }
 
   get shift(): boolean {
