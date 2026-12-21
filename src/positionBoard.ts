@@ -54,7 +54,7 @@ export function levelName({ bold, precise }: { bold: number; precise: number }):
  * the mountain first, the player's row picked out. Rows slide to their new places as cars pass.
  * In a race (see Race) the player's row says how far it has to go and each car that has finished
  * shows its time; once the player has finished it's the results: the times, and how far the rest
- * have to go.
+ * have to go. Shown only in a race, or in dev mode (see update's `shown`).
  */
 export class PositionBoard {
   private readonly box = document.createElement('div');
@@ -70,7 +70,17 @@ export class PositionBoard {
     hud.append(this.box);
   }
 
-  update(unordered: readonly Racer[], race: Race | null): void {
+  /** @param shown whether the board shows at all: when not, it's emptied, so it fills afresh when shown again. */
+  update(unordered: readonly Racer[], race: Race | null, shown: boolean): void {
+    this.box.hidden = !shown;
+    if (!shown) {
+      if (this.rows.size > 0) {
+        this.rows.clear();
+        this.list.replaceChildren();
+        this.shown = '';
+      }
+      return;
+    }
     const racers = raceOrder(unordered, race);
     const player = racers.find((r) => r.player);
     const done = !!race && !!player && race.finishTime(player.name) !== null;

@@ -954,7 +954,8 @@ export class Game {
     this.updateCarLabels(dt);
     const racers = this.racers();
     if (this.race) this.timeRace(gt, racers);
-    this.positions.update(racers, this.race);
+    // The race order only in a race (free riding, it's just noise), or in dev mode.
+    this.positions.update(racers, this.race, !!this.race || this.devMode);
     this.compass.update(dt, this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere(), this.splits.text);
     // The first frame compiles what a crash first shows (glass shards, cracked panes, smashed
