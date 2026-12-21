@@ -950,7 +950,7 @@ export class Game {
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
     this.hud.update(this.car, this.autopilot);
-    this.hud.followStorm(this.sandstorm.tint);
+    this.hud.followGround(this.warmth);
     this.updateCarLabels(dt);
     const racers = this.racers();
     if (this.race) this.timeRace(gt, racers);

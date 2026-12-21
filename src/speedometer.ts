@@ -111,28 +111,22 @@ export class Speedometer {
     this.scale = this.add('g', {});
     const [x1, y1] = polar(0, D.needle[0]);
     const [x2, y2] = polar(0, D.needle[1]);
-    // A light casing under the needle, so it shows on dark ground too.
     this.needle = this.add('g', { class: 'needle' });
-    for (const part of ['casing', 'hand']) {
-      const line = document.createElementNS(SVG, 'line');
-      for (const [k, v] of Object.entries({ class: part, x1, y1, x2, y2 })) line.setAttribute(k, String(v));
-      this.needle.append(line);
-    }
+    const hand = document.createElementNS(SVG, 'line');
+    for (const [k, v] of Object.entries({ class: 'hand', x1, y1, x2, y2 })) hand.setAttribute(k, String(v));
+    this.needle.append(hand);
 
     this.digits = this.add('text', { class: 'digits', x: D.centre[0], y: D.centre[1] + 4 });
     this.unit = this.add('text', { class: 'unit', x: D.centre[0], y: D.centre[1] + 21 });
     this.setUnit('kmh');
 
     const I = D.integrity;
-    this.add('path', { class: 'track', d: arc(I.radius, I.sweep[0], I.sweep[1]), 'stroke-width': I.width });
+    this.add('path', { class: 'integrity-track', d: arc(I.radius, I.sweep[0], I.sweep[1]), 'stroke-width': I.width });
     this.integrityFill = this.add('path', { class: 'integrity-fill', d: arc(I.radius, I.sweep[0], I.sweep[1]), 'stroke-width': I.width, pathLength: 1 });
     const C = D.car;
     const car = this.add('svg', { class: 'car', viewBox: '0 0 26 13', x: C.at[0] - C.size[0] / 2, y: C.at[1] - C.size[1] / 2, width: C.size[0], height: C.size[1] });
-    // A coupe from the side: its body with the wheel arches and windows cut out, and its wheels.
-    car.innerHTML =
-      '<mask id="dial-car-cut"><rect width="26" height="13" fill="#fff"/><circle cx="6.5" cy="10" r="3.2"/><circle cx="19.5" cy="10" r="3.2"/>' +
-      '<path d="M9.3 3.6h3v2.3H7.5zM13.6 3.6h2l2.2 2.3h-4.2z"/></mask>' +
-      '<path mask="url(#dial-car-cut)" d="M1 10V7l3.5-1L8 2.5h8L20 6l4.5 1v3z"/><circle cx="6.5" cy="10" r="2.3"/><circle cx="19.5" cy="10" r="2.3"/>';
+    // A coupe from the side, one solid shape: its body and its wheels.
+    car.innerHTML = '<path d="M1 10V7l3.5-1L8 2.5h8L20 6l4.5 1v3z"/><circle cx="6.5" cy="10" r="2.3"/><circle cx="19.5" cy="10" r="2.3"/>';
 
     const lamp = (name: LampName) => {
       const L = LAMPS[name];

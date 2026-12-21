@@ -5,14 +5,11 @@ import { Speedometer } from './speedometer';
 import type { Car } from './vehicle/car';
 
 /**
- * When the HUD's ink on the scene turns white: a sandstorm's gloom (Sandstorm.tint, the browning
- * and dimming that runs ahead of its wall) at `toLight` or more, and dark again below `toDark`.
- * Measured (06.12.2026) behind the HUD as a wall rolled in: at tint 0.22 the backdrop's luminance
- * was 0.25–0.35, from 0.4 on 0.08–0.2 (sky) and ≈0.19 (ground, behind the dial). Dark ink and white
- * stand out evenly on luminance ≈0.22 (WCAG contrast). No other scene has measured that dark: snow
- * ≈0.75, desert ≈0.5, grass ≈0.29.
+ * The ink on the scene (the dial, the compass) is white, and dark on the snow's white: it turns
+ * dark as the biome's warmth (see Biome.warmth: 0 in the snow) falls under `toDark`, white again
+ * as it rises past `toLight` (apart, so it doesn't flicker at the edge). Feel values.
  */
-const STORM_INK = { toLight: 0.4, toDark: 0.3 };
+const SNOW_INK = { toDark: 0.3, toLight: 0.4 };
 
 /** How long photo mode shows the slow-motion badge after a change (ms). */
 const SLOW_FLASH_MS = 1500;
@@ -65,7 +62,7 @@ export class Hud {
   private hintFrom: THREE.Vector3 | null | undefined;
   private readonly goto = document.getElementById('goto') as HTMLFormElement;
   private readonly root = document.getElementById('hud')!;
-  private lightInk = false;
+  private darkInk = false;
   private devMode = DEV_FROM_URL;
   private photo = false;
   /** Whether the pause card shows (see setPaused). */
@@ -176,12 +173,12 @@ export class Hud {
     if (this.splits.textContent !== splits) this.splits.textContent = splits;
   }
 
-  /** Turns the ink on the scene white in a sandstorm's gloom, dark again as it clears (see STORM_INK). */
-  followStorm(tint: number): void {
-    const light = this.lightInk ? tint >= STORM_INK.toDark : tint >= STORM_INK.toLight;
-    if (light === this.lightInk) return;
-    this.lightInk = light;
-    this.root.classList.toggle('light-ink', light);
+  /** Turns the ink on the scene dark on the snow, white again out of it, by the biome's `warmth` (see SNOW_INK). */
+  followGround(warmth: number): void {
+    const dark = this.darkInk ? warmth < SNOW_INK.toLight : warmth < SNOW_INK.toDark;
+    if (dark === this.darkInk) return;
+    this.darkInk = dark;
+    this.root.classList.toggle('dark-ink', dark);
   }
 
   /** Shows speeds in `unit` (see Settings.speedUnit). */
