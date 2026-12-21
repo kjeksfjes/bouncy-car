@@ -33,7 +33,7 @@
       #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; }
 
       /*
-       * The ink of what stands on the scene with no box of its own (the dial, the toast, the pause's
+       * The ink of what stands on the scene with no box of its own (the dial, the pause's
        * and the board's headings, the compass): dark, and white in a sandstorm's gloom (class
        * light-ink on #hud, see Hud.followStorm), easing over between them. The dial's ink has a
        * halo always; the headings' only while white.
@@ -45,7 +45,7 @@
       @property --scene-halo { syntax: '<color>'; inherits: true; initial-value: rgb(255 255 255 / 0.7); }
       @property --heading-halo { syntax: '<color>'; inherits: true; initial-value: transparent; }
       #hud { position: fixed; inset: 0; pointer-events: none; }
-      #dial, #toast, #compass {
+      #dial, #compass {
         --ink-ease: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s, --scene-halo 1s, --heading-halo 1s;
         transition: var(--ink-ease);
       }
@@ -124,14 +124,15 @@
       }
       #modes > .visible { display: flex; }
       /*
-       * A passing notice, high in the middle: no box, but on the scene in its ink over a rule,
-       * uppercase (its left padding evens out the letter spacing after the last letter).
+       * A passing notice, high in the middle: a one-line glass panel as the hint and the new-car
+       * prompt are, its text uppercase as the mode badges' (its right padding less by the letter
+       * spacing after the last letter, so the text sits in the middle).
        */
       #toast {
-        position: absolute; top: 26%; left: 50%; transform: translate(-50%, 6px); padding: 0 2px 5px calc(2px + 0.06em);
-        border-bottom: 1px solid var(--scene-ink-strong); color: var(--scene-ink); text-shadow: 0 0 3px var(--heading-halo);
-        font: 500 22px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
-        opacity: 0; transition: opacity 0.3s, transform 0.3s, var(--ink-ease);
+        position: absolute; top: 26%; left: 50%; transform: translate(-50%, 6px); padding: 9px calc(16px - 0.06em) 9px 16px; border-radius: var(--radius-line);
+        background: var(--glass); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur); color: var(--ink);
+        font: 500 17px/1 'Barlow Semi Condensed', system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap;
+        opacity: 0; transition: opacity 0.3s, transform 0.3s;
       }
       #toast.visible { opacity: 1; transform: translate(-50%, 0); }
       /* Paused, low in the middle instead, clear of the pause card. */
