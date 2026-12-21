@@ -1,4 +1,13 @@
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
+
+/**
+ * Waits until the game has run `seconds` more of game time. A busy machine (the game open in
+ * another browser too) runs it slower than real time, so the tests wait on it, not on the clock.
+ */
+async function play(page: Page, seconds: number): Promise<void> {
+  const from = await page.evaluate(() => window.__bouncy!.simulated);
+  await page.waitForFunction((until) => window.__bouncy!.simulated >= until, from + seconds);
+}
 
 test('game boots, car settles on its wheels and drives', async ({ page }) => {
   const errors: string[] = [];
@@ -7,7 +16,7 @@ test('game boots, car settles on its wheels and drives', async ({ page }) => {
 
   await page.goto('/');
   await page.waitForFunction(() => window.__bouncy !== undefined);
-  await page.waitForTimeout(2500);
+  await play(page, 2.5);
 
   const settled = await page.evaluate(() => {
     const g = window.__bouncy!;
@@ -21,7 +30,7 @@ test('game boots, car settles on its wheels and drives', async ({ page }) => {
   await page.screenshot({ path: 'test-results/smoke-idle.png' });
 
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(4000);
+  await play(page, 4);
   await page.screenshot({ path: 'test-results/smoke-driving.png' });
   await page.keyboard.up('KeyW');
 
@@ -35,10 +44,10 @@ test('autopilot takes over and drives downhill', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
   await page.waitForFunction(() => window.__bouncy !== undefined);
-  await page.waitForTimeout(1000);
+  await play(page, 1);
   const z0 = await page.evaluate(() => window.__bouncy!.car.body.translation().z);
   await page.keyboard.press('KeyP');
-  await page.waitForTimeout(4000);
+  await play(page, 4);
   const z1 = await page.evaluate(() => window.__bouncy!.car.body.translation().z);
   expect(z0 - z1).toBeGreaterThan(20);
   expect(errors).toEqual([]);

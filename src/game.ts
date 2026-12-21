@@ -360,6 +360,8 @@ export class Game {
   /** Dev: game time for the AI cars' traces (see AiTrace), and Shift+S saves them (see saveAiLog). */
   private readonly traceClock: TraceClock = { t: 0 };
   private accumulator = 0;
+  /** Game time the physics has run (s): what the smoke tests wait on, as a slow machine runs it slower than real time. */
+  simulated = 0;
   private lastTime = 0;
 
   /**
@@ -866,6 +868,7 @@ export class Game {
       this.bendingTrees.afterStep();
       this.debris.afterStep();
       this.accumulator -= PHYSICS_STEP;
+      this.simulated += PHYSICS_STEP;
     }
 
     this.checkPhysicsSanity(cars);
