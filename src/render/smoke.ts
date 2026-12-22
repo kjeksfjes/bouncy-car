@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 import { puffSquare, smokeBody } from './smokeBody';
 
-const POOL_SIZE = 40;
-const LIFETIME = 2.2;
 /**
- * Puffs draw after the falling snow (Snowfall's renderOrder 10), so the flakes behind them don't
- * show on top; the flakes nearer than the nearest puff are drawn again after them (see
- * Snowfall.smokeAt).
+ * Engine steam and smoke: rising, growing, fading puffs, drawn melted together with all other smoke
+ * (see SmokeBody). Feel values.
+ * - Each lives `life` s, `opacity` opaque at most, and starts with `carried` of the car's speed.
+ * - On the move they come closer together than asked for, one per `spacing` m of air passed, or
+ *   they'd be a string of balls; each is thinner then (by the square root of how many more).
+ * - `capacity` puffs a car: the most a second is that many over their life.
  */
-const AFTER_SNOW = 11;
+const SMOKE = { life: 2.2, opacity: 0.55, carried: 0.6, spacing: 0.3, capacity: 240 };
 
 /**
  * The air the puffs drift with (m/s), shared by every car's smoke: a sandstorm's wind as it blows
@@ -17,11 +18,14 @@ const AFTER_SNOW = 11;
 export const smokeWind = new THREE.Vector3();
 
 interface Puff {
-  sprite: THREE.Sprite;
-  material: THREE.SpriteMaterial;
+  position: THREE.Vector3;
   velocity: THREE.Vector3;
+  color: THREE.Color;
   age: number;
+  /** Its size (m) halfway through swelling, and as it's drawn now. */
   size: number;
+  drawn: number;
+  opacity: number;
 }
 
 let softDot: THREE.Texture | null = null;
@@ -51,36 +55,35 @@ export class Smoke {
   private readonly geometry = puffSquare();
   private readonly leaveBody: () => void;
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor() {
     for (const [name, size] of [['center', 3], ['size', 1], ['alpha', 1], ['tint', 3]] as const) {
-      this.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(POOL_SIZE * size), size).setUsage(THREE.DynamicDrawUsage));
+      this.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(SMOKE.capacity * size), size).setUsage(THREE.DynamicDrawUsage));
     }
     this.leaveBody = smokeBody.add(this.geometry, 0, null);
-    for (let i = 0; i < POOL_SIZE; i++) {
-      const material = new THREE.SpriteMaterial({ map: softDotTexture(), transparent: true, depthWrite: false, opacity: 0 });
-      const sprite = new THREE.Sprite(material);
-      sprite.renderOrder = AFTER_SNOW;
-      sprite.visible = false;
-      scene.add(sprite);
-      this.puffs.push({ sprite, material, velocity: new THREE.Vector3(), age: LIFETIME, size: 1 });
+    for (let i = 0; i < SMOKE.capacity; i++) {
+      this.puffs.push({ position: new THREE.Vector3(), velocity: new THREE.Vector3(), color: new THREE.Color(), age: SMOKE.life, size: 1, drawn: 0, opacity: 0 });
     }
   }
 
   /**
-   * Emits `rate` puffs per second at `at` (world space).
-   * @param drift velocity the puffs start with (e.g. a share of the car's)
+   * Emits smoke at `at` (world space), which moves at `velocity`: `rate` puffs per second standing
+   * still, more of them, thinner, on the move (see SMOKE).
    */
-  emit(dt: number, rate: number, at: THREE.Vector3, drift: THREE.Vector3, color: THREE.ColorRepresentation, size: number): void {
-    this.carry += rate * dt;
+  emit(dt: number, rate: number, at: THREE.Vector3, velocity: THREE.Vector3, color: THREE.ColorRepresentation, size: number): void {
+    const S = SMOKE;
+    const often = THREE.MathUtils.clamp(velocity.distanceTo(smokeWind) / S.spacing, rate, S.capacity / S.life);
+    this.carry += often * dt;
     while (this.carry >= 1) {
       this.carry -= 1;
       const p = this.puffs[this.next];
-      this.next = (this.next + 1) % POOL_SIZE;
-      p.age = 0;
-      p.size = size * (0.8 + Math.random() * 0.4);
-      p.sprite.position.copy(at);
-      p.velocity.copy(drift).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.2 + Math.random() * 0.6, (Math.random() - 0.5) * 0.6));
-      p.material.color.set(color);
+      this.next = (this.next + 1) % S.capacity;
+      // Let go of this long ago, back along the way: several in a frame don't come out in a clump.
+      p.age = this.carry / often;
+      p.size = size * (0.7 + Math.random() * 0.6);
+      p.opacity = S.opacity * Math.sqrt(rate / often);
+      p.velocity.set((Math.random() - 0.5) * 0.6, 1.2 + Math.random() * 0.6, (Math.random() - 0.5) * 0.6).addScaledVector(velocity, S.carried);
+      p.position.copy(at).addScaledVector(velocity, -p.age).addScaledVector(p.velocity, p.age);
+      p.color.set(color);
     }
   }
 
@@ -88,20 +91,18 @@ export class Smoke {
     const { center, size, alpha, tint } = this.geometry.attributes;
     let live = 0;
     for (const p of this.puffs) {
-      if (p.age >= LIFETIME) continue;
+      if (p.age >= SMOKE.life) continue;
       p.age += dt;
-      const t = p.age / LIFETIME;
+      if (p.age >= SMOKE.life) continue;
+      const t = p.age / SMOKE.life;
       // The air slows the puff toward its own drift.
       p.velocity.sub(smokeWind).multiplyScalar(1 - 1.5 * dt).add(smokeWind);
-      p.sprite.position.addScaledVector(p.velocity, dt);
-      p.sprite.scale.setScalar(p.size * (0.4 + t * 1.6));
-      p.material.opacity = 0.55 * (1 - t) * Math.min(1, t * 8);
-      p.sprite.visible = p.age < LIFETIME && !smokeBody.on;
-      if (p.age >= LIFETIME) continue;
-      p.sprite.position.toArray(center.array, live * 3);
-      p.material.color.toArray(tint.array, live * 3);
-      size.array[live] = p.sprite.scale.x;
-      alpha.array[live] = p.material.opacity;
+      p.position.addScaledVector(p.velocity, dt);
+      p.drawn = p.size * (0.4 + t * 1.6);
+      p.position.toArray(center.array, live * 3);
+      p.color.toArray(tint.array, live * 3);
+      size.array[live] = p.drawn;
+      alpha.array[live] = p.opacity * (1 - t) * Math.min(1, t * 8);
       live++;
     }
     this.geometry.instanceCount = live;
@@ -112,8 +113,8 @@ export class Smoke {
   nearest(eye: THREE.Vector3): number | null {
     let best: number | null = null;
     for (const p of this.puffs) {
-      if (p.age >= LIFETIME) continue;
-      const d = Math.max(0, p.sprite.position.distanceTo(eye) - p.sprite.scale.x / 2);
+      if (p.age >= SMOKE.life) continue;
+      const d = Math.max(0, p.position.distanceTo(eye) - p.drawn / 2);
       if (best === null || d < best) best = d;
     }
     return best;
@@ -122,9 +123,5 @@ export class Smoke {
   dispose(): void {
     this.leaveBody();
     this.geometry.dispose();
-    for (const p of this.puffs) {
-      this.scene.remove(p.sprite);
-      p.material.dispose();
-    }
   }
 }

@@ -768,10 +768,7 @@ export class Juice implements CarEvents {
       shade: P.light,
       firm: P.firm,
       body: true,
-      // After the engine smoke (Smoke's puffs, renderOrder 11): the plume trails behind the car,
-      // between the chase camera and the smoke, so it should cover it; a smoking car seen from in
-      // front of its plume shows the plume over its smoke instead (one cloud can't be sorted against
-      // single puffs). Before the falling snow's near flakes (12).
+      // Before the falling snow's near flakes (12).
       renderOrder: 11.5,
       wind: this.plumeWind,
       glide: JUICE.dustGlide.plume,

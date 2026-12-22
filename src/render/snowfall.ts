@@ -332,7 +332,7 @@ export class Snowfall {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;
       // After the rest of the transparent things (it's in front of most of them); the cars' smoke
-      // goes after it (see Smoke), and the flakes in front of the smoke after that (see smokeAt).
+      // goes after it (see SmokeBody), and the flakes in front of the smoke after that (see smokeAt).
       mesh.renderOrder = 10;
       scene.add(mesh);
       this.materials.push(material);

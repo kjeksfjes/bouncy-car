@@ -436,7 +436,7 @@ export class Car {
 
     this.panels = new HingedPanels(world, scene, debris, this.body, cfg.damage);
     this.panels.onTear = (piece) => this.events?.clank(this, piece.mesh.position.clone(), 1);
-    this.smoke = new Smoke(scene);
+    this.smoke = new Smoke();
     const bp = cfg.blueprint;
     const ventZ = (bp.hood[0] + bp.hood[1]) / 2;
     this.engineVent = new THREE.Vector3(0, sample(bp.deck, ventZ) + bp.groundY + 0.05, ventZ);
@@ -1793,12 +1793,12 @@ export class Car {
     const d = this.cfg.damage;
     if (this.integrity < d.steamBelow) {
       const at = this.model.root.localToWorld(_pt.copy(this.engineVent));
-      const drift = this.velocity.multiplyScalar(0.6);
+      const velocity = this.velocity;
       if (this.engineAlive) {
         const rate = 6 + ((d.steamBelow - this.integrity) / d.steamBelow) * 18;
-        this.smoke.emit(dt, rate, at, drift, '#eef1f5', 0.7);
+        this.smoke.emit(dt, rate, at, velocity, '#eef1f5', 0.7);
       } else {
-        this.smoke.emit(dt, 16, at, drift, '#3b3b3e', 1.1);
+        this.smoke.emit(dt, 16, at, velocity, '#3b3b3e', 1.1);
       }
     }
     this.smoke.update(dt);
