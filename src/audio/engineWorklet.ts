@@ -16,6 +16,9 @@
  * - Afterfire pops come from the game (a `{ pop: bank, strength }` message; see Afterfire), so
  *   each one goes with its flame out of the tip.
  *
+ * How uneven, hard and lumpy it all is comes from the caller's tune (see PulseTune): in
+ * `processorOptions.tune` at the start, and in a `{ tune }` message to change it while it runs.
+ *
  * Output channel 0 is the exhaust, for the caller's chest/muffler filters; channel 1 the mechanical
  * knock, unfiltered. Loaded from a Blob URL (see loadEngineWorklet), so it's plain JavaScript in a string.
  */
@@ -27,12 +30,6 @@ const PIPE = {
   // Round trip down each pipe and back (s): ~2.7 m of hot exhaust (~450 m/s). Different lengths
   // colour the two banks differently; the resonances sit at odd multiples of 1 / (2 · delay).
   delay: [0.0118, 0.0134],
-  // How much of the pulse the open end sends back up the pipe (inverted), and how fast the
-  // reflection loses its highs (one-pole coefficient: lower is darker).
-  reflect: 0.3,
-  damp: 0.2,
-  // The right bank's tailpipe is a little further from the listener.
-  level: [1, 0.85],
 };
 const PULSE = {
   // The blowdown's length in crank degrees: off throttle, and how much load shortens it.
@@ -41,20 +38,15 @@ const PULSE = {
   // Its decay time (s) is clamped so a stalling or screaming engine stays sane.
   minDecay: 0.0005,
   maxDecay: 0.008,
-  // How fast the pulse kicks up (s): a slower kick is rounder and more like a pure hum.
-  kick: 0.0003,
   // The valve's crack: a short noise tick on top of the hump.
   crack: 0.25,
-  crackLoad: 0.3,
   crackTime: 0.0004,
 };
 const LOPE = {
-  // Surges per second (each lope picks a new rate in this range) and how deep they go.
+  // Surges per second (each lope picks a new rate in this range) and how far they swing the revs.
   rate: [1.5, 2.3],
   rpm: 0.025,
-  strength: 0.5,
-  // In the lull between surges a cylinder fires weak this often, at this strength.
-  weakChance: 0.2,
+  // How strong a weak firing is, in the lull between surges.
   weak: 0.3,
 };
 
@@ -69,12 +61,14 @@ class V8Engine extends AudioWorkletProcessor {
     ];
   }
 
-  constructor() {
+  constructor(options) {
     super();
+    this.tune = options.processorOptions.tune;
     this.alive = true;
     this.port.onmessage = (e) => {
       if (e.data === 'stop') this.alive = false;
-      else if (e.data && e.data.pop !== undefined) {
+      else if (e.data.tune) this.tune = e.data.tune;
+      else if (e.data.pop !== undefined) {
         // Unburnt fuel going off in the hot pipe: a bang down that bank's pipe.
         const bank = e.data.pop;
         this.kick[bank] += 1.6 + 1.8 * e.data.strength;
@@ -99,15 +93,13 @@ class V8Engine extends AudioWorkletProcessor {
     this.lopeRate = LOPE.rate[0];
     this.lopeDepth = 1;
     this.pop = 0;
-    // A little unevenness per cylinder, in strength and timing (share of a firing interval).
-    this.strength = [1.0, 0.9, 0.96, 0.86, 1.04, 0.92, 0.97, 0.88];
-    this.offset = [0, 0.02, -0.015, 0.02, -0.02, 0.01, -0.01, 0.015];
-    this.next = 1 + this.offset[1];
+    this.next = 1 + this.tune.offset[1];
   }
 
   process(_inputs, outputs, parameters) {
     const exhaust = outputs[0][0];
     const mech = outputs[0][1];
+    const tune = this.tune;
     const rpm = parameters.rpm[0];
     const load = parameters.load[0];
     const health = parameters.health[0];
@@ -133,9 +125,9 @@ class V8Engine extends AudioWorkletProcessor {
     const degrees = PULSE.degrees - PULSE.loadShortens * load;
     const decayTime = Math.min(PULSE.maxDecay, Math.max(PULSE.minDecay, degrees / (6 * Math.max(rate, 1)) / 3));
     const decay = Math.exp(-1 / (sampleRate * decayTime));
-    const kick = Math.exp(-1 / (sampleRate * PULSE.kick));
+    const kick = Math.exp(-1 / (sampleRate * tune.kick));
     const crackDecay = Math.exp(-1 / (sampleRate * PULSE.crackTime));
-    const crackLevel = PULSE.crack + PULSE.crackLoad * load;
+    const crackLevel = PULSE.crack + tune.crackLoad * load;
     const knockDecay = Math.exp(-1 / (sampleRate * 0.0006));
     // Off-throttle pulses are clean thumps; under load they get noisy.
     const noisy = 0.1 + 0.35 * load;
@@ -146,10 +138,10 @@ class V8Engine extends AudioWorkletProcessor {
       if (this.phase >= this.next) {
         this.phase -= this.next;
         this.cylinder = (this.cylinder + 1) % 8;
-        this.next = 1 + this.offset[(this.cylinder + 1) % 8];
-        let amp = this.strength[this.cylinder] * (0.55 + 0.45 * load) * (1 + (Math.random() - 0.5) * 0.3 * idle);
-        amp *= 1 + lumpy * LOPE.strength * this.lopeDepth * (surge - 0.4);
-        if (surge < 0.2 && Math.random() < LOPE.weakChance * lumpy) amp *= LOPE.weak;
+        this.next = 1 + tune.offset[(this.cylinder + 1) % 8];
+        let amp = tune.strength[this.cylinder] * (0.55 + 0.45 * load) * (1 + (Math.random() - 0.5) * 0.3 * idle);
+        amp *= 1 + lumpy * tune.lope * this.lopeDepth * (surge - 0.4);
+        if (surge < 0.2 && Math.random() < tune.weakChance * lumpy) amp *= LOPE.weak;
         if (Math.random() < misfire) {
           amp = 0;
           // Unburnt fuel sometimes goes off in the hot exhaust a moment later: a backfire.
@@ -180,10 +172,10 @@ class V8Engine extends AudioWorkletProcessor {
         const line = this.pipe[b];
         const length = this.pipeLength[b];
         const back = line[(this.write + line.length - length) % line.length];
-        this.reflection[b] += (back - this.reflection[b]) * PIPE.damp;
-        const y = pulse - PIPE.reflect * this.reflection[b];
+        this.reflection[b] += (back - this.reflection[b]) * tune.damp;
+        const y = pulse - tune.reflect * this.reflection[b];
         line[this.write % line.length] = y;
-        out += y * PIPE.level[b];
+        out += y * tune.banks[b];
       }
       this.write++;
       this.knockEnv *= knockDecay;

@@ -4,6 +4,7 @@ import { fitBeamGround, HEAD_BEAM_SHAPE, headBeamStrength } from './vehicle/head
 import { lightGround } from './render/headlightGround';
 import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './constants';
 import { GameAudio } from './audio/audio';
+import { ENGINE_TUNES, ENGINE_TUNE_NAMES, type EngineTuneName } from './audio/engineTunes';
 import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
 import { Input } from './input';
@@ -726,6 +727,17 @@ export class Game {
       const enginesOff = this.audio.toggleEngines();
       this.keepDev({ enginesOff });
       this.hud.toast(enginesOff ? 'ENGINES OFF' : 'ENGINES ON');
+    }
+    // Dev: the next engine sound (5) or the one before (Shift+5, which also presses 5, so it goes first).
+    if (this.devMode) {
+      const back = this.input.consume('shift:Digit5');
+      if (this.input.consume('Digit5') || back) {
+        const at = ENGINE_TUNE_NAMES.indexOf(this.devKept.engineTune) + (back ? -1 : 1);
+        const engineTune = ENGINE_TUNE_NAMES[(at + ENGINE_TUNE_NAMES.length) % ENGINE_TUNE_NAMES.length];
+        this.audio.setTune(engineTune);
+        this.keepDev({ engineTune });
+        this.hud.toast(`ENGINE: ${ENGINE_TUNES[engineTune].label}`);
+      }
     }
     // Photo mode: 1, 2 and 3 set what the camera keeps to (see PhotoLock).
     const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : null;
@@ -1691,6 +1703,7 @@ export class Game {
     this.terrain.inspect = null;
     this.hud.setInspect(null);
     this.audio.setEnginesOff(false);
+    this.audio.setTune(DEV_DEFAULTS.engineTune);
     this.audio.setEagerHonks(false);
     if (this.devKept.colliders) this.colliderView.toggle();
     this.keepDev(DEV_DEFAULTS);
@@ -1705,14 +1718,15 @@ export class Game {
 
   /** Dev: lights up the dev card's rows for what's on now. */
   private markDevCard(): void {
-    const { enginesOff, eagerHonks, colliders, grid } = this.devKept;
-    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+    const { enginesOff, engineTune, eagerHonks, colliders, grid } = this.devKept;
+    this.hud.setDevActive({ enginesOff, engineTune: engineTune !== DEV_DEFAULTS.engineTune, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
   }
 
   /** Dev: the settings as they were left last time (see DEV_STORE). */
   private restoreDev(): void {
     const kept = this.devKept;
     this.audio.setEnginesOff(kept.enginesOff);
+    this.audio.setTune(kept.engineTune);
     this.audio.setEagerHonks(kept.eagerHonks);
     if (kept.colliders) this.colliderView.toggle();
     this.inspectMode = kept.inspect;
@@ -2023,19 +2037,20 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 }
 
 /**
- * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
- * honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
+ * Dev mode's settings that stay on until switched off: silenced engines (E), the engine sound
+ * (5), AI cars that always honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
  * cars lined up beside you (Shift+N). Kept in the browser under DEV_STORE, so a reload in dev mode
  * comes back with them; leaving dev mode clears them.
  */
 interface DevSettings {
   enginesOff: boolean;
+  engineTune: EngineTuneName;
   eagerHonks: boolean;
   colliders: boolean;
   inspect: InspectMode | null;
   grid: boolean;
 }
-const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false };
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, engineTune: 'stock', eagerHonks: false, colliders: false, inspect: null, grid: false };
 
 /** What a lined-up car does while it waits for the player's throttle. */
 const HOLD_STILL: CarInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, holdStill: true };
@@ -2049,7 +2064,8 @@ function storedDev(): DevSettings {
   return {
     ...DEV_DEFAULTS,
     ...parsed,
-    // A view kept by name may be gone from a later build.
+    // A sound or view kept by name may be gone from a later build.
+    engineTune: ENGINE_TUNE_NAMES.find((name) => name === parsed.engineTune) ?? DEV_DEFAULTS.engineTune,
     inspect: INSPECT_MODES.find((mode) => mode === parsed.inspect) ?? null,
   };
 }
