@@ -1110,7 +1110,6 @@ class AudioEngine {
   }
 
   glass(_car: Car, at: THREE.Vector3, shattered: boolean): void {
-    // Toughened glass: a pop and a rush of small cubes, not a house window's ringing shards.
     glassBreak(this.ctx, this.oneShotOut(at, MIX.glass), shattered, this.pitch);
   }
 
