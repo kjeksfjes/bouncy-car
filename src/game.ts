@@ -807,19 +807,31 @@ export class Game {
         this.hud.toast(wipe ? 'Dust wiped off' : 'Car covered in dust');
       }
     }
-    // Dev: switch the desert's descents (O: steep, gentle, mixed, round again). The ground's shape can't change under built chunks and
-    // their colliders, so it reloads with the other style (kept for the next visit), the address as
-    // it is: it starts over where it started.
+    // Dev: switch the desert's descents (O: steep, gentle, mixed, round again), in the desert only:
+    // elsewhere it'd start the game over for a change not to be seen. The ground's shape can't change
+    // under built chunks and their colliders, so it reloads with the other style (kept for the next
+    // visit), from where the car is, and says which it switched to (see DESCENT_SWITCHED).
     if (this.devMode && this.input.consume('KeyO')) {
-      const next = DESCENT_CHOICES[(DESCENT_CHOICES.indexOf(storedDescentStyle()) + 1) % DESCENT_CHOICES.length];
-      let kept = true;
-      try {
-        localStorage.setItem(DESCENT_STORE, next);
-      } catch {
-        kept = false;
+      const { x, z } = this.car.position;
+      if (this.field.biome.treesLeft(z) > 0) this.hud.toast('DESERT DESCENTS: SWITCH THEM IN THE DESERT');
+      else {
+        const next = DESCENT_CHOICES[(DESCENT_CHOICES.indexOf(storedDescentStyle()) + 1) % DESCENT_CHOICES.length];
+        let kept = true;
+        try {
+          localStorage.setItem(DESCENT_STORE, next);
+          sessionStorage.setItem(DESCENT_SWITCHED, next);
+        } catch {
+          kept = false;
+        }
+        if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
+        else {
+          setAddress((params) => {
+            params.set('start', String(Math.round(-z)));
+            params.set('x', String(Math.round(x)));
+          });
+          location.reload();
+        }
       }
-      if (!kept) this.hud.toast('Could not keep the descents choice in this browser');
-      else location.reload();
     }
     // Dev: splash the camera's lens with everything that sticks to it (4), or clean it (Shift+4).
     if (this.devMode && this.input.consume('shift:Digit4')) {
@@ -1080,6 +1092,7 @@ export class Game {
       const lenses = [...Object.values(this.car.model.smashedLens), ...this.car.model.lights.flatMap((l) => (l.smashed ? [l.smashed] : []))];
       this.stage.warmUp([...crashWarmUpObjects(), ...smashedLensWarmUp(lenses, this.car.model.lampGlows[0].lens)]);
       this.warmedUp = true;
+      this.announceDescents();
     }
     this.sight.update(dt, this.stage.camera, this.car.model.root, !this.photoMode && !this.mapView);
     this.stage.expose(dt, this.groundHeight);
@@ -1136,6 +1149,18 @@ export class Game {
       console.error('Saving the AI log failed', error);
       this.hud.toast('Could not save the AI log: only the dev server (npm run dev) can');
     }
+  }
+
+  /** Dev: after O reloaded the game with other descents (see DESCENT_SWITCHED), says which. */
+  private announceDescents(): void {
+    let switched: string | null = null;
+    try {
+      switched = sessionStorage.getItem(DESCENT_SWITCHED);
+      sessionStorage.removeItem(DESCENT_SWITCHED);
+    } catch {
+      return;
+    }
+    if (switched) this.hud.toast(`DESERT DESCENTS: ${switched.toUpperCase()}`);
   }
 
   private describeWhere(): string {
@@ -2021,6 +2046,12 @@ function storedDev(): DevSettings {
 
 /** Where the choice of the desert's descents is kept in the browser (see DESCENT_STYLES). */
 const DESCENT_STORE = 'bouncy.descents';
+
+/**
+ * Set as O reloads the game with other descents, for the game it reloads into to say which (see
+ * announceDescents); only for this tab, and gone once said.
+ */
+const DESCENT_SWITCHED = 'bouncy.descents.switched';
 
 /** The desert's descents chosen last time: the default unless another was picked (or nothing is kept). */
 function storedDescentStyle(): DescentStyle {
