@@ -848,6 +848,11 @@ export class Game {
       this.lensDirt.clear();
     }
     if (this.devMode && this.input.consume('Digit4')) this.lensDirt.splash();
+    // Dev: open or close a coolant leak (7) or an oil leak (8) on the car.
+    if (this.devMode) {
+      if (this.input.consume('Digit7')) this.hud.toast(this.car.toggleLeak('coolant') ? 'Coolant leak: on' : 'Coolant leak: off');
+      if (this.input.consume('Digit8')) this.hud.toast(this.car.toggleLeak('oil') ? 'Oil leak: on' : 'Oil leak: off');
+    }
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
       const colliders = this.colliderView.toggle();

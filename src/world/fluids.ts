@@ -11,7 +11,10 @@ import type { TerrainField } from './terrainField';
  * quads. How one looks follows what it lies on (see Fluids.drip) and how long it has lain:
  * - it splats out to its size (`spread`, 1/s), droplets round it, thrown on ahead at speed;
  * - it's wet and shiny at first and soaks in or dries, matt, over `wet` s on each ground (snow, sand,
- *   rock, and grass or dirt); wet oil carries a faint rainbow sheen (`sheen`) where it's thin;
+ *   rock, and grass or dirt);
+ * - wet oil shimmers in rainbow colours, `sheen` as bright as the light on it (more on grass and
+ *   dirt, whose own colour drowns it): rings of them where
+ *   its film thins toward the edge, broken into swirls, sliding as the eye moves and stronger seen low;
  * - on snow, coolant melts in: `melt` wider, spreading over `meltTime` s, its edge soft;
  * - sand drinks it, leaving a dark, matt patch (`soaked` colours, once it's in);
  * - on rock, dripping slowly, it runs downhill, `run` times as long as wide on a 45° slope;
@@ -24,7 +27,7 @@ const FLUIDS = {
   fadeTime: 25,
   spread: 6,
   wet: { snow: 25, sand: 3, rock: 70, soil: 9 },
-  sheen: 0.7,
+  sheen: { soil: 0.28, other: 0.13 },
   melt: 1.45,
   meltTime: 5,
   run: 3,
@@ -283,12 +286,20 @@ diffuseColor.a *= mix(1.0, ${f(GRIME.opacity)} * mix(${f(GRIME.edge)}, 1.0, thic
     s,
     '#include <opaque_fragment>',
     `{
-  // Oil's thin film colours what it mirrors.
-  float layer = 1.4 * stainNoise(vec2(spot.x, spot.y * vStain.w) * 1.8 + vStain.x * 53.0) + 1.6 * dot(normal, normalize(vViewPosition));
+  // Oil's thin film: each thickness mirrors one colour strongest, a longer way through it seen from low.
+  vec2 swirl = vec2(spot.x, spot.y * vStain.w) * 1.3 + vStain.x * 53.0;
+  swirl += 0.9 * vec2(stainNoise(swirl * 1.7), stainNoise(swirl * 1.7 + 19.0));
+  float swirls = stainNoise(swirl * 1.6);
+  float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+  float layer = 2.2 * inside + 1.3 * swirls + 0.9 * facing;
   vec3 rainbow = 0.5 + 0.5 * cos(6.2832 * (layer + vec3(0.0, 0.33, 0.67)));
-  vec3 mirrored = min(reflectedLight.directSpecular + reflectedLight.indirectSpecular, vec3(1.0));
-  float thin = 1.0 - smoothstep(0.1, 0.45, inside);
-  outgoingLight += (1.0 - coolant) * wet * thin * mirrored * rainbow * ${f(F.sheen)};
+  // A film at the edge, in patches farther in; the middle is too thick for it.
+  float oily = smoothstep(0.0, 0.12, inside) * (1.0 - smoothstep(0.25, 0.75, inside + 0.5 * (swirls - 0.5)));
+  oily *= mix(0.25, 1.0, smoothstep(0.3, 0.65, stainNoise(swirl * 0.8 + 7.0)));
+  // As bright as the light falling on it (what the stain sends back, over its own colour).
+  vec3 lum = vec3(0.2126, 0.7152, 0.0722);
+  float lit = dot(reflectedLight.directDiffuse + reflectedLight.indirectDiffuse, lum) / max(dot(diffuseColor.rgb, lum), 0.001);
+  outgoingLight += (1.0 - coolant) * wet * oily * min(lit, 1.5) * mix(1.0, 0.45, facing) * rainbow * mix(${f(F.sheen.other)}, ${f(F.sheen.soil)}, bareSoil);
 }
 #include <opaque_fragment>`,
   );

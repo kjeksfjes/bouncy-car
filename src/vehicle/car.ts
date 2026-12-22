@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
 import type { Debris } from '../world/debris';
 import { SNOW_KINDS, type GroundMix } from '../world/biome';
-import type { FluidStain } from '../world/fluids';
+import type { FluidKind, FluidStain } from '../world/fluids';
 import type { TerrainField } from '../world/terrainField';
 import type { CarConfig } from './carConfig';
 import { buildCarModel, GLASS_OPACITY, GLASS_TINT, type CarModel, type CarPiece, type WheelVisual } from './carModel';
@@ -345,6 +345,8 @@ export class Car {
    * sump, the first time it drips, so a leak keeps dripping from the same spot.
    */
   private readonly leakSpot: { coolant?: THREE.Vector3; oil?: THREE.Vector3 } = {};
+  /** Dev: leaks opened by hand, running at full rate whatever the damage (see toggleLeak). */
+  private readonly opened = { coolant: false, oil: false };
   /** The oil puddle growing under a dead, stopped car, and the time (s) to the next drop into it. */
   private puddle: FluidStain | null = null;
   private puddleDrip = 0;
@@ -1841,6 +1843,16 @@ export class Car {
     this.smoke.update(dt);
   }
 
+  /** Dev: opens a leak at full rate, its tank filled up, or closes it again (the car's own damage may still leak); returns whether it's open. */
+  toggleLeak(kind: FluidKind): boolean {
+    this.opened[kind] = !this.opened[kind];
+    if (this.opened[kind]) {
+      if (kind === 'coolant') this.coolantLeft = this.cfg.damage.coolantCapacity;
+      else this.oilLeft = this.cfg.damage.oilCapacity;
+    }
+    return this.opened[kind];
+  }
+
   /**
    * Coolant (green, from the radiator) and oil (dark, from the sump) leak independently, each
    * from its own damage, as trails of drops spaced by distance until its tank runs dry. A dead
@@ -1851,8 +1863,8 @@ export class Car {
     const d = this.cfg.damage;
     // Each measure runs 0..1; the first leakTolerance of it is shrugged off.
     const leaking = (x: number) => THREE.MathUtils.clamp((x - d.leakTolerance) / (1 - d.leakTolerance), 0, 1);
-    const coolant = leaking(Math.max(this.radiatorDamage / d.radiatorHp, this.crush.depth('front') / d.coolantCrushFull));
-    const oil = Math.max(leaking(this.sumpDamage / d.sumpHp), (d.oilWreckBelow - this.integrity) / d.oilWreckBelow);
+    const coolant = this.opened.coolant ? 1 : leaking(Math.max(this.radiatorDamage / d.radiatorHp, this.crush.depth('front') / d.coolantCrushFull));
+    const oil = this.opened.oil ? 1 : Math.max(leaking(this.sumpDamage / d.sumpHp), (d.oilWreckBelow - this.integrity) / d.oilWreckBelow);
     if (coolant <= 0 && oil <= 0) return;
     const velocity = this.velocity.setY(0);
     const speed = velocity.length();
