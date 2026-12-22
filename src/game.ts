@@ -78,16 +78,16 @@ const SLOW_SPEEDS = [1 / 2, 1 / 4, 1 / 8, 1 / 16];
  * the car as a whole must change speed by `jolt` m/s or more in it (see jolt): a crash, not a
  * glancing knock. How slow time runs then (× normal) for `hold` s of real time, before
  * it speeds back up over `ramp` s and cuts back; and how long after one before another can start
- * (s), so a car still tumbling doesn't set it off again. While the car is still tumbling (turning
+ * (s), so it stays rare, and a car still tumbling doesn't set it off again. While the car is still tumbling (turning
  * over at `tumble` rad/s or more, about a level axis) it stays on, till `afterTumble` s after, and
  * past `hold` time eases up over `ease` s to `tumbleScale`; never longer than `longest` s in all.
  * Feel values.
  */
-const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 8, timeScale: 0.2, hold: 2.2, ramp: 0.8, rest: 2, tumble: 1.5, afterTumble: 0.5, tumbleScale: 0.5, ease: 1, longest: 15 };
+const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, timeScale: 0.2, hold: 2.2, ramp: 0.8, rest: 12, tumble: 1.5, afterTumble: 0.5, tumbleScale: 0.5, ease: 1, longest: 15 };
 /**
  * Seeing a crash coming (see foreseeCrash): how far ahead it looks (s of game time), and how fast
- * the car must close on what it's about to hit (m/s: from about the Δv a head-on hit at that speed
- * gives, the car's toughness 4.5 plus CRASH_CAM.severity). Its way is checked every `step` m,
+ * the car must close on what it's about to hit (m/s: well over CRASH_CAM.jolt, as the
+ * car seldom loses all its speed in a hit). Its way is checked every `step` m,
  * `halfWidth` m either side of its middle (it measures about 2.05 m across: narrower, so it's a
  * hit squarely enough to be sure of, not a close pass), for trees and boulders standing
  * `rockHeight` m or more above the ground (see crashObstacle), from its nose (`nose` m
@@ -106,10 +106,11 @@ const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 8, timeS
  * middle, lying on its roof) at `speed` m/s down or faster, and only once it's tilted already (its
  * up no more than `tilted` up, ≈ 45°: less, and the air's levelling, see Car, mostly rights it in
  * time). It comes only as a hit on the ground lying wrong, not one on its wheels. As it comes: a hit on the ground
- * `severity` hard (m/s over the car's toughness, see CRASH_CAM) lying that way. Feel values.
+ * `severity` hard (m/s over the car's toughness, see CRASH_CAM) lying that way, changing the car's
+ * speed by `jolt` m/s or more (a car just rolling over isn't one). Feel values.
  */
-const CRASH_LANDING = { upright: 0.4, tilted: 0.7, air: 1.5, step: 0.02, touch: 1, speed: 6, severity: 3 };
-const CRASH_AHEAD = { within: 0.35, speed: 14, step: 0.75, halfWidth: 0.6, rockHeight: 0.6, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
+const CRASH_LANDING = { upright: 0.4, tilted: 0.7, air: 1.5, step: 0.02, touch: 1, speed: 10, severity: 5, jolt: 8 };
+const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 0.6, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
 const SLOW_LABELS = ['½×', '¼×', '⅛×', '1/16×'];
 /** How quickly slow motion eases in and out (1/s): about 0.3 s. */
 const SLOW_RAMP = 10;
@@ -1358,7 +1359,7 @@ export class Game {
     this.hitHard = Math.max(this.hitHard, severity);
     this.hitJolt = Math.max(this.hitJolt, this.jolt());
     // On the ground: a hard hit, or a lesser one coming down on its roof, a side or its nose.
-    const wrong = surface === 'ground' && severity >= CRASH_LANDING.severity && this.upOffGround(car) < CRASH_LANDING.upright;
+    const wrong = surface === 'ground' && severity >= CRASH_LANDING.severity && this.hitJolt >= CRASH_LANDING.jolt && this.upOffGround(car) < CRASH_LANDING.upright;
     const hard = wrong || (severity >= (surface === 'ground' ? CRASH_CAM.groundSeverity : CRASH_CAM.severity) && this.hitJolt >= CRASH_CAM.jolt);
     // A foreseen crash comes as a hit on what it saw coming: not a bump on the ground on the way, nor
     // a landing on its wheels after all, unless a hard one.
