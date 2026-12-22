@@ -9,6 +9,14 @@ async function play(page: Page, seconds: number): Promise<void> {
   await page.waitForFunction((until) => window.__bouncy!.simulated >= until, from + seconds);
 }
 
+// The game reads any game controller on the machine (see Pad): one in use in another window would
+// brake, steer and pause the test's car too. The tests drive from the keyboard alone.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.getGamepads = () => [];
+  });
+});
+
 test('game boots, car settles on its wheels and drives', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
