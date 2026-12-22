@@ -1,6 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CAR_BODY } from '../world/collisionGroups';
-import { hullRoles } from '../world/hullHooks';
+import { hullRoles, terrainMeshes } from '../world/hullHooks';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
 import type { Debris } from '../world/debris';
@@ -178,6 +178,10 @@ interface PendingImpact {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+const DOWN = new THREE.Vector3(0, -1, 0);
+const _roofNormal = new THREE.Vector3();
+const _roofSlide = new THREE.Vector3();
+const onTerrain = (collider: RAPIER.Collider) => terrainMeshes.has(collider.handle);
 /**
  * The dev blast (Car.blast): an impulse worth `kick` m/s of the car's mass (± `vary`), up and slanting
  * `slant` away from the blast, at a point `side` m out to the car's left or right and `low` m under
@@ -242,6 +246,21 @@ const _axis = new THREE.Vector3();
 const _grindCentre = new THREE.Vector3();
 /** World-space move of the car by its crush (see advanceIntoCrush). */
 const _shift = new THREE.Vector3();
+
+/**
+ * Sliding upside down, the car rides on a short cushion between its top corners (the cabin's and the
+ * deck's) and the terrain, as it rides on its suspension the right way up: the body's hard boxes
+ * alone would be knocked up by every edge between the ground's faces, and hop from one to the next.
+ * Each corner's spring starts `reach` m off the ground; four of them carry the car `sag` m into
+ * that, damped by `damping` (1 = no bounce). A corner closing faster than `maxClosing` m/s is
+ * damped no harder than at that, so a real landing still goes through to the hard roof and dents it.
+ * `friction` as the boxes have against the ground (the mean of 0.2 and the terrain's 0.6). In play
+ * from `tilt` (−1..1, how far its up points down: none .. full) and `speed` (m/s: none .. full), so
+ * it lies on the ground itself once it stops. Feel values.
+ */
+const ROOF_RIDE = { reach: 0.16, sag: 0.09, damping: 0.8, maxClosing: 2.5, friction: 0.4, tilt: [0.2, 0.6], speed: [0.5, 3] } as const;
+/** Its rays start this far above a corner (m), inside the car, so a corner pressed into the ground still finds it. */
+const ROOF_RIDE_RAY = 0.5;
 
 /** How far the belly must be drawn down in sand or snow to plough it (m, see Car.ploughBelly). Feel value. */
 const BELLY_IN = 0.03;
@@ -455,6 +474,9 @@ export class Car {
       collider.setActiveHooks(RAPIER.ActiveHooks.FILTER_CONTACT_PAIRS);
       hullRoles.set(collider.handle, role);
     }
+    this.roofRide = [this.cabinCollider, this.groundCollider].map((collider) => ({
+      collider, points: Array.from({ length: 4 }, () => new THREE.Vector3()), count: 0, normal: new THREE.Vector3(),
+    }));
     // The ground box never sinks.
     this.hullOffsets.delete(this.groundCollider.handle);
     for (const handle of this.colliders.keys()) {
@@ -809,10 +831,77 @@ export class Car {
     this.bellyIn = grounded > 0 ? this.sink - clearance / grounded : 0;
     this.placeHull();
 
+    this.rideOnRoof(dt);
+
     // --- Aerodynamic drag ∝ v².
     _imp.copy(_lin).multiplyScalar(-_lin.length() * cfg.aeroDrag * dt);
     this.body.applyImpulse(_imp, true);
     this.panels.step(dt);
+  }
+
+  /** Cushions the car's top corners off the terrain while it slides upside down (see ROOF_RIDE). */
+  private rideOnRoof(dt: number): void {
+    const R = ROOF_RIDE;
+    for (const ride of this.roofRide) ride.count = 0;
+    const share = THREE.MathUtils.smoothstep(-_up.y, R.tilt[0], R.tilt[1]) * THREE.MathUtils.smoothstep(_lin.length(), R.speed[0], R.speed[1]);
+    if (share <= 0) return;
+    const quarter = this.cfg.mass / 4;
+    const stiffness = (quarter * GRAVITY) / R.sag;
+    const damping = 2 * R.damping * quarter * Math.sqrt(GRAVITY / R.sag);
+    for (const ride of this.roofRide) {
+      const half = (ride.collider.shape as RAPIER.Cuboid).halfExtents;
+      const offset = this.colliderOffsets.get(ride.collider.handle)!;
+      ride.normal.set(0, 0, 0);
+      for (let i = 0; i < 4; i++) {
+        _corner.set(i % 2 ? half.x : -half.x, half.y, i < 2 ? half.z : -half.z).add(offset).applyQuaternion(_q).add(_p);
+        _origin.copy(_corner);
+        _origin.y += ROOF_RIDE_RAY;
+        const hit = this.world.castRayAndGetNormal(
+          new RAPIER.Ray(_origin, DOWN), ROOF_RIDE_RAY + R.reach * 2, true, undefined, undefined, undefined, this.body, onTerrain,
+        );
+        if (!hit) continue;
+        const n = _roofNormal.set(hit.normal.x, hit.normal.y, hit.normal.z);
+        const gap = hit.timeOfImpact - ROOF_RIDE_RAY;
+        const pressed = Math.min(R.reach, R.reach - gap * n.y);
+        if (pressed <= 0) continue;
+        // The corner's own velocity: along the normal, and what's left along the ground.
+        _roofSlide.copy(_corner).sub(_com);
+        _roofSlide.crossVectors(_ang, _roofSlide).add(_lin);
+        const closing = -_roofSlide.dot(n);
+        _roofSlide.addScaledVector(n, closing);
+        const push = Math.max(0, stiffness * pressed + damping * Math.min(closing, R.maxClosing)) * share * dt;
+        const sliding = _roofSlide.length();
+        _imp.copy(n).multiplyScalar(push);
+        // Never past stopping the slide.
+        if (sliding > 1e-3) _imp.addScaledVector(_roofSlide, -Math.min(R.friction * push, (quarter * sliding) / 2) / sliding);
+        this.body.applyImpulseAtPoint(_imp, _corner, true);
+        ride.normal.sub(n);
+        // Where it presses: on the ground under the corner.
+        ride.points[ride.count++].copy(_corner).setY(_corner.y - gap);
+      }
+    }
+  }
+
+  /** The boxes with corners in ROOF_RIDE, and which of those pressed on the ground this step (world space; the summed normal points out of the car). */
+  private readonly roofRide: { collider: RAPIER.Collider; points: THREE.Vector3[]; count: number; normal: THREE.Vector3 }[];
+
+  /**
+   * The cushion under an upside-down car (see ROOF_RIDE) counts as the body touching the ground,
+   * where no contact of the same box already does: it scrapes, scratches and leaves marks.
+   * @returns how fast it slides there (m/s), or null if it isn't pressing
+   */
+  private touchByRoofRide(ride: Car['roofRide'][number]): number | null {
+    const touch = this.groundTouchOf.get(ride.collider.handle)!;
+    if (ride.count === 0 || touch.count > 0) return null;
+    this.bodyTouching = true;
+    _qInv.copy(this.currQuat).invert();
+    for (let i = 0; i < ride.count; i++) {
+      touch.points[i].copy(ride.points[i]);
+      _grindContacts[i].copy(ride.points[i]).sub(this.currPos).applyQuaternion(_qInv);
+    }
+    touch.count = ride.count;
+    _grindNormal.copy(ride.normal).normalize().applyQuaternion(_qInv);
+    return this.scratchPaint(_grindContacts, ride.count, _grindNormal);
   }
 
   /**
@@ -938,6 +1027,14 @@ export class Car {
         this.scrapePoint.copy(this.localToWorld(_grindCentre));
         this.scrapeSurface = surfaceOf(other);
       });
+    }
+    for (const ride of this.roofRide) {
+      const speed = this.touchByRoofRide(ride);
+      if (speed === null || (scrapeFound && speed <= this.scrapeSpeed)) continue;
+      scrapeFound = true;
+      this.scrapeSpeed = speed;
+      this.scrapePoint.copy(this.localToWorld(_grindCentre));
+      this.scrapeSurface = 'ground';
     }
     if (scrapeFound && this.scrapeSurface === 'ground') {
       const at = this.scrapePoint;
@@ -1067,9 +1164,10 @@ export class Car {
    * step, along the slide. Leaves the contacts' middle in `_grindCentre`.
    * @param contacts the touching points (the first `count`), car-local
    * @param normal contact normal pointing out of the car (car-local)
+   * @param other what it slides along; the terrain if not given
    * @returns how fast the body slides there (m/s), scratched or not
    */
-  private scratchPaint(contacts: readonly THREE.Vector3[], count: number, normal: THREE.Vector3, other: RAPIER.Collider): number {
+  private scratchPaint(contacts: readonly THREE.Vector3[], count: number, normal: THREE.Vector3, other?: RAPIER.Collider): number {
     const d = this.cfg.damage;
     const local = _grindCentre.set(0, 0, 0);
     for (let c = 0; c < count; c++) local.add(contacts[c]);
@@ -1077,7 +1175,7 @@ export class Car {
     const slide = this.slideAt(local, normal, other);
     const speed = slide.length();
     if (speed < d.scratchFrom) return speed;
-    const surface = surfaceOf(other);
+    const surface = other ? surfaceOf(other) : 'ground';
     if (surface === 'ground') {
       const at = this.localToWorld(local);
       if (!this.debris.field.isHard(at.x, at.z)) return speed;
