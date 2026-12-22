@@ -13,8 +13,8 @@ import { isYoung, type Tree, type TreeLayout } from './trees';
 import { squeezeUnderCars, squeezingDepthMaterial } from './treeSway';
 
 /**
- * Small-scale detail: boulders (solid; the AI steers around them like trees), shrubs and grass
- * clumps (looks only). Placed by the ground's environment, sparse. Feel values.
+ * Small-scale detail: boulders (solid; the AI steers around them like trees) and shrubs
+ * (looks only). Placed by the ground's environment, sparse. Feel values.
  */
 export const ROCKS = {
   /** Candidate cell (m): at most one boulder per cell. */
@@ -89,22 +89,6 @@ const SHRUBS = {
   tint: { hue: 0.035, saturation: 0.08, lightness: 0.05 },
   /** Share of clumps drawn in the dark colour all over (the rest only on their undersides). */
   darkClumps: 0.3,
-};
-
-const GRASS = {
-  /** Candidate cell (m). */
-  cell: 3,
-  /** Chance per cell where it's moist (moisture from `moistFrom` to `moistTo`) and green. */
-  chance: 0.4,
-  moistFrom: 0.5,
-  moistTo: 0.8,
-  /** Clumps gather in patches: chance × 0..1 by noise at `patchScale` m past `patchFrom`. */
-  patchScale: 22,
-  patchFrom: -0.1,
-  minScale: 0.7,
-  maxScale: 1.4,
-  /** Through the steppe the tussocks stand as thick as the grass up to this share of the way to the desert, then thin out. */
-  thinFrom: 0.4,
 };
 
 /** Rock shape variants (and their snowy twins). */
@@ -390,36 +374,6 @@ const SHRUB_DARK = new THREE.Color('#3c6029');
 /** The steppe's shrubs, dried out: olive-brown. */
 const SHRUB_STEPPE = new THREE.Color('#857640');
 const SHRUB_STEPPE_DARK = new THREE.Color('#665a30');
-/** A dry tussock's roots: dark straw. */
-const TUSSOCK_ROOT = new THREE.Color('#7a6a3a');
-
-/** A grass clump: a ring of thin blades leaning outward, dark at the root (`root`: a dark green), `tip` at the top. ≈0.6 m tall. */
-function buildGrass(tip: THREE.Color, root: THREE.Color = new THREE.Color(GROUND.grassLush).multiplyScalar(0.75)): THREE.BufferGeometry {
-  const blades = 7;
-  const random = mulberry32(331);
-  const positions: number[] = [];
-  const colours: number[] = [];
-  for (let b = 0; b < blades; b++) {
-    const a = (b / blades) * Math.PI * 2 + random() * 0.5;
-    const lean = 0.15 + random() * 0.25;
-    const h = 0.45 + random() * 0.3;
-    const w = 0.06;
-    const ox = Math.cos(a) * 0.08;
-    const oz = Math.sin(a) * 0.08;
-    // Base edge across the blade's direction, tip leaning outward.
-    const px = -Math.sin(a) * w;
-    const pz = Math.cos(a) * w;
-    positions.push(ox - px, 0, oz - pz, ox + px, 0, oz + pz, ox + Math.cos(a) * lean, h, oz + Math.sin(a) * lean);
-    colours.push(root.r, root.g, root.b, root.r, root.g, root.b, tip.r, tip.g, tip.b);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
-  g.computeVertexNormals();
-  return g;
-}
-
-type DetailKind = 'grass' | 'grassDry' | 'grassSteppe';
 
 /** A rock shape: its geometry (and snowy twin), and its hull points (unit size). */
 export interface RockShape {
@@ -446,27 +400,19 @@ export interface BeddedRock {
 
 const HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0);
 
-/** Builds each chunk's boulders (with colliders), shrubs and grass clumps. */
+/** Builds each chunk's boulders (with colliders) and shrubs. */
 export class DetailScatter {
   readonly rockShapes: RockShape[] = buildRockShapes();
   /** The material boulders are drawn with, for loose ones too. */
   readonly rockMaterial: THREE.Material;
   /** Bedded boulders in the loaded chunks, by collider handle. */
   private readonly bedded = new Map<number, BeddedRock>();
-  private readonly geometries: Record<DetailKind, THREE.BufferGeometry> = {
-    grass: buildGrass(GROUND.grass),
-    grassDry: buildGrass(GROUND.grassDry),
-    grassSteppe: buildGrass(GROUND.grassSteppe, TUSSOCK_ROOT),
-  };
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
   /** Shrubs, one geometry per form (see SHRUBS.forms): green, and dried out in the steppe. */
   private readonly shrubs = { green: buildShrubs(SHRUB, SHRUB_DARK, 71), dry: buildShrubs(SHRUB_STEPPE, SHRUB_STEPPE_DARK, 89) };
   /** Shrubs' own, squeezing together under a car running over them (see squeezeUnderCars), shadows too. */
   private readonly shrubMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
   private readonly shrubDepth = squeezingDepthMaterial();
-  /** Grass blades are single triangles: seen from both sides. */
-  private readonly bladeMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: THREE.DoubleSide });
-  private readonly patch: NoiseFunction2D;
 
   constructor(
     private readonly field: TerrainField,
@@ -474,7 +420,6 @@ export class DetailScatter {
     private readonly rocks: RockLayout,
     private readonly world: RAPIER.World,
   ) {
-    this.patch = makeNoise(field.seed + 45);
     this.rockMaterial = this.material;
     squeezeUnderCars(this.shrubMaterial);
   }
@@ -548,7 +493,7 @@ export class DetailScatter {
       for (const stone of landmark.stones) varde.stones.push(bedRock(stone, R.looseBreakout, varde));
     }
 
-    // Shrubs and grass: looks only, from the chunk's own environment grid.
+    // Shrubs: looks only, from the chunk's own environment grid.
     const sample = (x: number, z: number): EnvSample | null => {
       const i = Math.round((x - x0) / step);
       const j = Math.round((z - z0) / step);
@@ -580,21 +525,6 @@ export class DetailScatter {
       const shape = forms[Math.floor(r() * forms.length)];
       this.put(group(shape, this.shrubMaterial, true), x, z, k, k * (1 + (r() * 2 - 1) * S.stretch), r());
     });
-    this.scatter(x0, z0, size, GRASS.cell, 61, (x, z, r) => {
-      const e = sample(x, z);
-      if (!e || !this.bare(x, z, e)) return;
-      if (this.rocks.scarred(x, z, 0)) return;
-      const G = GRASS;
-      // Green from the thaw on, yellowing into dry tussocks toward the steppe (see Biome.parched),
-      // which thin out over its second half as the sand takes over.
-      const biome = this.field.biome;
-      const green = biome.warmth(z) * (1 - smoothstep(G.thinFrom, 1, biome.dryness(z)));
-      const patch = smoothstep(G.patchFrom, G.patchFrom + 0.3, this.patch(x / G.patchScale, z / G.patchScale));
-      if (r() >= G.chance * green * patch * smoothstep(G.moistFrom, G.moistTo, e.moisture)) return;
-      const k = G.minScale + r() * (G.maxScale - G.minScale);
-      const kind = r() < biome.parched(z) ? 'grassSteppe' : e.moisture > 0.7 ? 'grass' : 'grassDry';
-      this.put(group(this.geometries[kind], this.bladeMaterial, false), x, z, k, k, r());
-    });
 
     const built = new Map<THREE.Matrix4[], THREE.InstancedMesh>();
     const objects: THREE.Object3D[] = meshes.map(({ geometry, material, shadow, matrices }) => {
@@ -618,7 +548,7 @@ export class DetailScatter {
     };
   }
 
-  /** Bare (snow-free, not rock) ground that isn't a drop wall: where shrubs and grass can grow. */
+  /** Bare (snow-free, not rock) ground that isn't a drop wall: where shrubs can grow. */
   private bare(x: number, z: number, env: EnvSample): boolean {
     return env.cliff < ROCKS.cliffBelow && this.field.biome.snowCover(x, z, UP, env) < 0.5 && !this.field.biome.isRock(x, z, env);
   }
