@@ -1073,6 +1073,7 @@ export class Game {
     smokeBody.update(gt, smokeWind);
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.stormShade = this.stage.sunShade;
+    this.juice.sunshine = this.stage.sunShining;
     this.juice.stormHaze = this.sandstorm.haze;
     this.aimHeadlights(this.sandstorm.haze);
     this.seeGlares(dt, live);

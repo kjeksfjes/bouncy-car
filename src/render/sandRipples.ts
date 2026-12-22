@@ -3,6 +3,7 @@ import { lightGroundByBeams } from './headlightGround';
 import { DESERT_WIND } from '../world/biome';
 import { addSandStreamers } from './sandStreamers';
 import { addSastrugi } from './sastrugi';
+import { addSnowGlitter } from './snowGlitter';
 import { addStormFront } from './stormFront';
 import { MOUNTAIN_SLOPE } from '../world/terrainField';
 
@@ -207,6 +208,8 @@ if (vRipple > 0.001) {
     addSandStreamers(shader);
     // Wind-carved fins on scoured snow (see sastrugi).
     addSastrugi(shader);
+    // The sun glittering in lying snow (see snowGlitter).
+    addSnowGlitter(shader);
     // A sandstorm's front darkens the ground at its foot (see stormFront).
     addStormFront(shader);
     // A sandstorm's dust dulls the ground's colour (see groundDust).

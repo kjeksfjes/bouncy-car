@@ -34,8 +34,8 @@ const JUICE = {
   /**
    * Thrown-up snow ("føyke"): powder clouds `snowCloud` × the other grounds' powder in size,
    * growing `snowGrow` m/s as they drift, hanging `snowHang` × as long; light enough to float
-   * (`snowAir`: the share of gravity it feels and its drag, 1/s); ice crystals glittering in it,
-   * `iceCrystals` with each puff on average.
+   * (`snowAir`: the share of gravity it feels and its drag, 1/s); ice crystals glitter
+   * in it (see IceGlints).
    */
   snowCloud: 2.2,
   snowGrow: 1.6,
@@ -47,7 +47,6 @@ const JUICE = {
    */
   puffCore: 0.6,
   puffClear: 0.5,
-  iceCrystals: 3,
   /**
    * Sand: heavy, thrown and falling back, not floating like dust. Tyres in sand throw `sand.rate` ×
    * the usual spray, as a rooster tail: back at `back` (min..max) of the car's speed (so behind it,
@@ -614,6 +613,9 @@ const _grassNormal = new THREE.Vector3();
 const _grassEnv = emptySample();
 type Ground = keyof GroundMix;
 
+/** How fast the ice crystals' sunshine comes and goes (s). */
+const SUN_ON_ICE_EASE = 0.4;
+
 /**
  * "Juice": feedback that makes driving and crashing feel physical. Spray from
  * tyres and puffs on landings and impacts that match the ground (snow powder,
@@ -792,6 +794,9 @@ export class Juice implements CarEvents {
     this.ice = new IceGlints(scene, (x, z) => field.quickHeight(x, z));
   }
 
+  /** How clear the sun shines where the camera is (0..1, see Stage.sunShining), and that eased, for the ice crystals. */
+  sunshine = 0;
+  private sunOnIce = 0;
   /** How hard it snows now (0..1): falling snow settles on the cars (see SNOW_FALL). */
   snowfall = 0;
   /**
@@ -849,7 +854,9 @@ export class Juice implements CarEvents {
     this.powder.update(dt, halfHeight, clear);
     const sight = this.sightClear(cars);
     this.dust.update(dt, halfHeight, (x, y, z, radius) => clear(x, y, z, radius) * sight(x, y, z, radius), this.camera.position);
-    this.ice.update(dt);
+    // Eased: a ridge comes between the camera and the sun from one frame to the next.
+    this.sunOnIce += (this.sunshine - this.sunOnIce) * (1 - Math.exp(-dt / SUN_ON_ICE_EASE));
+    this.ice.update(dt, halfHeight, this.sunOnIce);
     this.clods.update(dt, halfHeight);
     this.sand.update(dt, halfHeight);
     this.grains.update(dt, halfHeight);
@@ -1049,6 +1056,7 @@ export class Juice implements CarEvents {
         const J = JUICE;
         launchToward(_v, _p, _aimAt, t, J.snowAir);
         this.powder.emit({ position: _p, velocity: _v, size: 0.3 * J.snowCloud, grow: J.snowGrow, life: t + J.snowHang, color: COLOR.snow, alpha: 0.7, tag: THROWN });
+        this.ice.emit(_p, _v);
       } else {
         launchToward(_v, _p, _aimAt, t, CLOD_AIR);
         const turf = Math.random() < 0.45;
@@ -1810,7 +1818,7 @@ export class Juice implements CarEvents {
         color: r < 0.5 ? COLOR.snow : COLOR.snowShade,
         alpha: 0.7,
       });
-      this.ice.emit(at, velocity, Math.floor(JUICE.iceCrystals + Math.random()));
+      this.ice.emit(at, velocity);
     }
     // Turf bits are the grass they were torn from.
     else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? this.field.groundColour(at.x, at.z, _turfTint) : COLOR.soil, MUDDY) : powder(COLOR.grassDust, 1, 0.3, 0.9);

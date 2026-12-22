@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addSnowGlitter } from './snowGlitter';
 import { lightGroundByBeams } from './headlightGround';
 import { dullGround } from './sandRipples';
 import { IMPRINT } from '../world/imprints';
@@ -387,6 +388,7 @@ export class GroundScars {
           diffuseColor.rgb *= 1.0 - ${W.treadDark.toFixed(4)} * clamp( vTread.z, 0.0, 1.0 ) * groove;`,
           'Snow rut',
         );
+        addSnowGlitter(shader);
       };
     }
     const mesh = new THREE.Mesh(this.geometry, material);

@@ -5,190 +5,246 @@ import { SUN_COLOR, SUN_DIR } from './stage';
 /**
  * Ice crystals in thrown-up snow: tiny flat plates, each a mirror. One shows only when it tilts so
  * that it throws the sun into the eye, a brief flash as it tumbles, and is invisible between
- * (they're what makes snow glitter). Drawn bigger than real crystals (a few mm) so a flash reads
- * from the chase camera: `size` (min..max, m) across. Thrown up with the powder, they lose the
- * throw to `drag` (1/s) and then settle out of the cloud, sinking at about `gravity` × g / `drag`
- * (≈0.4 m/s) and fluttering side to side (`flutter`: m/s, and rad/s round its circle, min..max).
- * They tumble at `spin` (min..max, rad/s), slowing by `spinDecay` (1/s) to `settleSpin`
- * (min..max), so a flash lasts long enough to be seen travelling down. They land on the ground
- * and lie still (one facing the sun keeps glinting). Each lasts `life` (min..max) s, the last
- * `fade` of it fading. A flash is `sharp` narrow (the power on how well the
- * mirror lines up with the sun: higher is briefer and rarer), at its strongest (`peak` opaque)
- * from `full` of a perfect line-up. On a screen a flash can't outshine white snow, so it shows as a spot painted
- * over it, not light added: white for some crystals, and for `fire` of them a colour, as ice splits
- * the sun like a prism: a rainbow hue (`hues`, min..max on the colour wheel, red 0 to blue ≈0.65;
- * never the purples and pinks past it, which no prism makes), `saturation` strong. A crystal
- * nearer the camera than `near` (min..max, m) fades out, so none shows its shape up close.
+ * (they're what makes snow glitter). Two kinds:
+ * - `big`: a few to a puff, drawn far bigger than real crystals so a flash reads from the chase
+ *   camera; white, or for `fire` of them a pale rainbow hue (`hues`, `saturation`). They flash
+ *   whatever the weather;
+ * - `fine`: a dust of much smaller ones filling the puffs, only with the sun on them, iridescent:
+ *   the colour of each runs through the rainbow as it tilts (`sweep` times round over a flash), as
+ *   ice splits the sun's light, `pale` of the way to white.
+ * Each kind: `count` a puff, `size` m across, `life` s (all from..to; the last `fade` of it fading):
+ * the spread-out lives are what thins the glitter out slowly once the powder has settled.
+ *
+ * Thrown up with the powder, up to half of `scatter` m/s off its way so they fill the puffs as those
+ * grow, they lose the throw to `drag` (1/s) and then settle out of the cloud, sinking at about
+ * `gravity` × g / `drag` and fluttering side to side (`flutter`: m/s, and rad/s round its circle).
+ * They tumble at `spin` (rad/s), slowing by `spinDecay` (1/s) to `settleSpin`, so a flash lasts long
+ * enough to be seen travelling down. They land on the ground and lie still (one facing the sun
+ * keeps glinting). A flash is `sharp` narrow (the power on how well the mirror lines up with the
+ * sun: higher is briefer and rarer), at its strongest (`peak` opaque) from `full` of a perfect
+ * line-up. A flash only ever lightens what's behind it (screen blending: each colour goes
+ * part of the way that's left to full), so on white snow it's a paler tint, never a darker dot.
+ *
+ * Nearer the camera than `spot` m they get no bigger on screen, so a flash stays a spot; the last
+ * bit (`near`, m) they fade out, as they do far off (`far`, m). Feel values.
  */
 const ICE = {
-  capacity: 3000,
-  size: [0.04, 0.07] as const,
-  gravity: 0.05,
+  capacity: 30000,
+  scatter: 6,
   drag: 1.4,
   flutter: { speed: 0.25, turn: [2, 4] as const },
   spin: [4, 12] as const,
   spinDecay: 0.8,
   settleSpin: [0.6, 1.8] as const,
-  life: [3, 5.5] as const,
   fade: 0.3,
-  sharp: 30,
   full: 0.5,
-  fire: 0.4,
-  hues: [0, 0.62] as const,
-  saturation: 0.3,
-  near: [2.5, 6] as const,
-  peak: 0.7,
+  spot: 5,
+  near: [0.3, 0.8] as const,
+  far: [60, 120] as const,
+  big: { count: 3, size: [0.04, 0.07] as const, life: [3, 9] as const, gravity: 0.05, sharp: 30, peak: 1, fire: 0.4, hues: [0, 0.62] as const, saturation: 0.6 },
+  fine: { count: 10, size: [0.018, 0.034] as const, life: [4, 14] as const, gravity: 0.03, sharp: 11, peak: 1, sweep: 2, pale: 0.1 },
 };
 
+/** Over the powder they fly in (Particles' usual turn, 1), which would hide them; before the falling snow (10). */
+const ICE_ORDER = 1.5;
+
+/** The numbers kept for each crystal, in order, by attribute (see VERTEX). */
+const LAYOUT = [
+  ['position', 3],
+  ['velocity', 3],
+  ['times', 3],
+  ['facing', 3],
+  ['axis', 3],
+  ['tumble', 2],
+  ['flutter', 2],
+  ['look', 2],
+  ['colour', 3],
+] as const;
+const STRIDE = LAYOUT.reduce((sum, [, size]) => sum + size, 0);
+
+/** The whole flight worked out from how each was thrown and how long ago: nothing is moved on the CPU. */
 const VERTEX = /* glsl */ `
-  varying vec3 vNormal;
-  varying vec3 vWorld;
-  varying vec3 vColor;
+  attribute vec3 velocity;
+  attribute vec3 times; // thrown at, how long it lives, how long till it lands (s)
+  attribute vec3 facing; // the way its face points at first
+  attribute vec3 axis; // what it tumbles round
+  attribute vec2 tumble; // rad/s at first, and once settled
+  attribute vec2 flutter; // rad/s round its circle, and where on it at first
+  attribute vec2 look; // its size (m); its hue (0..1) if fine, else -1
+  attribute vec3 colour;
+  uniform float time;
+  uniform float halfHeight;
+  uniform float sunshine;
+  uniform vec3 sunDir;
+  varying vec3 vColour;
+  varying float vFlash;
   void main() {
-    vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vWorld = world.xyz;
-    vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * vec3(0.0, 1.0, 0.0));
-    vColor = instanceColor;
-    gl_Position = projectionMatrix * viewMatrix * world;
+    float age = time - times.x;
+    float fine = step(0.0, look.y);
+    vFlash = 0.0;
+    vColour = colour;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 1.0;
+    if (age < 0.0 || age >= times.y || fine * (1.0 - sunshine) >= 1.0) return;
+
+    // Landed, it lies as it fell.
+    float t = min(age, times.z);
+    float thrown = (1.0 - exp(-${ICE.drag.toFixed(2)} * t)) / ${ICE.drag.toFixed(2)};
+    float sink = mix(${((GRAVITY * ICE.big.gravity) / ICE.drag).toFixed(4)}, ${((GRAVITY * ICE.fine.gravity) / ICE.drag).toFixed(4)}, fine);
+    vec3 at = position + velocity * thrown;
+    at.y -= sink * (t - thrown);
+    float a = flutter.y + t * flutter.x;
+    at.xz += ${ICE.flutter.speed.toFixed(3)} / flutter.x * vec2(sin(a) - sin(flutter.y), cos(flutter.y) - cos(a));
+
+    float turned = tumble.y * t + (tumble.x - tumble.y) * (1.0 - exp(-${ICE.spinDecay.toFixed(2)} * t)) / ${ICE.spinDecay.toFixed(2)};
+    vec3 n = facing * cos(turned) + cross(axis, facing) * sin(turned) + axis * dot(axis, facing) * (1.0 - cos(turned));
+    vec3 toEye = cameraPosition - at;
+    float far = length(toEye);
+    toEye /= far;
+    // Either face mirrors (reflect doesn't mind which way n points).
+    float lined = max(dot(reflect(-toEye, n), sunDir), 0.0);
+    float flash = min(1.0, pow(lined, mix(${ICE.big.sharp.toFixed(1)}, ${ICE.fine.sharp.toFixed(1)}, fine)) / ${ICE.full.toFixed(2)});
+    flash *= mix(${ICE.big.peak.toFixed(2)}, ${ICE.fine.peak.toFixed(2)} * sunshine, fine);
+    flash *= min(1.0, (times.y - age) / (times.y * ${ICE.fade.toFixed(2)}));
+    flash *= smoothstep(${ICE.near[0].toFixed(2)}, ${ICE.near[1].toFixed(2)}, far) * (1.0 - smoothstep(${ICE.far[0].toFixed(1)}, ${ICE.far[1].toFixed(1)}, far));
+
+    vec4 view = viewMatrix * vec4(at, 1.0);
+    // Smaller than a pixel and a half it would flicker as it moves: fainter instead.
+    float px = look.x * projectionMatrix[1][1] * halfHeight / max(-view.z, ${ICE.spot.toFixed(1)});
+    flash *= min(1.0, px / 1.5);
+    if (flash < 0.01) return;
+    if (fine > 0.5) {
+      float hue = look.y + ${ICE.fine.sweep.toFixed(1)} * acos(min(lined, 1.0));
+      vec3 rainbow = 0.5 + 0.5 * cos(6.2832 * (hue + vec3(0.0, 0.67, 0.33)));
+      vColour = mix(rainbow, vec3(1.0), ${ICE.fine.pale.toFixed(2)});
+    }
+    vFlash = flash;
+    gl_PointSize = max(px, 1.5);
+    gl_Position = projectionMatrix * view;
   }
 `;
 
 const FRAGMENT = /* glsl */ `
-  uniform vec3 sunDir;
-  uniform float sharp;
-  uniform float full;
-  varying vec3 vNormal;
-  varying vec3 vWorld;
-  varying vec3 vColor;
-  uniform vec2 near;
-  uniform float peak;
+  varying vec3 vColour;
+  varying float vFlash;
   void main() {
-    vec3 toEye = normalize(cameraPosition - vWorld);
-    // Either face mirrors.
-    vec3 n = faceforward(vNormal, -toEye, vNormal);
-    float lined = max(dot(reflect(-toEye, n), sunDir), 0.0);
-    // The instance colour is the flash's colour times its fade.
-    float strength = max(vColor.r, max(vColor.g, vColor.b));
-    float flash = peak * min(1.0, pow(lined, sharp) / full) * strength * smoothstep(near.x, near.y, distance(cameraPosition, vWorld));
-    if (flash < 0.01) discard;
-    gl_FragColor = vec4(vColor / strength, flash);
+    float a = vFlash * (1.0 - smoothstep(0.1, 0.5, length(gl_PointCoord - 0.5)));
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(vColour, a);
     #include <colorspace_fragment>
+    gl_FragColor.rgb *= a;
   }
 `;
 
-interface Crystal {
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  rotation: THREE.Quaternion;
-  axis: THREE.Vector3;
-  spin: number;
-  size: number;
-  age: number;
-  life: number;
-  /** The colour it flashes. */
-  color: THREE.Color;
-  /** The slowest it tumbles once settling (rad/s); its flutter's pace (rad/s) and phase. */
-  settleSpin: number;
-  flutterTurn: number;
-  flutterPhase: number;
-  landed: boolean;
-}
-
 const between = (range: readonly [number, number]) => range[0] + Math.random() * (range[1] - range[0]);
-const _m = new THREE.Matrix4();
-const _q = new THREE.Quaternion();
-const _s = new THREE.Vector3();
+const _v = new THREE.Vector3();
+const _facing = new THREE.Vector3();
+const _axis = new THREE.Vector3();
 const _c = new THREE.Color();
 
-/** Glittering ice crystals in the snow cars throw up (see ICE). One instanced draw call. */
+/** Glittering ice crystals in the snow cars throw up (see ICE). One draw call. */
 export class IceGlints {
-  private readonly mesh: THREE.InstancedMesh;
-  private readonly crystals: Crystal[] = [];
+  private readonly data = new THREE.InterleavedBuffer(new Float32Array(ICE.capacity * STRIDE), STRIDE);
+  private readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  /** The slot the next crystal goes in (the oldest's, once full), and how many new ones since the last update. */
+  private next = 0;
+  private fresh = 0;
+  /** When the last of them is gone (s, on `time`). */
+  private until = 0;
+  private time = 0;
 
   /** @param groundAt the ground's height at (x, z), for landing on */
   constructor(
     scene: THREE.Scene,
     private readonly groundAt: (x: number, z: number) => number,
   ) {
-    // A hexagonal plate, 1 m across, lying flat (its faces ±y).
-    const plate = new THREE.CircleGeometry(0.5, 6).rotateX(-Math.PI / 2);
+    this.data.setUsage(THREE.DynamicDrawUsage);
+    const geometry = new THREE.BufferGeometry();
+    let offset = 0;
+    for (const [name, size] of LAYOUT) {
+      geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, size, offset));
+      offset += size;
+    }
     const material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: {
-        sunDir: { value: SUN_DIR },
-        sharp: { value: ICE.sharp },
-        full: { value: ICE.full },
-        near: { value: new THREE.Vector2(...ICE.near) },
-        peak: { value: ICE.peak },
-      },
+      uniforms: { time: { value: 0 }, halfHeight: { value: 400 }, sunshine: { value: 0 }, sunDir: { value: SUN_DIR } },
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      // Screen blending (see ICE); the picture's own opacity stays as it is.
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneMinusDstColorFactor,
+      blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor,
       toneMapped: false,
     });
-    this.mesh = new THREE.InstancedMesh(plate, material, ICE.capacity);
-    this.mesh.setColorAt(0, _c.setRGB(1, 1, 1)); // allocates instanceColor: the flash's colour times its fade
-    this.mesh.count = 0;
-    this.mesh.frustumCulled = false;
-    scene.add(this.mesh);
+    this.points = new THREE.Points(geometry, material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = ICE_ORDER;
+    this.points.visible = false;
+    scene.add(this.points);
   }
 
-  /** `count` crystals from `at`, flying with `velocity` give or take a little. */
-  emit(at: THREE.Vector3, velocity: THREE.Vector3, count: number): void {
-    for (let i = 0; i < count; i++) {
-      if (this.crystals.length >= ICE.capacity) this.crystals.shift();
-      this.crystals.push({
-        position: at.clone(),
-        velocity: velocity.clone().add(_s.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.5)),
-        rotation: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3)),
-        axis: new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize(),
-        spin: between(ICE.spin),
-        size: between(ICE.size),
-        age: 0,
-        life: between(ICE.life),
-        color: Math.random() < ICE.fire ? new THREE.Color().setHSL(between(ICE.hues), ICE.saturation, 0.6) : SUN_COLOR.clone(),
-        settleSpin: between(ICE.settleSpin),
-        flutterTurn: between(ICE.flutter.turn) * (Math.random() < 0.5 ? -1 : 1),
-        flutterPhase: Math.random() * Math.PI * 2,
-        landed: false,
-      });
-    }
+  /** A puff's crystals, big and fine, from `at`, flying with `velocity` give or take (see ICE.scatter). */
+  emit(at: THREE.Vector3, velocity: THREE.Vector3): void {
+    for (let i = 0; i < ICE.big.count; i++) this.throw(at, velocity, false);
+    for (let i = 0; i < ICE.fine.count; i++) this.throw(at, velocity, true);
   }
 
-  update(dt: number): void {
-    const g = GRAVITY * ICE.gravity * dt;
-    const keep = Math.exp(-ICE.drag * dt);
-    const spinKeep = Math.exp(-ICE.spinDecay * dt);
-    let n = 0;
-    for (const c of this.crystals) {
-      c.age += dt;
-      if (c.age >= c.life) continue;
-      if (!c.landed) {
-        c.velocity.multiplyScalar(keep);
-        c.velocity.y -= g;
-        c.position.addScaledVector(c.velocity, dt);
-        // Fluttering round a little circle as it sinks.
-        const a = c.flutterPhase + c.age * c.flutterTurn;
-        c.position.x += Math.cos(a) * ICE.flutter.speed * dt;
-        c.position.z += Math.sin(a) * ICE.flutter.speed * dt;
-        c.spin = Math.max(c.settleSpin, c.spin * spinKeep);
-        c.rotation.multiply(_q.setFromAxisAngle(c.axis, c.spin * dt));
-        const ground = this.groundAt(c.position.x, c.position.z) + 0.02;
-        if (c.position.y < ground) {
-          c.position.y = ground;
-          c.landed = true;
-        }
-      }
-      this.mesh.setMatrixAt(n, _m.compose(c.position, c.rotation, _s.setScalar(c.size)));
-      const fade = Math.min(1, (c.life - c.age) / (c.life * ICE.fade));
-      this.mesh.setColorAt(n, _c.copy(c.color).multiplyScalar(fade));
-      this.crystals[n++] = c;
+  private throw(at: THREE.Vector3, velocity: THREE.Vector3, fine: boolean): void {
+    const kind = fine ? ICE.fine : ICE.big;
+    _v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(ICE.scatter).add(velocity);
+    // Down where its throw takes it, at a steady sink from there (it slows within the first second or so).
+    const sink = (GRAVITY * kind.gravity) / ICE.drag;
+    const ground = this.groundAt(at.x + _v.x / ICE.drag, at.z + _v.z / ICE.drag) + 0.02;
+    const lands = Math.max(0, (at.y + (_v.y + sink) / ICE.drag - ground) / sink);
+    const life = between(kind.life);
+    _facing.randomDirection();
+    _axis.randomDirection();
+    if (fine || Math.random() >= ICE.big.fire) _c.copy(SUN_COLOR);
+    else _c.setHSL(between(ICE.big.hues), ICE.big.saturation, 0.6);
+    const turn = between(ICE.flutter.turn) * (Math.random() < 0.5 ? -1 : 1);
+    // In LAYOUT's order.
+    (this.data.array as Float32Array).set(
+      [
+        at.x, at.y, at.z,
+        _v.x, _v.y, _v.z,
+        this.time, life, lands,
+        _facing.x, _facing.y, _facing.z,
+        _axis.x, _axis.y, _axis.z,
+        between(ICE.spin), between(ICE.settleSpin),
+        turn, Math.random() * Math.PI * 2,
+        between(kind.size), fine ? Math.random() : -1,
+        _c.r, _c.g, _c.b,
+      ],
+      this.next * STRIDE,
+    );
+    this.next = (this.next + 1) % ICE.capacity;
+    this.fresh = Math.min(this.fresh + 1, ICE.capacity);
+    this.until = Math.max(this.until, this.time + life);
+  }
+
+  /**
+   * @param halfHeight half the drawing-buffer height in pixels (for their size)
+   * @param sunshine how clear the sun shines on them (0..1), for the fine ones
+   */
+  update(dt: number, halfHeight: number, sunshine: number): void {
+    this.time += dt;
+    const u = this.points.material.uniforms;
+    u.time.value = this.time;
+    u.halfHeight.value = halfHeight;
+    u.sunshine.value = sunshine;
+    this.points.visible = this.time < this.until;
+    if (this.fresh === 0) return;
+    // Only the new ones go up: the slots before `next`, round the end of the buffer if need be.
+    const from = this.next - this.fresh;
+    if (from >= 0) this.data.addUpdateRange(from * STRIDE, this.fresh * STRIDE);
+    else {
+      this.data.addUpdateRange(0, this.next * STRIDE);
+      this.data.addUpdateRange((from + ICE.capacity) * STRIDE, -from * STRIDE);
     }
-    this.crystals.length = n;
-    this.mesh.count = n;
-    this.mesh.visible = n > 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.instanceColor!.needsUpdate = true;
+    this.data.needsUpdate = true;
+    this.fresh = 0;
   }
 }

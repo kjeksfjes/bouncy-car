@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LensDirt } from './lensDirt';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { groundDust } from './sandRipples';
+import { updateSnowGlitter } from './snowGlitter';
 import { smokeBody } from './smokeBody';
 import { createSunFlare } from './sunFlare';
 import { stormFront } from './stormFront';
@@ -637,6 +638,7 @@ export class Stage {
     // Behind cloud there's no sun to glare.
     const clear = (1 - this.overcast) * (1 - this.dustTint) * (1 - this.sunHidden);
     this.sunShining = above ? clear : 0;
+    updateSnowGlitter(dt, this.camera.position, SUN_DIR, this.sunShining, this.renderer.domElement.height);
     const goal = EXPOSURE * (1 - G.depth * into * clear);
     const now = this.renderer.toneMappingExposure;
     this.renderer.toneMappingExposure = goal + (now - goal) * Math.exp(-dt / (goal < now ? G.darken : G.recover));
