@@ -114,8 +114,14 @@ export class Pad {
     this.brake = pastDead(pad.buttons[BUTTON.l2]?.value ?? 0, DEAD.trigger);
     // The stick's y is +1 toward you (held back).
     this.level = Math.max(0, pastDead(pad.axes[1] ?? 0, DEAD.level));
-    this.lookX = pastDead(pad.axes[2] ?? 0, DEAD.stick);
-    this.lookY = pastDead(pad.axes[3] ?? 0, DEAD.stick);
+    // The right stick's dead zone is round, so swept round its rim it reads as pushed all the way
+    // in every direction (each axis on its own would read the diagonals short).
+    const lx = pad.axes[2] ?? 0;
+    const ly = pad.axes[3] ?? 0;
+    const out = Math.hypot(lx, ly);
+    const k = out > DEAD.stick ? Math.min(1, (out - DEAD.stick) / (1 - DEAD.stick)) / out : 0;
+    this.lookX = lx * k;
+    this.lookY = ly * k;
     this.handbrake = down(BUTTON.cross);
     if (!down(BUTTON.circle)) this.hornSpent = false;
     this.horn = down(BUTTON.circle) && !this.hornSpent;

@@ -80,9 +80,16 @@ const ORBIT = {
  * The controller's right stick, as in driving games: the view looks the way the stick points, as
  * far round as it's pushed (all the way back looks behind), and swings back behind the car as it's
  * let go. Within `backZone` (rad) of straight back it keeps to the side it was already on, so a
- * stick wobbling there doesn't flip the view from one side to the other.
+ * stick wobbling there doesn't flip the view from one side to the other, and a stick swept on
+ * round the back takes the view on round with it. Pushed `full` of the way or more it looks all
+ * the way round to where it points, so a stick circled round near its rim turns the view a whole
+ * turn without being held hard against it. The further round it looks, the lower it sits: by
+ * `lowerBack` (rad of elevation) looking straight back, from the chase view's ≈ 13° down onto the
+ * car to about level with its roof. Feel values.
  */
-const STICK = { backZone: 0.15 * Math.PI };
+const STICK = { backZone: 0.15 * Math.PI, full: 0.7, lowerBack: 0.16 };
+/** A whole turn (rad). */
+const TURN = Math.PI * 2;
 
 const _fwd = new THREE.Vector3();
 const _velDir = new THREE.Vector3();
@@ -217,7 +224,7 @@ export class OrbitCamera {
       this.yawTarget *= k;
       this.pitchTarget *= k;
     }
-    const pushed = Math.min(1, this.look.length());
+    const pushed = Math.min(1, this.look.length() / STICK.full);
     if (pushed > 0 || this.looking) {
       if (!this.looking) {
         // Taking over from wherever the mouse left it: the short way round, as recentring does.
@@ -228,8 +235,19 @@ export class OrbitCamera {
       this.looking = pushed > 0;
       // 0 is the stick pushed forward, + to the right; the yaw is + to the left.
       let toward = Math.atan2(this.look.x, -this.look.y);
-      if (Math.abs(toward) > Math.PI - STICK.backZone) toward = Math.abs(toward) * (this.yawTarget > 0 ? -1 : 1);
-      this.yawTarget = -toward * pushed;
+      // Near straight back, the view keeps to the side it's on, reaching past straight back to the
+      // other side's angles rather than swinging round the front to them.
+      const onLeft = this.yawTarget > 0;
+      if (Math.abs(toward) > Math.PI - STICK.backZone && onLeft !== toward < 0) toward -= Math.sign(toward) * TURN;
+      const goal = -toward * pushed;
+      // The same direction, as near the angle it's at as goes: across straight back it goes on round,
+      // never the long way. Then both back within a turn of behind the car (the same view).
+      this.yawTarget = goal + TURN * Math.round((this.yawTarget - goal) / TURN);
+      const turns = TURN * Math.round(this.yawTarget / TURN);
+      this.yawTarget -= turns;
+      this.yaw -= turns;
+      // Lower the further round it looks: looking back, from about the height of the car's roof.
+      this.pitchTarget = (-STICK.lowerBack * (1 - Math.cos(this.yawTarget))) / 2;
     }
     const s = 1 - Math.exp(-O.smoothing * dt);
     this.yaw += (this.yawTarget - this.yaw) * s;
