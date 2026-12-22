@@ -46,9 +46,9 @@ const MIX = {
   master: 0.7,
   /** The storm's wind at full strength (see STORM). */
   storm: 0.32,
-  engine: 0.28,
-  /** AI engines sit under the player's own. */
-  aiEngine: 0.45,
+  engine: 0.5,
+  /** AI engines sit well under the player's own (a share of `engine`). */
+  aiEngine: 0.25,
   tyres: 0.3,
   scrape: 0.35,
   wind: 0.35,
@@ -202,6 +202,11 @@ const ENGINE = {
   /** The body (Hz, dB): weight in the range small speakers can still play. */
   bodyAt: 170,
   body: 6,
+  /**
+   * High revs lift the engine's notes out of the bass, so what's left below `at` (Hz) is raised by
+   * up to `gain` dB to keep it heavy: from `from` of the shift point's revs, in full at `to`.
+   */
+  heft: { at: 220, gain: 7, from: 0.65, to: 1 },
 };
 
 /** How long (s) a dying engine sputters and winds down before it's silent. */
@@ -234,6 +239,8 @@ class CarVoice {
   private readonly chest: BiquadFilterNode;
   private readonly growl: BiquadFilterNode;
   private readonly rasp: BiquadFilterNode;
+  /** Keeps the bass up as the revs climb (see ENGINE.heft). */
+  private readonly heft: BiquadFilterNode;
   private readonly drive: GainNode;
   /** Holds the saturation off centre (see EngineTune.bias). */
   private readonly bias: ConstantSourceNode;
@@ -290,6 +297,7 @@ class CarVoice {
     this.chest = new BiquadFilterNode(ctx, { type: 'peaking', frequency: ENGINE.chestAt, Q: 0.9, gain: tune.chest });
     this.growl = new BiquadFilterNode(ctx, { type: 'peaking', frequency: tune.growlAt, Q: 0.8, gain: 0 });
     this.rasp = new BiquadFilterNode(ctx, { type: 'peaking', frequency: tune.raspAt, Q: 1.2, gain: 0 });
+    this.heft = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: ENGINE.heft.at, gain: 0 });
     this.drive = new GainNode(ctx, { gain: tune.drive });
     this.bias = new ConstantSourceNode(ctx, { offset: tune.bias });
     const saturation = new WaveShaperNode(ctx, { curve: softClip(), oversample: '2x' });
@@ -313,6 +321,7 @@ class CarVoice {
       .connect(this.muffler[1])
       // Takes out the constant push the bias leaves behind.
       .connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 25 }))
+      .connect(this.heft)
       .connect(this.engineGain)
       .connect(this.panner);
     // A failing engine's rod knock: mechanical, heard through the block rather than the exhaust.
@@ -392,6 +401,7 @@ class CarVoice {
     // Open throttle brings out the growl, the rasp and the grit; revs and throttle open the muffler up.
     this.growl.gain.setTargetAtTime(tune.growlShut + load * tune.growlOpen, now, 0.06);
     this.rasp.gain.setTargetAtTime(tune.raspShut + load * tune.raspOpen, now, 0.06);
+    this.heft.gain.setTargetAtTime(ENGINE.heft.gain * THREE.MathUtils.smoothstep(revs, ENGINE.heft.from, ENGINE.heft.to), now, 0.06);
     this.drive.gain.setTargetAtTime(tune.drive + load * tune.driveLoad, now, 0.06);
     const muffler = (tune.muffler + revs * tune.mufflerRevs + load * tune.mufflerLoad) * pitch;
     for (const filter of this.muffler) filter.frequency.setTargetAtTime(muffler, now, 0.05);
