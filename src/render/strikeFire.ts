@@ -527,7 +527,7 @@ export class StrikeFire {
       sort: true,
       shade: 0.12,
       firm: 0.3,
-      quads: true,
+      body: true,
       glide: 0.5,
       renderOrder: 11.6,
     });

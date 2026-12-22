@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LensDirt } from './lensDirt';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { groundDust } from './sandRipples';
+import { smokeBody } from './smokeBody';
 import { createSunFlare } from './sunFlare';
 import { stormFront } from './stormFront';
 import { STORM_SKY, STORM_SKY_GLSL, stormSky, stormSkyDarkAt, stormSkyUniforms } from './stormSky';
@@ -170,6 +171,9 @@ export const SUN_COLOR = new THREE.Color(PALETTE.sun);
 
 /** Device pixels per CSS pixel the renderer draws at (capped for fill rate). */
 export const pixelRatio = () => Math.min(window.devicePixelRatio, 2);
+
+/** How much flatter smoke is lit (0..1) under thick cloud or a sandstorm's dust, with no sun to come from one side. */
+const SMOKE_FLAT = 0.6;
 
 /** Direction *towards* the sun: right-front, fairly low for long shadows. */
 export const SUN_DIR = new THREE.Vector3(0.6, 0.55, -0.45).normalize();
@@ -365,6 +369,7 @@ export class Stage {
     this.flare = createSunFlare(pixelRatio(), SUN_COLOR);
     this.setStrengths();
     this.scene.add(this.flare);
+    this.scene.add(smokeBody.mesh);
 
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
@@ -653,6 +658,8 @@ export class Stage {
   sunShining = 0;
 
   render(): void {
+    smokeBody.strength = 1 - SMOKE_FLAT * Math.max(this.overcast, this.dustTint);
+    smokeBody.prepare(this.renderer, this.camera, this.scene.fog);
     this.renderer.render(this.scene, this.camera);
     this.lens?.draw(this.renderer, this.sunShining);
   }
@@ -669,6 +676,7 @@ export class Stage {
     group.add(...extra);
     this.scene.add(group);
     this.renderer.compile(this.scene, this.camera);
+    smokeBody.warmUp(this.renderer, this.camera, this.scene.fog);
     this.scene.remove(group);
 
     const at = this.flare.position.clone();

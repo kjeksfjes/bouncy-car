@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { puffSquare, smokeBody } from './smokeBody';
 
 const POOL_SIZE = 40;
 const LIFETIME = 2.2;
@@ -46,8 +47,15 @@ export class Smoke {
   private readonly puffs: Puff[] = [];
   private next = 0;
   private carry = 0;
+  /** The live puffs, for the body all smoke is drawn as (see SmokeBody). */
+  private readonly geometry = puffSquare();
+  private readonly leaveBody: () => void;
 
   constructor(private readonly scene: THREE.Scene) {
+    for (const [name, size] of [['center', 3], ['size', 1], ['alpha', 1], ['tint', 3]] as const) {
+      this.geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(POOL_SIZE * size), size).setUsage(THREE.DynamicDrawUsage));
+    }
+    this.leaveBody = smokeBody.add(this.geometry, 0, null);
     for (let i = 0; i < POOL_SIZE; i++) {
       const material = new THREE.SpriteMaterial({ map: softDotTexture(), transparent: true, depthWrite: false, opacity: 0 });
       const sprite = new THREE.Sprite(material);
@@ -73,11 +81,12 @@ export class Smoke {
       p.sprite.position.copy(at);
       p.velocity.copy(drift).add(new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.2 + Math.random() * 0.6, (Math.random() - 0.5) * 0.6));
       p.material.color.set(color);
-      p.sprite.visible = true;
     }
   }
 
   update(dt: number): void {
+    const { center, size, alpha, tint } = this.geometry.attributes;
+    let live = 0;
     for (const p of this.puffs) {
       if (p.age >= LIFETIME) continue;
       p.age += dt;
@@ -87,8 +96,16 @@ export class Smoke {
       p.sprite.position.addScaledVector(p.velocity, dt);
       p.sprite.scale.setScalar(p.size * (0.4 + t * 1.6));
       p.material.opacity = 0.55 * (1 - t) * Math.min(1, t * 8);
-      p.sprite.visible = p.age < LIFETIME;
+      p.sprite.visible = p.age < LIFETIME && !smokeBody.on;
+      if (p.age >= LIFETIME) continue;
+      p.sprite.position.toArray(center.array, live * 3);
+      p.material.color.toArray(tint.array, live * 3);
+      size.array[live] = p.sprite.scale.x;
+      alpha.array[live] = p.material.opacity;
+      live++;
     }
+    this.geometry.instanceCount = live;
+    if (live > 0) for (const a of [center, size, alpha, tint]) a.needsUpdate = true;
   }
 
   /** How far `eye` is from the nearest puff's edge (m, 0 inside one), or null with none showing. */
@@ -103,6 +120,8 @@ export class Smoke {
   }
 
   dispose(): void {
+    this.leaveBody();
+    this.geometry.dispose();
     for (const p of this.puffs) {
       this.scene.remove(p.sprite);
       p.material.dispose();

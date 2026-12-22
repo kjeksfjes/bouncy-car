@@ -732,8 +732,8 @@ export class Juice implements CarEvents {
       (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
       RUBBER_MARKS,
     );
-    this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small });
-    this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir });
+    this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small, body: true });
+    this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir, quads: true });
     this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, ...CLOD_AIR });
     this.sand = new Particles(scene, field, {
       capacity: 3000,
@@ -765,7 +765,7 @@ export class Juice implements CarEvents {
       sort: true,
       shade: P.light,
       firm: P.firm,
-      quads: true,
+      body: true,
       // After the engine smoke (Smoke's puffs, renderOrder 11): the plume trails behind the car,
       // between the chase camera and the smoke, so it should cover it; a smoking car seen from in
       // front of its plume shows the plume over its smoke instead (one cloud can't be sorted against

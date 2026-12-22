@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRAVITY } from '../constants';
 import type { TerrainField } from '../world/terrainField';
 import { softDotTexture } from './smoke';
+import { puffSquare, smokeBody } from './smokeBody';
 
 export interface ParticleOptions {
   capacity: number;
@@ -59,6 +60,11 @@ export interface ParticleOptions {
    * would count as nearer and show over the haze. Costs a sort per frame.
    */
   sort?: boolean;
+  /**
+   * Smoke, dust or powder: drawn melted together with all the other smoke, lit as one body (see
+   * SmokeBody). `shade`, `dissolve`, `sort` and `renderOrder` then only count while that's off.
+   */
+  body?: boolean;
   /** Faded out nearer the camera than the second distance (m), gone by the first (they'd show as big specks on the lens). */
   nearFade?: readonly [number, number];
   /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
@@ -300,15 +306,11 @@ export class Particles {
       if (opts.sort) throw new Error('grainy particles are not sorted');
       this.seed = new Float32Array(n);
     }
-    const quads = !!opts.quads;
+    const quads = !!opts.quads || !!opts.body;
     const dynamic = (array: Float32Array, size: number) =>
       (quads ? new THREE.InstancedBufferAttribute(array, size) : new THREE.BufferAttribute(array, size)).setUsage(THREE.DynamicDrawUsage);
     if (quads) {
-      const geometry = new THREE.InstancedBufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3));
-      geometry.setIndex([0, 1, 2, 0, 2, 3]);
-      geometry.instanceCount = 0;
-      this.geometry = geometry;
+      this.geometry = puffSquare();
       this.positionName = 'center';
     } else {
       this.geometry = new THREE.BufferGeometry();
@@ -358,6 +360,7 @@ export class Particles {
     // its depth, so particles behind it stay hidden. Before the falling snow (renderOrder 10).
     object.renderOrder = opts.renderOrder ?? PARTICLES_ORDER;
     scene.add(object);
+    if (opts.body) smokeBody.add(this.geometry as THREE.InstancedBufferGeometry, opts.firm ?? 0, object);
   }
 
   emit(e: Emission): void {
@@ -522,7 +525,8 @@ export class Particles {
       const o = i * 3;
       d.far[i] = Math.hypot(this.position[o] - eye.x, this.position[o + 1] - eye.y, this.position[o + 2] - eye.z) - this.size[i] / 2;
     }
-    order.sort((a, b) => d.far[b] - d.far[a]);
+    // One body is the same whichever order its puffs are added in.
+    if (!this.opts.body || !smokeBody.on) order.sort((a, b) => d.far[b] - d.far[a]);
     for (let k = 0; k < this.count; k++) {
       const i = order[k];
       for (let c = 0; c < 3; c++) {

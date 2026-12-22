@@ -281,7 +281,7 @@ export class DustDevils {
       hold: 0.25,
       swell: 0.3,
       dissolve: true,
-      quads: true,
+      body: true,
       wind: this.still,
       glide: 1.5,
     });

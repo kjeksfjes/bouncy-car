@@ -51,6 +51,7 @@ import { updateSandStreamers } from './render/sandStreamers';
 import { StormLightning } from './render/stormLightning';
 import { NearStrike } from './render/nearStrike';
 import { smokeWind } from './render/smoke';
+import { smokeBody } from './render/smokeBody';
 import { StrikeFire } from './render/strikeFire';
 import { StormSparks } from './render/stormSparks';
 import { CarLabels } from './render/carLabels';
@@ -751,6 +752,12 @@ export class Game {
       else if (above && !this.photoMode) this.setMapView(!this.mapView);
       this.mapOverlay?.update({ position: this.car.position, quaternion: this.car.model.root.quaternion }, this.paused, this.terrain.loadedChunks());
     }
+    // Dev: Shift+K draws smoke as one body or puff by puff (it also presses K, so it goes first).
+    if (this.devMode && this.input.consume('shift:KeyK')) {
+      this.input.consume('KeyK');
+      smokeBody.on = !smokeBody.on;
+      this.hud.toast(smokeBody.on ? 'Smoke: one body' : 'Smoke: separate puffs');
+    }
     // Dev: switch the desert's look (K), to compare them over a while; kept for the next visit.
     if (this.devMode && this.input.consume('KeyK')) {
       this.desertLook = this.desertLook === 'reference' ? 'previous' : 'reference';
@@ -1063,6 +1070,7 @@ export class Game {
     this.juice.sandstorm = this.sandstorm.level;
     this.juice.stormWind.copy(this.sandstorm.wind());
     smokeWind.copy(this.sandstorm.wind()).multiplyScalar(this.sandstorm.level);
+    smokeBody.update(gt, smokeWind);
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.stormShade = this.stage.sunShade;
     this.juice.stormHaze = this.sandstorm.haze;
