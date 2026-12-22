@@ -180,7 +180,8 @@ export class Boulders {
     // Mesh scale stays on the object (Debris draws it); the collider already carries it. It reports
     // its strikes (see listen) from a force a little under its own weight's worth of a hit.
     desc.setDensity(ROCKS.density).setFriction(0.8).setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold((bed.mass * SOUND.from) / PHYSICS_STEP);
-    const body = this.debris.spawn(mesh, [desc], velocity, spin);
+    // A loose boulder is part of the world: it stays where it ends up (see Debris).
+    const body = this.debris.spawn(mesh, [desc], velocity, spin, 'lasting');
     this.loose.set(body.collider(0).handle, { size: rock.radius, heard: -Infinity });
     if (this.loose.size > SOUND.prune) for (const h of this.loose.keys()) if (!this.world.getCollider(h)) this.loose.delete(h);
   }

@@ -9,7 +9,8 @@ import type { TerrainField } from './terrainField';
 
 /**
  * Cleanup policy: never pop a piece out of existence in view. Hidden pieces
- * are removed outright; visible ones sink into the snow first.
+ * are removed outright; visible ones sink into the snow first. A lasting piece (see
+ * DebrisItem.lasting) is left be till it's far away.
  */
 const CLEANUP = {
   /** Live pieces above this count make the oldest one sink. */
@@ -57,6 +58,12 @@ interface DebrisItem {
   offACar: number;
   /** Still passing through the cars (see offACar). */
   passing: boolean;
+  /**
+   * Part of the world, not a scrap (a boulder knocked loose, a varde's stones): it stays where it
+   * ends up, in view or not, however many pieces there are, till it's far from the player (or fell
+   * through the ground).
+   */
+  lasting: boolean;
 }
 
 const _p = new THREE.Vector3();
@@ -91,9 +98,11 @@ export class Debris {
 
   /**
    * `object` must already be a direct child of the scene, placed in world space. Returns the new body.
-   * @param offACar it's just come off a car: it passes through the cars for a moment (see OFF_A_CAR_TIME)
+   * @param kind 'offACar': it's just come off a car, so it passes through the cars for a moment (see
+   *   OFF_A_CAR_TIME); 'lasting': part of the world, not a scrap, so it stays where it ends up (see
+   *   DebrisItem.lasting)
    */
-  spawn(object: THREE.Object3D, colliders: RAPIER.ColliderDesc[], linvel: THREE.Vector3, angvel: THREE.Vector3, offACar = false): RAPIER.RigidBody {
+  spawn(object: THREE.Object3D, colliders: RAPIER.ColliderDesc[], linvel: THREE.Vector3, angvel: THREE.Vector3, kind?: 'offACar' | 'lasting'): RAPIER.RigidBody {
     const p = object.position;
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
@@ -104,7 +113,7 @@ export class Debris {
         .setCcdEnabled(true),
     );
     for (const desc of colliders) this.world.createCollider(desc, body);
-    this.track(object, body, offACar);
+    this.track(object, body, kind === 'offACar', kind === 'lasting');
     return body;
   }
 
@@ -122,13 +131,13 @@ export class Debris {
     this.removeObject(item);
   }
 
-  private track(object: THREE.Object3D, body: RAPIER.RigidBody, offACar: boolean): void {
+  private track(object: THREE.Object3D, body: RAPIER.RigidBody, offACar: boolean, lasting = false): void {
     const t = body.translation();
     const r = body.rotation();
     const pos = new THREE.Vector3(t.x, t.y, t.z);
     const quat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
     if (offACar) setGroups(body, OFF_A_CAR);
-    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat, offACar: offACar ? OFF_A_CAR_TIME : 0, passing: offACar });
+    this.items.push({ body, object, restTime: 0, sinking: null, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat, offACar: offACar ? OFF_A_CAR_TIME : 0, passing: offACar, lasting });
     this.enforceCap();
   }
 
@@ -166,7 +175,7 @@ export class Debris {
   }
 
   private enforceCap(): void {
-    const live = this.items.filter((i) => i.sinking === null);
+    const live = this.items.filter((i) => i.sinking === null && !i.lasting);
     if (live.length > CLEANUP.maxPieces) this.startSinking(live[0]);
   }
 
@@ -207,12 +216,12 @@ export class Debris {
       const underground = !far && t.y < this.field.height(t.x, t.z) - C.underground;
       const visible = !far && !underground && view.canSee(_p, C.viewRadius);
 
-      if (!visible && (far || underground || item.restTime > C.hiddenRestTime)) {
+      if (!visible && (far || underground || (!item.lasting && item.restTime > C.hiddenRestTime))) {
         this.world.removeRigidBody(body);
         this.removeObject(item);
         return false;
       }
-      if (visible && item.restTime > C.visibleRestTime) this.startSinking(item);
+      if (visible && !item.lasting && item.restTime > C.visibleRestTime) this.startSinking(item);
       return true;
     });
   }

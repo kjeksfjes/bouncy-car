@@ -1337,7 +1337,7 @@ export class Car {
       .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
       .setDensity(400)
       .setFriction(0.6);
-    this.debris.spawn(hubcap, [collider], vel, spin, true);
+    this.debris.spawn(hubcap, [collider], vel, spin, 'offACar');
     this.events?.clank(this, hubcap.position.clone(), 0.25);
   }
 
@@ -1428,7 +1428,7 @@ export class Car {
     _arm.subVectors(object.position, this.currPos).setY(0).normalize().multiplyScalar(1.5 + Math.random() * 1.5);
     vel.add(_arm).add(_tmp.set(0, 1.5 + Math.random() * 2, 0));
     const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(8);
-    this.debris.spawn(object, colliders, vel, spin, true);
+    this.debris.spawn(object, colliders, vel, spin, 'offACar');
   }
 
   /** Velocity of the car body at a world-space point. */

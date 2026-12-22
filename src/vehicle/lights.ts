@@ -854,7 +854,7 @@ export class CarLights {
     this.removeWire(f);
     const spin = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(10);
     const collider = RAPIER.ColliderDesc.cuboid(f.half.x, f.half.y, f.half.z).setDensity(300).setFriction(0.8);
-    this.debris.spawn(f.group, [collider], velocity, spin, true);
+    this.debris.spawn(f.group, [collider], velocity, spin, 'offACar');
   }
 
   private removeWire(f: Fixture): void {
