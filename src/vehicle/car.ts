@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CAR_BODY } from '../world/collisionGroups';
+import type { EngineTune } from '../audio/engineTunes';
 import { hullRoles, terrainMeshes } from '../world/hullHooks';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
@@ -423,6 +424,8 @@ export class Car {
     private readonly debris: Debris,
     spawn: THREE.Vector3,
     yaw: number,
+    /** How its engine sounds (see ENGINE_TUNES). */
+    readonly engineTune: EngineTune,
     paint = cfg.look.paint,
   ) {
     const [cx, cy, cz] = cfg.centerOfMass;

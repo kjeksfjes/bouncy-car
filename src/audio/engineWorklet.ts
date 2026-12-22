@@ -17,20 +17,13 @@
  *   each one goes with its flame out of the tip.
  *
  * How uneven, hard and lumpy it all is comes from the caller's tune (see PulseTune): in
- * `processorOptions.tune` at the start, and in a `{ tune }` message to change it while it runs.
+ * `processorOptions.tune`. A tune with six cylinders makes it a straight six.
  *
  * Output channel 0 is the exhaust, for the caller's chest/muffler filters; channel 1 the mechanical
  * knock, unfiltered. Loaded from a Blob URL (see loadEngineWorklet), so it's plain JavaScript in a string.
  */
 const SOURCE = /* js */ `
-// Bank of each firing, in firing order 1-8-4-3-6-5-7-2 (odd cylinders on the left bank).
-const BANK = [0, 1, 1, 0, 1, 0, 0, 1];
 // Feel values, tuned by ear.
-const PIPE = {
-  // Round trip down each pipe and back (s): ~2.7 m of hot exhaust (~450 m/s). Different lengths
-  // colour the two banks differently; the resonances sit at odd multiples of 1 / (2 · delay).
-  delay: [0.0118, 0.0134],
-};
 const PULSE = {
   // The blowdown's length in crank degrees: off throttle, and how much load shortens it.
   degrees: 40,
@@ -50,7 +43,7 @@ const LOPE = {
   weak: 0.3,
 };
 
-class V8Engine extends AudioWorkletProcessor {
+class PulseEngine extends AudioWorkletProcessor {
   static get parameterDescriptors() {
     return [
       { name: 'rpm', defaultValue: 800, minValue: 0, maxValue: 9000, automationRate: 'k-rate' },
@@ -67,7 +60,6 @@ class V8Engine extends AudioWorkletProcessor {
     this.alive = true;
     this.port.onmessage = (e) => {
       if (e.data === 'stop') this.alive = false;
-      else if (e.data.tune) this.tune = e.data.tune;
       else if (e.data.pop !== undefined) {
         // Unburnt fuel going off in the hot pipe: a bang down that bank's pipe.
         const bank = e.data.pop;
@@ -81,8 +73,8 @@ class V8Engine extends AudioWorkletProcessor {
     this.kick = [0, 0];
     this.blowdown = [0, 0];
     this.crack = [0, 0];
-    this.pipe = PIPE.delay.map((d) => new Float32Array(Math.ceil(d * sampleRate) + 1));
-    this.pipeLength = PIPE.delay.map((d) => Math.round(d * sampleRate));
+    this.pipe = this.tune.pipes.map((d) => new Float32Array(Math.ceil(d * sampleRate) + 1));
+    this.pipeLength = this.tune.pipes.map((d) => Math.round(d * sampleRate));
     this.reflection = [0, 0];
     this.write = 0;
     this.noiseLow = 0;
@@ -119,8 +111,9 @@ class V8Engine extends AudioWorkletProcessor {
     // A slow random wander on top, mostly for a dying engine.
     this.drift += ((Math.random() - 0.5) * 0.02 - this.drift * 0.002) * (0.3 + idle);
     const rate = Math.max(0, rpm * (1 + lumpy * LOPE.rpm * this.lopeDepth * (surge - 0.35) + this.drift * (0.02 * idle + 0.15 * sick)));
-    // 8 cylinders, 4-stroke: 4 firings per crank revolution.
-    const step = ((rate / 60) * 4) / sampleRate;
+    // 4-stroke: half the cylinders fire each crank revolution.
+    const cylinders = tune.bank.length;
+    const step = ((rate / 60) * (cylinders / 2)) / sampleRate;
     // The blowdown lasts a share of the crank's rotation: long at idle, short at high revs and under load.
     const degrees = PULSE.degrees - PULSE.loadShortens * load;
     const decayTime = Math.min(PULSE.maxDecay, Math.max(PULSE.minDecay, degrees / (6 * Math.max(rate, 1)) / 3));
@@ -137,8 +130,8 @@ class V8Engine extends AudioWorkletProcessor {
       this.phase += step * (1 + (Math.random() - 0.5) * jitter);
       if (this.phase >= this.next) {
         this.phase -= this.next;
-        this.cylinder = (this.cylinder + 1) % 8;
-        this.next = 1 + tune.offset[(this.cylinder + 1) % 8];
+        this.cylinder = (this.cylinder + 1) % cylinders;
+        this.next = 1 + tune.offset[(this.cylinder + 1) % cylinders];
         let amp = tune.strength[this.cylinder] * (0.55 + 0.45 * load) * (1 + (Math.random() - 0.5) * 0.3 * idle);
         amp *= 1 + lumpy * tune.lope * this.lopeDepth * (surge - 0.4);
         if (surge < 0.2 && Math.random() < tune.weakChance * lumpy) amp *= LOPE.weak;
@@ -147,11 +140,11 @@ class V8Engine extends AudioWorkletProcessor {
           // Unburnt fuel sometimes goes off in the hot exhaust a moment later: a backfire.
           if (Math.random() < 0.25) this.pop = Math.round(sampleRate * (0.01 + Math.random() * 0.03));
         }
-        const bank = BANK[this.cylinder];
+        const bank = tune.bank[this.cylinder];
         this.kick[bank] += amp;
         this.crack[bank] += amp;
-        // A worn rod bearing knocks once per crank revolution (every 4 firings).
-        if (++this.crank % 4 === 0 && sick > 0.3) this.knockEnv += (sick - 0.3) * (0.7 + Math.random() * 0.6);
+        // A worn rod bearing knocks once per crank revolution.
+        if (++this.crank % (cylinders / 2) === 0 && sick > 0.3) this.knockEnv += (sick - 0.3) * (0.7 + Math.random() * 0.6);
       }
       if (this.pop > 0 && --this.pop === 0) {
         const bank = Math.random() < 0.5 ? 0 : 1;
@@ -185,10 +178,10 @@ class V8Engine extends AudioWorkletProcessor {
     return this.alive;
   }
 }
-registerProcessor('v8-engine', V8Engine);
+registerProcessor('pulse-engine', PulseEngine);
 `;
 
-export const ENGINE_PROCESSOR = 'v8-engine';
+export const ENGINE_PROCESSOR = 'pulse-engine';
 
 export function loadEngineWorklet(ctx: AudioContext): Promise<void> {
   const url = URL.createObjectURL(new Blob([SOURCE], { type: 'application/javascript' }));

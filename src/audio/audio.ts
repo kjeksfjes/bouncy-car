@@ -6,7 +6,7 @@ import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from 
 import { glassBreak, prepareGlass } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
-import { ENGINE_TUNES, type EngineTune, type EngineTuneName } from './engineTunes';
+import type { EngineTune } from './engineTunes';
 import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
 import { IDLE_RPM, SHIFT_RPM, gearRpm } from '../vehicle/engineRevs';
 import { loadNoiseWorklet, noiseNode } from './noiseWorklet';
@@ -46,9 +46,14 @@ const MIX = {
   master: 0.7,
   /** The storm's wind at full strength (see STORM). */
   storm: 0.32,
-  engine: 0.5,
-  /** AI engines sit well under the player's own (a share of `engine`). */
-  aiEngine: 0.25,
+  engine: 0.4,
+  /** AI engines sit under the player's own (a share of `engine`). */
+  aiEngine: 0.56,
+  /**
+   * The player's engine makes room for another car's: down to `to` of its level with one `full` m
+   * away, all of it back at `none` m.
+   */
+  makeRoom: { to: 0.7, full: 8, none: 25 },
   tyres: 0.3,
   scrape: 0.35,
   wind: 0.35,
@@ -283,7 +288,7 @@ class CarVoice {
     profile: AudioBuffer,
     private readonly level: number,
     own: boolean,
-    private tune: EngineTune,
+    private readonly tune: EngineTune,
   ) {
     this.horn = hornTones(own);
     this.panner = new PannerNode(ctx, PANNER);
@@ -337,17 +342,6 @@ class CarVoice {
     this.drag = new DragChain(ctx, noise, this.panner);
   }
 
-  /** Another engine sound, from now on (see ENGINE_TUNES); what throttle and revs move follows in update. */
-  setTune(tune: EngineTune): void {
-    const now = this.ctx.currentTime;
-    this.tune = tune;
-    this.engine.port.postMessage({ tune: tune.pulses });
-    this.chest.gain.setTargetAtTime(tune.chest, now, 0.05);
-    this.growl.frequency.setTargetAtTime(tune.growlAt, now, 0.05);
-    this.rasp.frequency.setTargetAtTime(tune.raspAt, now, 0.05);
-    this.bias.offset.setTargetAtTime(tune.bias, now, 0.05);
-  }
-
   /** Sounds its horn (see horn.ts), from where it is. */
   sound(pattern: HonkPattern | readonly Press[], level: number): void {
     this.honk = honk(this.ctx, this.panner, this.noise, this.horn, pattern, level);
@@ -371,9 +365,10 @@ class CarVoice {
 
   /**
    * @param pitch slow motion lowers the engine (see AudioEngine.setTimeScale)
-   * @param engineOn false silences the engine (the rest of the car is still heard)
+   * @param doppler bends the engine's pitch as the car comes and goes (see AudioEngine.doppler)
+   * @param engineLevel how loud the engine is, against as loud as it goes (0 silences it; the rest of the car is still heard)
    */
-  update(dt: number, car: Car, pitch: number, engineOn: boolean): void {
+  update(dt: number, car: Car, pitch: number, doppler: number, engineLevel: number): void {
     const now = this.ctx.currentTime;
     const p = car.position;
     this.panner.positionX.setTargetAtTime(p.x, now, 0.02);
@@ -393,7 +388,7 @@ class CarVoice {
     const alive = car.engineAlive || stalling ? 1 : 0;
     const load = car.engineAlive ? throttle : 0;
     const revs = this.rpm / SHIFT_RPM;
-    this.engine.parameters.get('rpm')!.setTargetAtTime(this.rpm * pitch, now, 0.03);
+    this.engine.parameters.get('rpm')!.setTargetAtTime(this.rpm * this.tune.revs * pitch * doppler, now, 0.03);
     this.engine.parameters.get('load')!.setTargetAtTime(load, now, 0.05);
     // Runs clean while alive; dying, it misfires, backfires and knocks as it stalls.
     this.engine.parameters.get('health')!.setTargetAtTime(car.engineAlive ? 1 : 0, now, 0.1);
@@ -406,7 +401,7 @@ class CarVoice {
     const muffler = (tune.muffler + revs * tune.mufflerRevs + load * tune.mufflerLoad) * pitch;
     for (const filter of this.muffler) filter.frequency.setTargetAtTime(muffler, now, 0.05);
     const loud = (0.7 + 0.3 * load) * THREE.MathUtils.lerp(tune.levelShut, tune.levelOpen, load);
-    this.engineGain.gain.setTargetAtTime(MIX.engine * this.level * alive * (engineOn ? 1 : 0) * loud, now, 0.08);
+    this.engineGain.gain.setTargetAtTime(MIX.engine * this.level * alive * engineLevel * loud, now, 0.08);
 
     this.tyres(dt, car, speed, pitch);
     this.scrape(dt, car, pitch);
@@ -526,7 +521,6 @@ export class GameAudio implements CarEvents {
   private paused = false;
   private volume = 1;
   private enginesOff = false;
-  private tune: EngineTuneName = 'stock';
   private eagerHonks = false;
   private snow = 0;
   private wind = 0;
@@ -538,7 +532,6 @@ export class GameAudio implements CarEvents {
       this.engine.setMuted(this.muted || this.paused);
       this.engine.setVolume(this.volume);
       this.engine.setEnginesOff(this.enginesOff);
-      this.engine.setTune(this.tune);
       this.engine.setEagerHonks(this.eagerHonks);
       this.engine.setSnow(this.snow);
       this.engine.setWind(this.wind);
@@ -567,12 +560,6 @@ export class GameAudio implements CarEvents {
   setEnginesOff(off: boolean): void {
     this.enginesOff = off;
     this.engine?.setEnginesOff(off);
-  }
-
-  /** Which engine sound the cars have (see ENGINE_TUNES). */
-  setTune(tune: EngineTuneName): void {
-    this.tune = tune;
-    this.engine?.setTune(tune);
   }
 
   /** Dev: AI cars honk at every pass and answer every honk (see HONKS). Returns whether they do. */
@@ -758,7 +745,6 @@ class AudioEngine {
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
   private enginesOff = false;
-  private tune: EngineTune = ENGINE_TUNES.stock;
   /** Dev: AI cars honk at every pass and answer every honk, with no pause between (see HONKS). */
   private eagerHonks = false;
   /**
@@ -860,11 +846,6 @@ class AudioEngine {
     this.enginesOff = off;
   }
 
-  setTune(name: EngineTuneName): void {
-    this.tune = ENGINE_TUNES[name];
-    for (const voice of this.voices.values()) voice.setTune(this.tune);
-  }
-
   setEagerHonks(eager: boolean): void {
     this.eagerHonks = eager;
   }
@@ -912,10 +893,14 @@ class AudioEngine {
         this.voices.delete(car);
       }
     }
+    const room = MIX.makeRoom;
+    const nearest = cars.reduce((least, car, i) => (i > 0 && car.engineAlive ? Math.min(least, car.position.distanceTo(cars[0].position)) : least), Infinity);
+    const ownLevel = THREE.MathUtils.lerp(room.to, 1, THREE.MathUtils.smoothstep(nearest, room.full, room.none));
     cars.forEach((car, i) => {
       let voice = this.voices.get(car);
-      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine, i === 0, this.tune)));
-      voice.update(dt, car, this.pitch, !this.enginesOff);
+      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine, i === 0, car.engineTune)));
+      // The player's own car keeps its pitch: the camera swinging round it would bend it all the time.
+      voice.update(dt, car, this.pitch, i === 0 ? 1 : this.doppler(car), this.enginesOff ? 0 : i === 0 ? ownLevel : 1);
       voice.hush(this.rolloff(), this.dullAt(car.position.distanceTo(this.ear)));
     });
 

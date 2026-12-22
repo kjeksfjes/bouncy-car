@@ -4,7 +4,7 @@ import { fitBeamGround, HEAD_BEAM_SHAPE, headBeamStrength } from './vehicle/head
 import { lightGround } from './render/headlightGround';
 import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './constants';
 import { GameAudio } from './audio/audio';
-import { ENGINE_TUNES, ENGINE_TUNE_NAMES, type EngineTuneName } from './audio/engineTunes';
+import { ENGINE_TUNES, type EngineTune } from './audio/engineTunes';
 import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
 import { Input } from './input';
@@ -464,7 +464,7 @@ export class Game {
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
-    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint) => this.newCar(at, yaw, paint), COUPE_70S.look.paint);
+    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint, engine) => this.newCar(at, yaw, engine, paint), COUPE_70S.look.paint);
     this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
     this.compass = new Compass(document.getElementById('hud')!);
@@ -528,7 +528,7 @@ export class Game {
 
     const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
-    this.car = this.newCar(spawn, 0);
+    this.car = this.newCar(spawn, 0, ENGINE_TUNES.bigCam);
     this.car.hangFreshener();
     this.splits.setStart(start);
     if (this.devMode && this.devKept.grid) this.lineUp();
@@ -562,8 +562,8 @@ export class Game {
     this.carLabels.update(dt, this.traffic.cars, this.car.position, this.stage.camera, canvas.clientHeight, !this.photoMode && !this.mapView);
   }
 
-  private newCar(position: THREE.Vector3, yaw: number, paint?: string): Car {
-    const car = new Car(COUPE_70S, this.world, this.stage.scene, this.debris, position, yaw, paint);
+  private newCar(position: THREE.Vector3, yaw: number, engine: EngineTune, paint?: string): Car {
+    const car = new Car(COUPE_70S, this.world, this.stage.scene, this.debris, position, yaw, engine, paint);
     car.events = fanOut(this.audio, this.juice, this.birds, this.litter, {
       impact: (...hit) => this.crashed(...hit),
       glass: (broken) => this.broke(broken),
@@ -727,17 +727,6 @@ export class Game {
       const enginesOff = this.audio.toggleEngines();
       this.keepDev({ enginesOff });
       this.hud.toast(enginesOff ? 'ENGINES OFF' : 'ENGINES ON');
-    }
-    // Dev: the next engine sound (5) or the one before (Shift+5, which also presses 5, so it goes first).
-    if (this.devMode) {
-      const back = this.input.consume('shift:Digit5');
-      if (this.input.consume('Digit5') || back) {
-        const at = ENGINE_TUNE_NAMES.indexOf(this.devKept.engineTune) + (back ? -1 : 1);
-        const engineTune = ENGINE_TUNE_NAMES[(at + ENGINE_TUNE_NAMES.length) % ENGINE_TUNE_NAMES.length];
-        this.audio.setTune(engineTune);
-        this.keepDev({ engineTune });
-        this.hud.toast(`ENGINE: ${ENGINE_TUNES[engineTune].label}`);
-      }
     }
     // Photo mode: 1, 2 and 3 set what the camera keeps to (see PhotoLock).
     const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : null;
@@ -1703,7 +1692,6 @@ export class Game {
     this.terrain.inspect = null;
     this.hud.setInspect(null);
     this.audio.setEnginesOff(false);
-    this.audio.setTune(DEV_DEFAULTS.engineTune);
     this.audio.setEagerHonks(false);
     if (this.devKept.colliders) this.colliderView.toggle();
     this.keepDev(DEV_DEFAULTS);
@@ -1718,15 +1706,14 @@ export class Game {
 
   /** Dev: lights up the dev card's rows for what's on now. */
   private markDevCard(): void {
-    const { enginesOff, engineTune, eagerHonks, colliders, grid } = this.devKept;
-    this.hud.setDevActive({ enginesOff, engineTune: engineTune !== DEV_DEFAULTS.engineTune, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
+    const { enginesOff, eagerHonks, colliders, grid } = this.devKept;
+    this.hud.setDevActive({ enginesOff, eagerHonks, colliders, grid, inspect: this.inspectMode !== null, mapView: this.mapView, mapOverlay: this.mapOverlay !== null });
   }
 
   /** Dev: the settings as they were left last time (see DEV_STORE). */
   private restoreDev(): void {
     const kept = this.devKept;
     this.audio.setEnginesOff(kept.enginesOff);
-    this.audio.setTune(kept.engineTune);
     this.audio.setEagerHonks(kept.eagerHonks);
     if (kept.colliders) this.colliderView.toggle();
     this.inspectMode = kept.inspect;
@@ -2013,7 +2000,7 @@ export class Game {
     // Clear of a trunk or boulder the wreck lies against, where it can drive on (see clearPose), as a reset is.
     const to = clearPose(this.obstacles, this.groundHeight, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
     this.car.dispose();
-    this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw);
+    this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, ENGINE_TUNES.bigCam);
     this.car.hangFreshener();
   }
 }
@@ -2037,20 +2024,19 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
 }
 
 /**
- * Dev mode's settings that stay on until switched off: silenced engines (E), the engine sound
- * (5), AI cars that always honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
+ * Dev mode's settings that stay on until switched off: silenced engines (E), AI cars that always
+ * honk (Shift+E), the collider view (0), the terrain inspection view (I), starting with the AI
  * cars lined up beside you (Shift+N). Kept in the browser under DEV_STORE, so a reload in dev mode
  * comes back with them; leaving dev mode clears them.
  */
 interface DevSettings {
   enginesOff: boolean;
-  engineTune: EngineTuneName;
   eagerHonks: boolean;
   colliders: boolean;
   inspect: InspectMode | null;
   grid: boolean;
 }
-const DEV_DEFAULTS: DevSettings = { enginesOff: false, engineTune: 'stock', eagerHonks: false, colliders: false, inspect: null, grid: false };
+const DEV_DEFAULTS: DevSettings = { enginesOff: false, eagerHonks: false, colliders: false, inspect: null, grid: false };
 
 /** What a lined-up car does while it waits for the player's throttle. */
 const HOLD_STILL: CarInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, holdStill: true };
@@ -2064,8 +2050,7 @@ function storedDev(): DevSettings {
   return {
     ...DEV_DEFAULTS,
     ...parsed,
-    // A sound or view kept by name may be gone from a later build.
-    engineTune: ENGINE_TUNE_NAMES.find((name) => name === parsed.engineTune) ?? DEV_DEFAULTS.engineTune,
+    // A view kept by name may be gone from a later build.
     inspect: INSPECT_MODES.find((mode) => mode === parsed.inspect) ?? null,
   };
 }

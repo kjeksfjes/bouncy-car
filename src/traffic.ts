@@ -6,6 +6,7 @@ import type { Terrain } from './world/terrain';
 import type { TerrainField } from './world/terrainField';
 import type { Obstacles } from './world/details';
 import { newPaint } from './vehicle/carPaint';
+import { ENGINE_TUNES, pickAiTune, varied, type EngineTune, type EngineTuneName } from './audio/engineTunes';
 import { loadPaintNames, type PaintNames } from './vehicle/paintNames';
 import { clearPose } from './vehicle/clearPose';
 import type { RaceDriver } from './race';
@@ -68,9 +69,11 @@ export interface AiCar {
   /** Its paint (hex), made for it (see newPaint), and the colour's name, once the names have loaded (see PaintNames). */
   paint: string;
   name: string | null;
+  /** Which engine sound it has, and its own take on it, kept when it gets a new car (see varied). */
+  engine: { name: EngineTuneName; tune: EngineTune };
 }
 
-type CarFactory = (position: THREE.Vector3, yaw: number, paint: string) => Car;
+type CarFactory = (position: THREE.Vector3, yaw: number, paint: string, engine: EngineTune) => Car;
 
 const _spot = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -175,7 +178,7 @@ export class Traffic {
       // Clear of a trunk or boulder the wreck lies against, where it can drive on, as the player's new car is.
       const to = clearPose(this.obstacles, this.ground, p.x, p.z, yaw) ?? { x: p.x, z: p.z, yaw };
       a.car.dispose();
-      a.car = this.createCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, a.paint);
+      a.car = this.createCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, a.paint, a.engine.tune);
     }
     this.wrecks.clear();
 
@@ -240,10 +243,12 @@ export class Traffic {
   private spawn(at: THREE.Vector3, yaw = (Math.random() - 0.5) * 0.4, rolling = 0.8, style: DriverStyle): void {
     const T = TRAFFIC;
     const paint = newPaint(this.playerPaint, this.active.map((a) => a.paint));
-    const car = this.createCar(at, yaw, paint);
+    const engineName = pickAiTune(style.bold, this.active.map((a) => a.engine.name));
+    const engine = { name: engineName, tune: varied(ENGINE_TUNES[engineName]) };
+    const car = this.createCar(at, yaw, paint, engine.tune);
     const speed = THREE.MathUtils.randFloat(...T.rollingSpeed) * rolling;
     car.body.setLinvel({ x: -Math.sin(yaw) * speed, y: 0, z: -Math.cos(yaw) * speed }, true);
-    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, style), paint, name: null });
+    this.active.push({ car, driver: new AiDriver(this.field, this.obstacles, style), paint, name: null, engine });
     this.nameCars();
   }
 
