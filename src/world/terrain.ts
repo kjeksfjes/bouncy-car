@@ -614,6 +614,31 @@ export function meshHeight(field: TerrainField, x: number, z: number): number {
 }
 
 /**
+ * The drawn ground triangle at (x, z) (see meshHeight): its `middle` and `normal`, which its colour
+ * comes from (see chunkData), so what lies on it can go by the ground it shows.
+ */
+export function meshFace(field: TerrainField, x: number, z: number, middle: THREE.Vector3, normal: THREE.Vector3): void {
+  const step = CHUNK_SIZE / CHUNK_RES;
+  const gi = Math.floor(x / step);
+  const gj = Math.floor(z / step);
+  const tx = x / step - gi;
+  const tz = z / step - gj;
+  const a = field.height(gi * step, gj * step);
+  const b = field.height(gi * step, (gj + 1) * step);
+  const c = field.height((gi + 1) * step, gj * step);
+  const d = field.height((gi + 1) * step, (gj + 1) * step);
+  const bc = cellSplit(field, gi, gj, a, b, c, d);
+  // The middle, in cells from the corner a: a third of its corners' sum. And its rise per cell.
+  const first = bc ? tx + tz <= 1 : tz >= tx;
+  const mx = (first ? 1 : 2) / 3;
+  const mz = (first === bc ? 1 : 2) / 3;
+  const riseX = first === bc ? c - a : d - b;
+  const riseZ = first ? b - a : d - c;
+  middle.set((gi + mx) * step, planeHeight(bc, a, b, c, d, mx, mz), (gj + mz) * step);
+  normal.set(-riseX, step, -riseZ).normalize();
+}
+
+/**
  * Height inside one grid cell at (tx, tz) (0..1 across it) on its two triangles, from its corner
  * heights a (x0, z0), b (x0, z1), c (x1, z0), d (x1, z1), split from b to c if `bc`, else a to d.
  */

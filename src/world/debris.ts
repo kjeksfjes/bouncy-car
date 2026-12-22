@@ -72,7 +72,7 @@ const _p = new THREE.Vector3();
 export class Debris {
   private items: DebrisItem[] = [];
   private readonly shards: Shards;
-  /** Oil and coolant stains left on the snow by leaking cars. */
+  /** Oil and coolant stains left on the ground by leaking cars. */
   readonly fluids: Fluids;
 
   constructor(
@@ -83,7 +83,7 @@ export class Debris {
     surfaceHeight: (x: number, z: number) => number,
   ) {
     this.shards = new Shards(scene, field);
-    this.fluids = new Fluids(scene, surfaceHeight);
+    this.fluids = new Fluids(scene, surfaceHeight, field);
   }
 
   /** Compiles the glass shards' shaders in the next render (see Shards.warmUp). */

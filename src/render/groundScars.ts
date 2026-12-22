@@ -3,7 +3,7 @@ import { addSnowGlitter } from './snowGlitter';
 import { lightGroundByBeams } from './headlightGround';
 import { dullGround } from './sandRipples';
 import { IMPRINT } from '../world/imprints';
-import { GROUND_ORDER } from './groundOrder';
+import { GROUND_ORDER, SAND_TRACKS_ORDER } from './groundOrder';
 import { replaceOnce } from './shaderPatch';
 
 /**
@@ -301,6 +301,8 @@ export class GroundScars {
    */
   private readonly flat = { value: 0 };
   private readonly ruts = new WeakMap<object, Rut>();
+  /** Called for each piece of sand track laid: from where to where, and how wide (m). */
+  onPressed: ((from: THREE.Vector3, to: THREE.Vector3, width: number) => void) | null = null;
   /** Ruts started so far, for each new one's layer (see SCARS.layers). */
   private started = 0;
 
@@ -395,8 +397,8 @@ export class GroundScars {
     // Scars lie all along the descent: one bounding sphere can't cover them usefully.
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
-    // With the ground, after a car's cabin lid (see GROUND_ORDER).
-    mesh.renderOrder = GROUND_ORDER;
+    // With the ground, after a car's cabin lid (see GROUND_ORDER); tracks in sand under the stains.
+    mesh.renderOrder = look.sand ? SAND_TRACKS_ORDER : GROUND_ORDER;
     scene.add(mesh);
   }
 
@@ -526,6 +528,7 @@ export class GroundScars {
     const [A, B, C, D, E, F] = station.points;
     const turf = rut.last.turf;
     if (T) {
+      this.onPressed?.(rut.last.at, at, width);
       // Each half lit as if it sloped down to the middle line (its normal leaning that way); the
       // fades outside blend the light and colour back to the sand's. Its depth blends from the
       // last cross-section to this one.

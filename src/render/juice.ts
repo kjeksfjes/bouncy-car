@@ -804,6 +804,11 @@ export class Juice implements CarEvents {
    * `STORM_DUST` puffs of their own plume a second would (see DustCover.plume), at its worst.
    */
   sandstorm = 0;
+  /** Calls `pressed` wherever a tyre or the car's body presses a track into sand (see GroundScars.onPressed). */
+  onSandPressed(pressed: GroundScars['onPressed']): void {
+    this.tracks.onPressed = this.marks.onPressed = pressed;
+  }
+
   /**
    * How thick a sandstorm's dust is in the air (0..1, see Sandstorm.haze): it hides the sun, so the
    * sand the cars throw is lit as in shade, and dims and dulls it in the flat light (see STORM_SAND);

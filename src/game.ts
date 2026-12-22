@@ -506,6 +506,7 @@ export class Game {
     );
     this.lensDirt = new LensDirt(this.stage.camera);
     this.juice.lens = this.lensDirt;
+    this.juice.onSandPressed((from, to, width) => this.debris.fluids.press(from, to, width));
     this.stage.lens = this.lensDirt;
     this.pauseMenu = new PauseMenu(document.getElementById('paused')!, this.settings, (settings) => {
       this.settings = settings;
