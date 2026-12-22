@@ -248,17 +248,20 @@ const _grindCentre = new THREE.Vector3();
 const _shift = new THREE.Vector3();
 
 /**
- * Sliding upside down, the car rides on a short cushion between its top corners (the cabin's and the
- * deck's) and the terrain, as it rides on its suspension the right way up: the body's hard boxes
+ * Sliding on its roof or side, the car rides on a short cushion between its boxes' corners (on its
+ * roof the top ones, the cabin's and the deck's; on its side the lower body's, and points halfway
+ * between them, as it's long) and the terrain, as it rides on its suspension the right way up: the body's hard boxes
  * alone would be knocked up by every edge between the ground's faces, and hop from one to the next.
  * Each corner's spring starts `reach` m off the ground; four of them carry the car `sag` m into
  * that, damped by `damping` (1 = no bounce). A corner closing faster than `maxClosing` m/s is
- * damped no harder than at that, so a real landing still goes through to the hard roof and dents it.
+ * damped no harder than at that, so a real landing still goes through to the hard body and dents it.
  * `friction` as the boxes have against the ground (the mean of 0.2 and the terrain's 0.6). In play
- * from `tilt` (−1..1, how far its up points down: none .. full) and `speed` (m/s: none .. full), so
- * it lies on the ground itself once it stops. Feel values.
+ * from `tilt` (−1..1, how far its up points down: none .. full) or `side` (0..1, how far its left or
+ * right does, so not on its nose or tail) and `speed` (m/s: none .. full), so it lies on the ground
+ * itself once it stops. `onSide`: the reach and sag there; each edge carries its share of the weight,
+ * or the heavy floor's would sink deeper and tip the car back onto its wheels. Feel values.
  */
-const ROOF_RIDE = { reach: 0.16, sag: 0.09, damping: 0.8, maxClosing: 2.5, friction: 0.4, tilt: [0.2, 0.6], speed: [0.5, 3] } as const;
+const ROOF_RIDE = { reach: 0.16, sag: 0.09, damping: 0.8, maxClosing: 2.5, friction: 0.4, tilt: [0.2, 0.6], side: [0.85, 0.97], speed: [0.5, 3], onSide: { reach: 0.13, sag: 0.06 } } as const;
 /** Its rays start this far above a corner (m), inside the car, so a corner pressed into the ground still finds it. */
 const ROOF_RIDE_RAY = 0.5;
 
@@ -477,7 +480,7 @@ export class Car {
       hullRoles.set(collider.handle, role);
     }
     this.roofRide = [this.cabinCollider, this.groundCollider].map((collider) => ({
-      collider, points: Array.from({ length: 4 }, () => new THREE.Vector3()), count: 0, normal: new THREE.Vector3(),
+      collider, points: Array.from({ length: 8 }, () => new THREE.Vector3()), count: 0, normal: new THREE.Vector3(),
     }));
     // The ground box never sinks.
     this.hullOffsets.delete(this.groundCollider.handle);
@@ -841,30 +844,41 @@ export class Car {
     this.panels.step(dt);
   }
 
-  /** Cushions the car's top corners off the terrain while it slides upside down (see ROOF_RIDE). */
+  /** Cushions the car's corners off the terrain while it slides on its roof or side (see ROOF_RIDE). */
   private rideOnRoof(dt: number): void {
     const R = ROOF_RIDE;
     for (const ride of this.roofRide) ride.count = 0;
-    const share = THREE.MathUtils.smoothstep(-_up.y, R.tilt[0], R.tilt[1]) * THREE.MathUtils.smoothstep(_lin.length(), R.speed[0], R.speed[1]);
+    const rightUp = 2 * (_q.x * _q.y + _q.w * _q.z);
+    const onRoof = THREE.MathUtils.smoothstep(-_up.y, R.tilt[0], R.tilt[1]);
+    const onItsSide = THREE.MathUtils.smoothstep(Math.abs(rightUp), R.side[0], R.side[1]);
+    const share = Math.max(onRoof, onItsSide) * THREE.MathUtils.smoothstep(_lin.length(), R.speed[0], R.speed[1]);
     if (share <= 0) return;
-    const quarter = this.cfg.mass / 4;
-    const stiffness = (quarter * GRAVITY) / R.sag;
-    const damping = 2 * R.damping * quarter * Math.sqrt(GRAVITY / R.sag);
+    const side = onItsSide > onRoof;
+    const { reach, sag } = side ? R.onSide : R;
+    const comY = this.body.localCom().y;
     for (const ride of this.roofRide) {
       const half = (ride.collider.shape as RAPIER.Cuboid).halfExtents;
       const offset = this.colliderOffsets.get(ride.collider.handle)!;
       ride.normal.set(0, 0, 0);
-      for (let i = 0; i < 4; i++) {
-        _corner.set(i % 2 ? half.x : -half.x, half.y, i < 2 ? half.z : -half.z).add(offset).applyQuaternion(_q).add(_p);
+      // On its side only the lower body carries it, each edge by its share of the weight.
+      if (side && ride.collider === this.cabinCollider) continue;
+      const low = THREE.MathUtils.clamp((offset.y + half.y - comY) / (2 * half.y), 0, 1);
+      for (let i = 0; i < 12 && ride.count < ride.points.length; i++) {
+        // Four edges along the car, each at its ends and halfway; on its roof only the top corners.
+        if (!side && (!(i & 2) || i >> 2 === 1)) continue;
+        _corner.set(i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, ((i >> 2) - 1) * half.z).add(offset).applyQuaternion(_q).add(_p);
+        const carried = side ? (this.cfg.mass * (i & 2 ? 1 - low : low)) / 3 : this.cfg.mass / 4;
+        const stiffness = (carried * GRAVITY) / sag;
+        const damping = 2 * R.damping * carried * Math.sqrt(GRAVITY / sag);
         _origin.copy(_corner);
         _origin.y += ROOF_RIDE_RAY;
         const hit = this.world.castRayAndGetNormal(
-          new RAPIER.Ray(_origin, DOWN), ROOF_RIDE_RAY + R.reach * 2, true, undefined, undefined, undefined, this.body, onTerrain,
+          new RAPIER.Ray(_origin, DOWN), ROOF_RIDE_RAY + reach * 2, true, undefined, undefined, undefined, this.body, onTerrain,
         );
         if (!hit) continue;
         const n = _roofNormal.set(hit.normal.x, hit.normal.y, hit.normal.z);
         const gap = hit.timeOfImpact - ROOF_RIDE_RAY;
-        const pressed = Math.min(R.reach, R.reach - gap * n.y);
+        const pressed = Math.min(reach, reach - gap * n.y);
         if (pressed <= 0) continue;
         // The corner's own velocity: along the normal, and what's left along the ground.
         _roofSlide.copy(_corner).sub(_com);
@@ -875,7 +889,7 @@ export class Car {
         const sliding = _roofSlide.length();
         _imp.copy(n).multiplyScalar(push);
         // Never past stopping the slide.
-        if (sliding > 1e-3) _imp.addScaledVector(_roofSlide, -Math.min(R.friction * push, (quarter * sliding) / 2) / sliding);
+        if (sliding > 1e-3) _imp.addScaledVector(_roofSlide, -Math.min(R.friction * push, (carried * sliding) / 2) / sliding);
         this.body.applyImpulseAtPoint(_imp, _corner, true);
         ride.normal.sub(n);
         // Where it presses: on the ground under the corner.
@@ -888,7 +902,7 @@ export class Car {
   private readonly roofRide: { collider: RAPIER.Collider; points: THREE.Vector3[]; count: number; normal: THREE.Vector3 }[];
 
   /**
-   * The cushion under an upside-down car (see ROOF_RIDE) counts as the body touching the ground,
+   * The cushion under a car on its roof or side (see ROOF_RIDE) counts as the body touching the ground,
    * where no contact of the same box already does: it scrapes, scratches and leaves marks.
    * @returns how fast it slides there (m/s), or null if it isn't pressing
    */
