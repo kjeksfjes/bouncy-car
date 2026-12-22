@@ -126,6 +126,12 @@ const DAMP = { colour: new THREE.Color('#0d5a38'), opacity: 0.78, patchy: 0.5, s
 const FILM = { colour: new THREE.Color('#1c4238'), opacity: 0.6 };
 
 /**
+ * Oil on grass and dirt soaks in too, but heavier than coolant: brown-black, `opacity` of its usual
+ * in the middle and `edge` of that at its soft rim (`soft`, share of its radius), a little `patchy`.
+ */
+const GRIME = { colour: new THREE.Color('#21180d'), opacity: 0.88, edge: 0.45, soft: 0.22, patchy: 0.3 };
+
+/**
  * Coolant just landed on sand, which drinks it at once: dark and wet with a soft edge (`soft`, share
  * of its radius), the sand showing through (at `opacity` of its usual), turning to SOAKED as it dries.
  */
@@ -149,6 +155,7 @@ function stainShader(shader: THREE.WebGLProgramParametersWithUniforms, time: { v
   shader.uniforms.dampCoolant = { value: DAMP.colour };
   shader.uniforms.filmCoolant = { value: FILM.colour };
   shader.uniforms.seepCoolant = { value: SEEP.colour };
+  shader.uniforms.grimeOil = { value: GRIME.colour };
   shader.vertexShader = patch(
     patch(
       shader.vertexShader,
@@ -192,6 +199,7 @@ uniform vec3 soakedCoolant;
 uniform vec3 dampCoolant;
 uniform vec3 filmCoolant;
 uniform vec3 seepCoolant;
+uniform vec3 grimeOil;
 varying vec2 vSpot;
 varying vec4 vStain;
 varying vec3 vSoil;
@@ -241,6 +249,7 @@ float bareSoil = max(0.0, 1.0 - vSoil.x - vSoil.y - vSoil.z);
 float melting = vSoil.x * coolant;
 float damp = bareSoil * coolant;
 float film = vSoil.z * coolant;
+float grime = bareSoil * (1.0 - coolant);
 float seep = vSoil.y * coolant;
 float grown = 0.3 + 0.7 * (1.0 - exp(-${f(F.spread)} * stainAge));
 grown *= mix(1.0, mix(${f(1 / F.melt)}, 1.0, 1.0 - exp(-stainAge / ${f(F.meltTime)})), melting);
@@ -248,7 +257,7 @@ float inside = stainShape(spot, grown);
 float dryTime = dot(vSoil, vec3(${f(F.wet.snow)}, ${f(F.wet.sand)}, ${f(F.wet.rock)})) + bareSoil * ${f(F.wet.soil)};
 float wet = exp(-pow(stainAge / dryTime, 1.5));
 // Its edge: crisp while wet, blurred where it soaks in, and wide in melting snow.
-float blur = max(0.06 + 0.22 * vSoil.y * (1.0 - wet) * (1.0 - coolant) + ${f(SEEP.soft)} * seep + 0.45 * melting + ${f(DAMP.soft)} * damp, fwidth(inside));
+float blur = max(0.06 + 0.22 * vSoil.y * (1.0 - wet) * (1.0 - coolant) + ${f(SEEP.soft)} * seep + 0.45 * melting + ${f(DAMP.soft)} * damp + ${f(GRIME.soft)} * grime, fwidth(inside));
 float cover = smoothstep(0.0, blur, inside);
 // Wearing thin in patches.
 float worn = smoothstep(${f(F.lifetime - F.fadeTime)}, ${f(F.lifetime)}, stainAge);
@@ -265,9 +274,11 @@ diffuseColor.a *= mix(1.0, ${f(DAMP.opacity)} * (1.0 - ${f(DAMP.patchy)} * drunk
 // Coolant is clear: thin at the edge it lets the ground through, deeper in it's stronger.
 float thick = mix(smoothstep(0.0, 0.6, inside), 1.0, film);
 diffuseColor.a *= cover * mix(1.0, mix(0.55, 0.95, thick), coolant) * mix(1.0, 0.75, soaked);
-diffuseColor.rgb *= mix(1.0, mix(1.15, 0.75, thick), melting);`,
+diffuseColor.rgb *= mix(1.0, mix(1.15, 0.75, thick), melting);
+diffuseColor.rgb = mix(diffuseColor.rgb, grimeOil, 0.9 * grime);
+diffuseColor.a *= mix(1.0, ${f(GRIME.opacity)} * mix(${f(GRIME.edge)}, 1.0, thick) * (1.0 - ${f(GRIME.patchy)} * drunk), grime);`,
   );
-  s = patch(s, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.92, 0.25 + 0.2 * damp + 0.3 * film + 0.5 * seep, wet);');
+  s = patch(s, '#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.92, 0.25 + 0.2 * damp + 0.3 * film + 0.5 * seep + 0.2 * grime, wet);');
   s = patch(
     s,
     '#include <opaque_fragment>',
