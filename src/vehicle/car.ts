@@ -1808,7 +1808,7 @@ export class Car {
     }
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
-    this.panels.sync(alpha, _sinkDir);
+    this.panels.sync(alpha, root, frameDt);
     if (this.freshener) {
       const v = this.body.linvel();
       this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);

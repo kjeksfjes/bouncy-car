@@ -17,17 +17,27 @@ interface HingedPanel {
   piece: CarPiece;
   body: RAPIER.RigidBody;
   joint: RAPIER.ImpulseJoint;
-  /** Physics poses of the last two steps, interpolated for rendering like the car body. */
-  prevPos: THREE.Vector3;
-  prevQuat: THREE.Quaternion;
-  currPos: THREE.Vector3;
-  currQuat: THREE.Quaternion;
+  /** Its hinge and, from there, its mesh's origin while closed (car-local). */
+  anchor: THREE.Vector3;
+  axis: THREE.Vector3;
+  arm: THREE.Vector3;
+  /** How far it has swung open (rad) at the last two physics steps, and as drawn (see sync). */
+  prevAngle: number;
+  currAngle: number;
+  drawnAngle: number;
 }
+
+/**
+ * How long (s of game time) a drawn panel takes to catch up with its physics' swing: knocked on the
+ * ground it can turn tens of degrees in one step, which slow motion would show as a jerk. Feel value.
+ */
+const SWING_EASE = 0.05;
 
 const _m = new THREE.Matrix4();
 const _rel = new THREE.Matrix4();
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _turn = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 
 /**
@@ -88,9 +98,7 @@ export class HingedPanels {
     swing.applyQuaternion(_q.set(r.x, r.y, r.z, r.w)).normalize().multiplyScalar(hinge.max > 0 ? 1 : -1);
     body.applyImpulse(swing.multiplyScalar(hinge.mass * 2), true);
 
-    const pos = mesh.position.clone();
-    const quat = mesh.quaternion.clone();
-    this.panels.push({ piece, body, joint, prevPos: pos.clone(), prevQuat: quat.clone(), currPos: pos, currQuat: quat });
+    this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), prevAngle: 0, currAngle: 0, drawnAngle: 0 });
     this.bodies.add(body.handle);
   }
 
@@ -111,38 +119,40 @@ export class HingedPanels {
       const a = p.body.angvel();
       const swing = Math.hypot(a.x - w.x, a.y - w.y, a.z - w.z);
       if (p.piece.hp <= -this.tuning.tearHp || swing > this.tuning.tearSwingSpeed) this.tear(i);
-      else capture(p);
+      else this.capture(p);
     }
   }
 
   /**
-   * Places panel meshes between their last two physics poses. Must use the same `alpha`
-   * as the car body: a raw physics pose against an interpolated car jumps by up to a
-   * whole step's travel every frame, which reads as fast vibration at speed. `sink` is the
-   * car's drawn sink into sand or snow, so the panels sit where the drawn body does.
+   * Hangs the panel meshes on the car as drawn (`root`, placed for this frame), swung as far as
+   * their physics are, between the last two steps (`alpha`), eased over `dt` s of game time (see
+   * SWING_EASE). Only the swing comes from the physics: a hard knock pulls the physics' hinge
+   * several centimetres apart for a few steps, and drawn there the panel would jerk off the car.
    */
-  sync(alpha: number, sink: THREE.Vector3): void {
+  sync(alpha: number, root: THREE.Object3D, dt: number): void {
+    const ease = 1 - Math.exp(-dt / SWING_EASE);
     for (const p of this.panels) {
-      p.piece.mesh.position.lerpVectors(p.prevPos, p.currPos, alpha).add(sink);
-      p.piece.mesh.quaternion.slerpQuaternions(p.prevQuat, p.currQuat, alpha);
+      p.drawnAngle += (THREE.MathUtils.lerp(p.prevAngle, p.currAngle, alpha) - p.drawnAngle) * ease;
+      const { position, quaternion } = p.piece.mesh;
+      quaternion.setFromAxisAngle(p.axis, p.drawnAngle);
+      position.copy(p.arm).applyQuaternion(quaternion).add(p.anchor).applyQuaternion(root.quaternion).add(root.position);
+      quaternion.premultiply(root.quaternion);
     }
   }
 
   /**
    * Moves every hanging panel by a world-space offset, keeping its motion: the car is carried
    * on by its crush mid-crash (see Car.advanceIntoCrush), and the panels go with it so the
-   * hinges aren't yanked. Only the latest snapshot moves, so the drawn panels slide there over
-   * the step, as the car does. One pressed against a trunk or rock is torn off instead: moved on
+   * hinges aren't yanked (drawn, they hang on the car anyway: see sync). One pressed against a trunk or rock is torn off instead: moved on
    * into it, it would be shoved back out, and its hinge would fling the car back with it.
    */
   shift(delta: THREE.Vector3): void {
     for (let i = this.panels.length - 1; i >= 0; i--) {
       if (this.againstObstacle(this.panels[i].body)) this.tear(i);
     }
-    for (const p of this.panels) {
-      const t = p.body.translation();
-      p.body.setTranslation({ x: t.x + delta.x, y: t.y + delta.y, z: t.z + delta.z }, true);
-      p.currPos.add(delta);
+    for (const { body } of this.panels) {
+      const t = body.translation();
+      body.setTranslation({ x: t.x + delta.x, y: t.y + delta.y, z: t.z + delta.z }, true);
     }
   }
 
@@ -162,8 +172,8 @@ export class HingedPanels {
     }
     // A teleport is a cut: no interpolating across it.
     for (const p of this.panels) {
-      capture(p);
-      capture(p);
+      this.capture(p);
+      p.prevAngle = p.drawnAngle = p.currAngle;
     }
   }
 
@@ -175,6 +185,17 @@ export class HingedPanels {
     }
     this.panels.length = 0;
     this.bodies.clear();
+  }
+
+  /** Reads how far the panel has swung now: its turn against the car, about its hinge (−π..π). */
+  private capture(p: HingedPanel): void {
+    p.prevAngle = p.currAngle;
+    const car = this.carBody.rotation();
+    const r = p.body.rotation();
+    _q.set(car.x, car.y, car.z, car.w).invert().multiply(_turn.set(r.x, r.y, r.z, r.w));
+    const along = _q.x * p.axis.x + _q.y * p.axis.y + _q.z * p.axis.z;
+    // The same turn either way round (q = −q): the short one.
+    p.currAngle = 2 * Math.atan2(_q.w < 0 ? -along : along, Math.abs(_q.w));
   }
 
   private tear(index: number): void {
@@ -201,16 +222,6 @@ export class HingedPanels {
     }
     return against;
   }
-}
-
-/** Shifts the panel's current physics pose into `prev` and reads the new one. */
-function capture(p: HingedPanel): void {
-  p.prevPos.copy(p.currPos);
-  p.prevQuat.copy(p.currQuat);
-  const t = p.body.translation();
-  const r = p.body.rotation();
-  p.currPos.set(t.x, t.y, t.z);
-  p.currQuat.set(r.x, r.y, r.z, r.w);
 }
 
 /**
