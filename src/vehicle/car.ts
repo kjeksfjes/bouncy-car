@@ -355,6 +355,8 @@ export class Car {
   private readonly afterfire: Afterfire;
   /** The air freshener on the rear-view mirror, if it has one (see hangFreshener). */
   private freshener: FreshenerSwing | null = null;
+  /** Where the freshener hangs from: its group, its place on an undamaged car, and the mirror housing's corners (vertices of the roof). */
+  private freshenerHook: { pivot: THREE.Object3D; rest: THREE.Vector3; roof: CarPiece; corners: number[] } | null = null;
   /** Its headlights' beams in the dust, one a side (see addHeadBeams). */
   readonly headBeams: THREE.Mesh[];
   /** How much of its headlamps the camera sees, 0..1, for their glare (see Game.seeGlares). */
@@ -1299,6 +1301,7 @@ export class Car {
       applyDent(this.model.pieces, local, dir, dent, radius, d.maxDent);
       this.lights.dent(local, dir, dent, radius, d.maxDent);
     }
+    this.moveFreshenerHook();
     // Lights leave from where the car really is (like breaking panels).
     this.snapRootToPhysics();
     const velocityAt = (world: THREE.Vector3) => this.pointVelocity(world);
@@ -1660,6 +1663,23 @@ export class Car {
     const { pivot, length } = buildFreshener(hang.at, hang.clear);
     this.model.root.add(pivot);
     this.freshener = new FreshenerSwing(pivot, length);
+    const roof = this.piece('roof');
+    const corners: number[] = [];
+    for (let i = 0; i < roof.original.length / 3; i++) {
+      if (hang.housing.containsPoint(_tmp.fromArray(roof.original, i * 3).add(roof.origin))) corners.push(i);
+    }
+    this.freshenerHook = { pivot, rest: hang.at, roof, corners };
+    this.moveFreshenerHook();
+  }
+
+  /** Puts the freshener's hanging point where the mirror now is: moved as far as its housing's corners are, by crush and dents. */
+  private moveFreshenerHook(): void {
+    if (!this.freshenerHook) return;
+    const { pivot, rest, roof, corners } = this.freshenerHook;
+    const now = roof.mesh.geometry.getAttribute('position').array;
+    pivot.position.set(0, 0, 0);
+    for (const i of corners) pivot.position.add(_tmp.fromArray(now, i * 3)).sub(_tmp.fromArray(roof.original, i * 3));
+    pivot.position.divideScalar(corners.length).add(rest);
   }
 
   /**

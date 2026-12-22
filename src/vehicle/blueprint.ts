@@ -571,14 +571,16 @@ function rearViewPlace(bp: CarBlueprint) {
 
 /**
  * Where something hung from the rear-view mirror's stalk hangs from (car-local): just above the
- * housing, in front of it (on the windshield's side), so it hangs clear of it; and how far below
- * that the housing's underside is.
+ * housing, in front of it (on the windshield's side), so it hangs clear of it; how far below that the
+ * housing's underside is; and the housing itself as a box, to find its corners in the roof's mesh.
  */
-export function rearViewHang(bp: CarBlueprint): { at: THREE.Vector3; clear: number } {
+export function rearViewHang(bp: CarBlueprint): { at: THREE.Vector3; clear: number; housing: THREE.Box3 } {
   const { zc, yc } = rearViewPlace(bp);
-  const [, h, d] = REAR_VIEW.size;
+  const [w, h, d] = REAR_VIEW.size;
   const above = 0.006;
-  return { at: new THREE.Vector3(0, yc + h / 2 + above, zc - d / 2 - 0.006), clear: h + above };
+  // A millimetre roomier than the housing, so rounding doesn't leave out its own corners.
+  const housing = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(0, yc, zc), new THREE.Vector3(w, h, d)).expandByScalar(0.001);
+  return { at: new THREE.Vector3(0, yc + h / 2 + above, zc - d / 2 - 0.006), clear: h + above, housing };
 }
 
 /** The rear-view mirror (see REAR_VIEW) as closed solids by material, car-local. */
