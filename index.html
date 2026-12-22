@@ -50,6 +50,18 @@
       #dial, #compass { transition: --scene-ink 1s, --scene-ink-strong 1s, --scene-ink-soft 1s, --scene-ink-faint 1s; }
       .dark-ink { --scene-ink: #1d2733; --scene-ink-strong: rgb(29 39 51 / 0.85); --scene-ink-soft: rgb(29 39 51 / 0.62); --scene-ink-faint: rgb(29 39 51 / 0.45); }
       #hud.photo > :not(#error) { display: none; }
+      /*
+       * The crash cam (see Hud.setCrashCam): black bars slide in top and bottom, a film's wide
+       * frame, and the rest of the HUD fades out of the way until it's over (and is back at once on the cut back).
+       */
+      #hud::before, #hud::after {
+        content: ''; position: absolute; left: 0; right: 0; height: 11vh; background: #000;
+        transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+      #hud::before { top: 0; transform: translateY(-100%); }
+      #hud::after { bottom: 0; transform: translateY(100%); }
+      #hud.crash-cam::before, #hud.crash-cam::after { transform: none; }
+      #hud.crash-cam > :not(#error, #toast) { opacity: 0; transition: opacity 0.3s; }
       /* Photo mode keeps only the slow-motion badge, for a moment after a change (see Hud.flashSlowMotion). */
       #hud.photo > .panel { display: flex; }
       #hud.photo .panel > :not(#modes), #hud.photo #autopilot, #hud.photo #slow:not(.flash) { display: none; }

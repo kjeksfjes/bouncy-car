@@ -11,12 +11,14 @@ export interface Settings {
   shake: Shake;
   /** Snow and dirt sticking to the camera's lens (see LensDirt). */
   lensDirt: boolean;
+  /** A big crash cuts to the crash cam, in slow motion (see Game.crashed). */
+  crashCam: boolean;
   speedUnit: SpeedUnit;
   /** The game's loudness, 0..1 in tenths (see GameAudio.setVolume). */
   volume: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { tractionControl: false, abs: true, shake: 'full', lensDirt: true, speedUnit: 'kmh', volume: 1 };
+export const DEFAULT_SETTINGS: Settings = { tractionControl: false, abs: true, shake: 'full', lensDirt: true, crashCam: true, speedUnit: 'kmh', volume: 1 };
 
 /** How much of the full shake each setting keeps (see OrbitCamera.shakeScale). Feel values. */
 export const SHAKE_SCALE: Record<Shake, number> = { full: 1, reduced: 0.4, off: 0 };
@@ -38,6 +40,7 @@ export function loadSettings(): Settings {
     abs: oneOf(parsed.abs, [true, false], D.abs),
     shake: oneOf(parsed.shake, ['full', 'reduced', 'off'] as const, D.shake),
     lensDirt: oneOf(parsed.lensDirt, [true, false], D.lensDirt),
+    crashCam: oneOf(parsed.crashCam, [true, false], D.crashCam),
     speedUnit: oneOf(parsed.speedUnit, ['kmh', 'mph'] as const, D.speedUnit),
     volume: typeof parsed.volume === 'number' && parsed.volume >= 0 && parsed.volume <= 1 ? Math.round(parsed.volume * 10) / 10 : D.volume,
   };

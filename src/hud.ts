@@ -182,6 +182,11 @@ export class Hud {
     this.root.classList.toggle('dark-ink', dark);
   }
 
+  /** The crash cam's shot (see Game.crashed): letterboxed, the rest of the HUD out of the way. */
+  setCrashCam(on: boolean): void {
+    this.root.classList.toggle('crash-cam', on);
+  }
+
   /** With a game controller connected, how to do things shows its buttons in place of the keys (see #hud.pad). */
   setController(connected: boolean): void {
     if (connected === this.padShown) return;
