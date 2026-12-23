@@ -8,6 +8,7 @@ import { ENGINE_TUNES, type EngineTune } from './audio/engineTunes';
 import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
 import { Input } from './input';
+import { Pedals } from './pedals';
 import { AiDebugView } from './render/aiDebug';
 import { ColliderView } from './render/colliderView';
 import { OrbitCamera } from './render/orbitCamera';
@@ -427,6 +428,8 @@ export class Game {
   /** The player's headlights on the ground ahead (see HEADLIGHT_POOL). */
   private readonly headlightPool: THREE.SpotLight;
   private autopilot = false;
+  /** The player's brake and handbrake (see Pedals). */
+  private readonly pedals = new Pedals();
   /** The autopilot has asked for a new car (see drive). */
   private autopilotWantsCar = false;
   private showAiDebug = false;
@@ -893,6 +896,7 @@ export class Game {
     if (this.devMode && !this.paused) this.traceDrivers(gt);
 
     if (this.paused) {
+      this.pedals.follow(this.input.car());
       // Everything stands still except the camera, which runs on real time so the frozen
       // scene can be looked around. A right-drag, Shift+drag or Option+drag hands it to photo mode's free camera.
       if (!this.photoMode && !this.mapView && this.pointer.freeLook) this.setPhotoMode(true);
@@ -928,7 +932,7 @@ export class Game {
     // In dev mode the autopilot is for testing how the AI drives: it races (no cairn hunting), as
     // the lined-up cars do.
     this.ai.racing = this.devMode;
-    const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.input.car();
+    const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.pedals.apply(dt, this.input.car(), this.car.forwardSpeed, this.car.velocity.length());
     // The AI drives with traction control and ABS (see Car.tractionControl, Car.abs); the player as they've set them.
     this.car.tractionControl = this.autopilot || this.settings.tractionControl;
     this.car.abs = this.autopilot || this.settings.abs;
@@ -1090,7 +1094,7 @@ export class Game {
     this.stormSparks.update(gt, this.stage.camera, storm.active ? storm.haze : 0, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
-    this.hud.update(this.car, this.autopilot);
+    this.hud.update(this.car, this.autopilot, this.pedals.dragging);
     this.hud.followGround(this.warmth);
     this.hud.setController(this.input.controller.name !== null);
     this.updateCarLabels(dt);
@@ -1799,6 +1803,7 @@ export class Game {
 
   /** P toggles the autopilot; Shift+P toggles its debug view (switching the autopilot on if needed). */
   private toggleAutopilot(withDebug: boolean): void {
+    this.pedals.release();
     if (withDebug) {
       this.showAiDebug = !this.autopilot || !this.showAiDebug;
       this.autopilot = true;
@@ -1888,6 +1893,7 @@ export class Game {
    * keeping its damage, with the terrain there built first.
    */
   private placeCar(x: number, start: number): void {
+    this.pedals.release();
     const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
@@ -1903,7 +1909,10 @@ export class Game {
    * RESET_AGAIN) goes further each time: that spot didn't get it out.
    */
   private resetCar(car: Car, fallback?: Pose): void {
-    if (car === this.car) this.endCrashCam();
+    if (car === this.car) {
+      this.endCrashCam();
+      this.pedals.release();
+    }
     const p = car.position;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(car.model.root.quaternion);
     const yaw = Math.atan2(-fwd.x, -fwd.z);
@@ -1918,6 +1927,7 @@ export class Game {
 
   /** A race from here: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
   private lineUp(): void {
+    this.pedals.release();
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
@@ -2001,6 +2011,7 @@ export class Game {
 
   private replaceCar(): void {
     this.endCrashCam();
+    this.pedals.release();
     const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
     // Clear of a trunk or boulder the wreck lies against, where it can drive on (see clearPose), as a reset is.

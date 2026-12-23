@@ -376,7 +376,9 @@ class CarVoice {
     this.panner.positionZ.setTargetAtTime(p.z, now, 0.02);
 
     const speed = Math.abs(car.forwardSpeed);
-    const throttle = Math.max(car.lastInput.throttle, car.forwardSpeed < 1 ? car.lastInput.brake : 0);
+    // The brake drives it backwards, unless it only holds the car.
+    const backing = car.forwardSpeed < 1 && !car.lastInput.holdStill;
+    const throttle = Math.max(car.lastInput.throttle, backing ? car.lastInput.brake : 0);
     const airborne = car.groundedWheels === 0;
     // A dying engine sputters down to a stop over STALL seconds instead of cutting out.
     if (this.wasAlive && !car.engineAlive) this.stallUntil = now + STALL;

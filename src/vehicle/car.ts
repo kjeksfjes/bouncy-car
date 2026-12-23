@@ -40,16 +40,21 @@ const BRAKE_LIGHT = {
   on: { colour: new THREE.Color('#ff140a'), intensity: 1, glow: 1 },
 };
 
+/** A set handbrake locks the front wheels too below this speed (m/s): slow enough that the car doesn't stop with a jerk. By feel. */
+const PARKED_BELOW = 1;
+
 export interface CarInput {
   throttle: number;
   brake: number;
   /** +1 = left, −1 = right. */
   steer: number;
-  /** Locks the rear wheels (held: for sliding the tail round). */
+  /** Locks the rear wheels (held to slide the tail round, or set: see Pedals). */
   handbrake: boolean;
+  /** The handbrake is set, not just held: off the throttle and all but stopped (see PARKED_BELOW), it locks all four wheels, so the car stays put on a slope. */
+  parked?: boolean;
   /** In the air: levels out (0..1) as the brake does there, but without braking on the ground (the controller's left stick held back). */
   level?: number;
-  /** Brake only, never back up: it stops the car and holds it (a lined-up car waiting, see HOLD_STILL in game). */
+  /** Brake only, never back up: it stops the car and holds it (braking from speed, see Pedals; a lined-up car waiting, see HOLD_STILL in game). */
   holdStill?: boolean;
   /**
    * In the air: turn the car's up toward this (world, any length) instead of levelling it to its
@@ -651,6 +656,7 @@ export class Car {
     let slipSum = 0;
     let loadSum = 0;
 
+    const parked = !!input.parked && input.throttle === 0 && _lin.length() < PARKED_BELOW;
     for (const wheel of this.wheels) {
       if (!wheel.attached) continue;
       _origin.copy(wheel.anchor).applyQuaternion(_q).add(_p);
@@ -732,7 +738,7 @@ export class Car {
       if (!lockable || braking === 0 || Math.abs(vLong) < B.unlockBelow) wheel.brakeLocked = false;
       else if (brakeAsk > maxF) wheel.brakeLocked = true;
       else if (brakeAsk < maxF * Ti.lockedSlide) wheel.brakeLocked = false;
-      const handbrake = (input.handbrake && !wheel.front) || wheel.brakeLocked;
+      const handbrake = (input.handbrake && !wheel.front) || parked || wheel.brakeLocked;
       let fLat: number;
       let fLong: number;
       if (handbrake) {

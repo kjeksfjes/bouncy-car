@@ -61,9 +61,8 @@ export class Input {
   }
 
   /**
-   * The car's controls from the keys and the controller, whichever pushes harder. The brake brakes
-   * while the car rolls forward and backs it up once it's stopped, all in one press (see Car);
-   * Space (or Cross) locks the rear wheels while held.
+   * The car's controls as pressed on the keys and the controller, whichever pushes harder. What the
+   * brake and the handbrake (Space or Cross) then do depends on the car's speed (see Pedals).
    */
   car(): CarInput {
     const pad = this.pad;

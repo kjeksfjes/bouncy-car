@@ -75,6 +75,8 @@ export interface DialReading {
   integrity: number;
   level: IntegrityLevel;
   handbrake: boolean;
+  /** The handbrake is on against the throttle: its light blinks. */
+  dragging: boolean;
   engineDead: boolean;
   wheelsLost: number;
 }
@@ -176,6 +178,7 @@ export class Speedometer {
     this.needle.setAttribute('transform', `rotate(${angleOf(Math.min(speed, S.max), S.max)} ${D.centre[0]} ${D.centre[1]})`);
     this.integrityFill.style.strokeDasharray = `${Math.max(0, Math.min(r.integrity, 1))} 2`;
     this.integrityFill.dataset.level = r.level;
+    this.lamps.handbrake.classList.toggle('blink', r.dragging);
     this.placeLamps({ handbrake: r.handbrake, engine: r.engineDead, wheel: r.wheelsLost > 0 }, r.wheelsLost);
   }
 

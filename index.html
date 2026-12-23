@@ -99,6 +99,8 @@
       /* Warning lights, as on a dashboard: lit (shown) while what they warn of holds. */
       #dial .lamp { display: none; fill: none; stroke: var(--bad); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
       #dial .lamp.on { display: inline; }
+      #dial .lamp.blink { animation: lamp-blink 0.5s steps(1) infinite; }
+      @keyframes lamp-blink { 50% { opacity: 0.15; } }
       #dial .lamp-count { fill: var(--bad); font-size: 12px; font-weight: 500; dominant-baseline: central; }
       #prompt {
         order: -1; align-self: center; display: none; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 12px; border-radius: var(--radius-line);
@@ -489,9 +491,9 @@
                   <h3>Drive</h3>
                   <ul class="actions">
                     <li>Throttle<span class="how-to" data-input="keys"><kbd>↑</kbd><span class="or">or</span><kbd>W</kbd></span><span class="how-to" data-input="pad"><kbd>R2</kbd></span></li>
-                    <li>Brake and reverse<span class="how-to" data-input="keys"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="how-to" data-input="pad"><kbd>L2</kbd></span><span class="aside">reverses once stopped</span></li>
+                    <li>Brake and reverse<span class="how-to" data-input="keys"><kbd>↓</kbd><span class="or">or</span><kbd>S</kbd></span><span class="how-to" data-input="pad"><kbd>L2</kbd></span><span class="aside">from speed, press again to reverse</span></li>
                     <li>Steer<span class="how-to" data-input="keys"><kbd>←</kbd><kbd>→</kbd><span class="or">or</span><kbd>A</kbd><kbd>D</kbd></span><span class="how-to" data-input="pad"><kbd>L stick</kbd></span></li>
-                    <li>Handbrake<span class="how-to" data-input="keys"><kbd>Space</kbd></span><span class="how-to" data-input="pad"><kbd>✕</kbd></span><span class="aside">hold to slide</span></li>
+                    <li>Handbrake<span class="how-to" data-input="keys"><kbd>Space</kbd></span><span class="how-to" data-input="pad"><kbd>✕</kbd></span><span class="aside">hold to slide; when slow, hold to set, tap to release</span></li>
                     <li>Horn<span class="how-to" data-input="keys"><kbd>H</kbd></span><span class="how-to" data-input="pad"><kbd>○</kbd></span></li>
                   </ul>
                 </section>

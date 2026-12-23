@@ -269,7 +269,8 @@ export class Hud {
     this.devLegend.classList.toggle('visible', this.devMode && !this.hidden.dev);
   }
 
-  update(car: Car, autopilot: boolean): void {
+  /** @param dragging the handbrake is set with the player on the throttle (see Pedals): its light blinks */
+  update(car: Car, autopilot: boolean, dragging: boolean): void {
     if (this.hintFrom === undefined) this.hintFrom = car.position.clone();
     else if (this.hintFrom && car.position.distanceTo(this.hintFrom) > HINT_GONE_AFTER) {
       this.hintFrom = null;
@@ -283,6 +284,7 @@ export class Hud {
       integrity: car.integrity,
       level: pct > 60 ? 'ok' : pct > 25 ? 'warn' : 'bad',
       handbrake: car.lastInput.handbrake,
+      dragging,
       engineDead: !car.engineAlive,
       wheelsLost: car.wheelsLost,
     });
