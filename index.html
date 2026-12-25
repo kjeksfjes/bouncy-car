@@ -331,6 +331,19 @@
       #paused .bar b { width: 4px; height: 12px; background: var(--line); }
       #paused .bar b.on { background: var(--ink); }
       /*
+       * The new runs on the Pause tab (see PauseMenu): the same run again, then each biome with a
+       * small picture of it (see biomeScene) and how far down it begins; the chosen one is filled
+       * as a chosen setting is.
+       */
+      #paused .actions + section { margin-top: 16px; }
+      #paused .starts { gap: 2px; }
+      #paused .starts li { gap: 10px; min-height: 28px; margin: 0 -8px; padding: 0 8px; cursor: pointer; }
+      #paused .starts .scene { flex: none; width: 36px; height: 20px; border-radius: 3px; }
+      #paused .starts .again { flex: none; display: grid; place-items: center; width: 36px; height: 20px; border-radius: 3px; background: rgb(29 39 51 / 0.07); color: var(--soft); }
+      #paused .starts .again svg { width: 13px; height: 13px; }
+      #paused .starts li.chosen .again { background: rgb(255 255 255 / 0.16); color: #fff; }
+      #paused .starts small { margin-left: auto; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
+      /*
        * The reset button under the settings: the tabs' toggle in small, lettered as the tabs, with a
        * circling arrow; chosen (by the arrow keys, or under the mouse) it fills with the profile
        * colour as a chosen setting does. With nothing to reset it stands faded, and chosen it
@@ -410,8 +423,8 @@
        * The chosen setting, a dev setting that's on, photo mode's camera mode: the whole row filled
        * with the profile colour, its words in white.
        */
-      :is(.legend .actions li.active, #paused .settings li.chosen) { background: rgb(var(--profile)); color: #fff; }
-      :is(.legend .actions li.active, #paused .settings li.chosen) :is(.how-to, .aside, .or, .step, .step:hover) { color: rgb(255 255 255 / 0.8); }
+      :is(.legend .actions li.active, #paused :is(.settings, .starts) li.chosen) { background: rgb(var(--profile)); color: #fff; }
+      :is(.legend .actions li.active, #paused :is(.settings, .starts) li.chosen) :is(.how-to, .aside, .or, .step, .step:hover, small) { color: rgb(255 255 255 / 0.8); }
       :is(.legend .actions li.active, #paused .settings li.chosen) kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.5); }
       .legend .actions li.active.sub::before { border-color: rgb(255 255 255 / 0.6); }
       #paused .settings li.chosen .step:hover { color: #fff; }
@@ -478,12 +491,20 @@
         <nav class="tabs" role="tablist"><span role="tab" data-tab="pause" class="open">Pause</span><span role="tab" data-tab="controls">Controls</span><span role="tab" data-tab="settings">Settings</span></nav>
         <h2>Paused</h2>
         <div class="pages">
-          <ul class="page actions open" data-page="pause" role="tabpanel">
+          <div class="page open" data-page="pause" role="tabpanel">
+          <ul class="actions">
             <li>Resume<span class="how-to" data-input="keys"><kbd>Esc</kbd></span><span class="how-to" data-input="pad"><kbd>Options</kbd><span class="or">or</span><kbd>○</kbd></span></li>
             <li>Look around<span class="how-to" data-input="keys">Drag<span class="or">and</span>Scroll</span><span class="how-to" data-input="pad"><kbd>R stick</kbd></span></li>
             <li>Start photo mode<span class="how-to">Right-drag<span class="or">or</span><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span></span></li>
             <li>All the controls<span class="how-to"><kbd>?</kbd></span></li>
           </ul>
+          <section>
+            <h3>New run</h3>
+            <ul class="starts"></ul>
+          </section>
+          <p class="keys" data-input="keys"><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>Enter</kbd> start</p>
+          <p class="keys" data-input="pad">D-pad <kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>✕</kbd> start</p>
+          </div>
           <div class="page" data-page="controls" role="tabpanel">
             <div class="groups">
               <div>

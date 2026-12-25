@@ -113,6 +113,16 @@ export class Sandstorm {
     this.time = Math.max(0, SANDSTORM.approach.from - distance) / SANDSTORM.approach.speed;
   }
 
+  /** A new run: clear air at once, and a storm to come as the car next drives down past its place. */
+  clear(): void {
+    this.next('none');
+    this.receding = null;
+    this.haze = this.tint = this.level = 0;
+    this.trigger = pickTrigger();
+    this.lastDownhill = null;
+    this.armed = true;
+  }
+
   private facing(from: THREE.Vector3): void {
     this.from.set(from.x, 0, from.z).normalize();
     this.way.copy(this.from).negate();

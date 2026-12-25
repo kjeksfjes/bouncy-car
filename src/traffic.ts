@@ -152,6 +152,14 @@ export class Traffic {
     this.wrecks.clear();
   }
 
+  /** A new run: the cars gone, any race over, and new traffic to come as at the start. */
+  clear(): void {
+    this.endRace();
+    for (const { car } of this.active) car.dispose();
+    this.active.length = 0;
+    this.timer = TRAFFIC.firstSpawnDelay;
+  }
+
   /** In a race: `car`, a wreck, gets a new one at the next update, where it lies (see TRAFFIC). Out of one, wrecks stay where they lie. */
   renew(car: Car): void {
     if (this.race) this.wrecks.add(car);

@@ -444,6 +444,9 @@ export class Game {
   /** The autopilot has asked for a new car (see drive). */
   private autopilotWantsCar = false;
   private showAiDebug = false;
+  /** Where this run started (m downhill, m across), to restart it there, and a new run asked for in the pause menu (see newRun). */
+  private run: { start: number; x: number };
+  private runWanted: { start: number; x: number } | null = null;
   /** Dev: game time for the AI cars' traces (see AiTrace), and Shift+S saves them (see saveAiLog). */
   private readonly traceClock: TraceClock = { t: 0 };
   private accumulator = 0;
@@ -528,6 +531,9 @@ export class Game {
       this.settings = settings;
       saveSettings(settings);
       this.applySettings();
+    }, (biome) => {
+      // At the next frame, not amid the menu's own handling.
+      this.runWanted = biome === null ? this.run : { start: this.biomeStart(biome), x: 0 };
     });
     this.applySettings();
     this.boulders = new Boulders(this.world, this.stage.scene, this.field, this.terrain, this.debris, (at, velocity, radius, ground) => {
@@ -546,6 +552,7 @@ export class Game {
     this.car = this.newCar(spawn, 0, ENGINE_TUNES.bigCam);
     this.car.hangFreshener();
     this.splits.setStart(start);
+    this.run = { start, x: startX };
     if (this.devMode && this.devKept.grid) this.lineUp();
   }
 
@@ -662,6 +669,11 @@ export class Game {
         this.togglePause();
         this.input.quietHorn();
       }
+    }
+    if (this.runWanted) {
+      if (this.paused) this.togglePause();
+      this.newRun(this.runWanted);
+      this.runWanted = null;
     }
     // ? (by the character, wherever it sits on the keyboard): in photo mode or dev mode it hides and
     // shows their card; else it pauses with the controls open, or resumes if they're open.
@@ -1661,7 +1673,10 @@ export class Game {
     this.endCrashCam();
     this.paused = !this.paused;
     // Each pause opens on the small first tab, to keep the scene in view.
-    if (this.paused) this.pauseMenu.open('pause');
+    if (this.paused) {
+      this.pauseMenu.setRun(this.biomeAt(-this.car.position.z), this.biomeAt(this.run.start));
+      this.pauseMenu.open('pause');
+    }
     this.stillFor = 0;
     this.hud.setPaused(this.paused);
     this.audio.setPaused(this.paused);
@@ -1971,6 +1986,7 @@ export class Game {
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
+    this.run = { start: -z, x };
     this.traffic.lineUp(x, z, raceField());
     this.setRace(new Race(-z), x);
   }
@@ -2047,6 +2063,53 @@ export class Game {
       for (const other of cars) if (seen > 0 && other !== car && other.blocks(eye, _lamps)) seen = 0;
       car.glareSeen.value += (seen - car.glareSeen.value) * ease;
     }
+  }
+
+  /** Which biome it is `down` m downhill (its index in BIOMES), jumps made with B counted. */
+  private biomeAt(down: number): number {
+    const reached = this.field.biome.distance(-down);
+    return Math.max(0, BIOMES.filter((b) => b.from <= reached).length - 1);
+  }
+
+  /** Where the biome at `index` in BIOMES begins (m downhill): the first spot from the top that has reached it, so jumps made with B count. */
+  private biomeStart(index: number): number {
+    const { from } = BIOMES[index];
+    for (let d = 0; d < BIOME_JUMP.searchRange; d += 10) if (this.field.biome.distance(-d) >= from) return d;
+    return from;
+  }
+
+  /**
+   * A new run, from `start` m downhill and `x` m across: a new car there (clear of trees and rocks),
+   * facing downhill, the traffic gone and the air clear; racing, the race is lined up again there. What earlier
+   * runs did to the mountain stays.
+   */
+  private newRun(run: { start: number; x: number }): void {
+    this.endCrashCam();
+    this.carPut();
+    this.run = run;
+    const z = -run.start;
+    const to = clearPose(this.obstacles, this.groundHeight, run.x, z, 0) ?? { x: run.x, z, yaw: 0 };
+    const at = new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 1.5, to.z);
+    this.terrain.update([{ position: at, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
+    const racing = this.traffic.racing;
+    this.traffic.clear();
+    this.setRace(null);
+    this.car.dispose();
+    this.car = this.newCar(at, to.yaw, ENGINE_TUNES.bigCam);
+    this.car.hangFreshener();
+    this.lastSafe.copy(at);
+    this.lastReset = null;
+    this.autopilotWantsCar = false;
+    this.sinceCrash = Infinity;
+    this.sandstorm.clear();
+    // The sky at once as it is there: a new start, not a drive into it.
+    this.warmth = this.field.biome.warmth(at.z);
+    this.dryness = this.field.biome.dryness(at.z);
+    this.lensDirt.clear();
+    this.splits.setStart(run.start);
+    (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
+    if (racing || (this.devMode && this.devKept.grid)) this.lineUp();
+    this.hud.toast(racing ? 'RACE: GO WHEN YOU’RE READY' : BIOMES[this.biomeAt(run.start)].name);
   }
 
   /** The player's car is put somewhere afresh: the handbrake off, and no tumble under way. */

@@ -1,6 +1,8 @@
 import type { Pad } from './gamepad';
 import type { Input } from './input';
+import { biomeScene } from './biomeScenes';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { BIOMES } from './world/biome';
 
 /** A setting on the Settings tab: its values in order, how each is shown, and whether stepping past the last comes round to the first. */
 interface Option<K extends keyof Settings> {
@@ -60,7 +62,7 @@ const GUIDE = `
   </ol>
   <p class="done">All set: press <kbd>Options</kbd> to drive</p>
   <p class="keys"><kbd>←</kbd> or <kbd>○</kbd> back<span class="gap"></span>Works best in Chrome</p>`;
-/** A circling arrow, for the reset button. */
+/** A circling arrow, for the reset button and restarting the run. */
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4.5h4.5"/></svg>';
 
@@ -85,9 +87,18 @@ interface Row {
  * it stands faded. Above it the controller's row says whether one is connected, and opens its
  * setup guide (see GUIDE) in place of the settings, by a click, Enter or right; left goes back.
  * On Controls, up and down scroll. Each change goes to `changed`.
+ * On Pause, below what you can do, the new runs: the same one again, or one from the start of a biome
+ * (see setRun). A click or Enter on the chosen one starts it (`startRun`); up and down choose, past either
+ * end back to the tabs, and none is chosen as the card opens, so Enter alone starts nothing.
  */
 export class PauseMenu {
   private tab: Tab = 'pause';
+  /** The new runs' rows: the same again, then each of BIOMES; and the chosen one, or -1 for none. */
+  private readonly starts: { li: HTMLLIElement; note: HTMLElement }[] = [];
+  private startChosen = -1;
+  /** The biome the car is in, and the one the run started in (indexes in BIOMES). */
+  private hereBiome = 0;
+  private fromBiome = 0;
   /** The chosen setting (its index in OPTIONS, or RESET), or -1 for none: the arrow keys are at the tabs. */
   private chosen = 0;
   /** Whether the keys chose it (not the mouse): only then does the toggle step back. */
@@ -110,6 +121,8 @@ export class PauseMenu {
     root: HTMLElement,
     private settings: Settings,
     private readonly changed: (settings: Settings) => void,
+    /** Starts a new run: from the start of a biome (its index in BIOMES), or null for the same run again. */
+    private readonly startRun: (biome: number | null) => void,
   ) {
     this.thumb.className = 'thumb';
     this.leaving.className = 'thumb leaving';
@@ -121,6 +134,22 @@ export class PauseMenu {
       this.tabs.set(tab, label);
       this.pages.set(tab, root.querySelector<HTMLElement>(`[data-page="${tab}"]`)!);
     }
+    const starts = root.querySelector<HTMLElement>('.starts')!;
+    for (let i = 0; i <= BIOMES.length; i++) {
+      const li = document.createElement('li');
+      li.innerHTML = i === 0 ? `<span class="again">${RESET_ICON}</span>` : biomeScene(i - 1);
+      const note = document.createElement('small');
+      li.append(i === 0 ? 'Restart run' : BIOMES[i - 1].name, note);
+      // Only by a mouse that moves: one resting where the card opens chooses nothing, so a stray
+      // Enter (or the controller's Cross) can't throw the run away.
+      li.addEventListener('pointermove', (e) => {
+        if ((e.movementX !== 0 || e.movementY !== 0) && this.startChosen !== i) this.chooseStart(i);
+      });
+      li.addEventListener('click', () => this.begin(i));
+      starts.append(li);
+      this.starts.push({ li, note });
+    }
+    starts.addEventListener('pointerleave', () => this.chooseStart(-1));
     const list = root.querySelector<HTMLElement>('.settings')!;
     OPTIONS.forEach((option, i) => {
       const li = document.createElement('li');
@@ -199,6 +228,12 @@ export class PauseMenu {
     // round from the last to the first.
     if (this.tab !== 'settings' || this.chosen < 0) {
       if (left || right) this.openBeside(right ? 1 : -1);
+      if (this.tab === 'pause') {
+        const n = this.starts.length;
+        // Round through the rows and the tabs (-1): down from the last or up from the first goes back to the tabs.
+        if (up || down) this.chooseStart(((this.startChosen + 1 + (down ? 1 : n)) % (n + 1)) - 1, true);
+        else if (enter && this.startChosen >= 0) this.begin(this.startChosen);
+      }
       // The controls scroll by up and down, if the screen is too low for them all.
       if (this.tab === 'controls' && (up || down)) this.pages.get('controls')!.scrollBy({ top: down ? SCROLL_STEP : -SCROLL_STEP, behavior: 'smooth' });
       // Into the settings: down to the first, up round to the last.
@@ -220,7 +255,15 @@ export class PauseMenu {
     return this.tab;
   }
 
+  /** Where the car is and where its run started (indexes in BIOMES), for the new runs' notes. */
+  setRun(here: number, from: number): void {
+    this.hereBiome = here;
+    this.fromBiome = from;
+    this.render();
+  }
+
   open(tab: Tab): void {
+    this.startChosen = -1;
     // Settings opens with none of them chosen: the arrows start at the tabs.
     if (tab === 'settings' && tab !== this.tab) this.chosen = -1;
     if (tab !== 'settings') this.guideOpen = false;
@@ -281,6 +324,17 @@ export class PauseMenu {
     this.guide.querySelectorAll('.face b').forEach((b, i) => b.classList.toggle('on', pad.face[i]));
   }
 
+  private chooseStart(i: number, byKeys = false): void {
+    this.startChosen = i;
+    this.chosenByKeys = byKeys;
+    this.render();
+  }
+
+  /** Starts the run of row `i`: the same again, or a biome's. */
+  private begin(i: number): void {
+    this.startRun(i === 0 ? null : i - 1);
+  }
+
   private choose(i: number, byKeys = false): void {
     this.chosen = i;
     this.chosenByKeys = byKeys;
@@ -325,8 +379,13 @@ export class PauseMenu {
     // The toggle's thumb slides under the open tab (see #paused .tabs).
     const toggle = this.tabs.get(this.tab)!.parentElement!;
     toggle.style.setProperty('--at', String(TABS.indexOf(this.tab)));
-    // A setting chosen by the keys: they're among the settings, and the toggle steps back a little.
-    toggle.classList.toggle('away', this.tab === 'settings' && this.chosen >= 0 && this.chosenByKeys);
+    // A row chosen by the keys: they're among the rows, and the toggle steps back a little.
+    const among = (this.tab === 'settings' && this.chosen >= 0) || (this.tab === 'pause' && this.startChosen >= 0);
+    toggle.classList.toggle('away', among && this.chosenByKeys);
+    this.starts.forEach(({ li, note }, i) => {
+      li.classList.toggle('chosen', i === this.startChosen);
+      setText(note, i === 0 ? `from ${BIOMES[this.fromBiome].name}` : i - 1 === this.hereBiome ? 'you’re here' : distanceDown(BIOMES[i - 1].from, this.settings.speedUnit));
+    });
     for (const tab of TABS) {
       const open = tab === this.tab;
       this.tabs.get(tab)!.classList.toggle('open', open);
@@ -353,6 +412,12 @@ export class PauseMenu {
     this.reset.classList.toggle('spent', this.atDefaults());
     this.reset.setAttribute('aria-disabled', String(this.atDefaults()));
   }
+}
+
+/** How far down the mountain `m` metres is, in the speed's unit: "1.2 km down", or "the top". */
+function distanceDown(m: number, unit: Settings['speedUnit']): string {
+  if (m === 0) return 'the top';
+  return unit === 'kmh' ? `${+(m / 1000).toFixed(1)} km down` : `${+(m / 1609.344).toFixed(1)} mi down`;
 }
 
 /** Sets `el`'s text, only if it has changed (the guide updates every frame). */
