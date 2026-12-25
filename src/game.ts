@@ -531,6 +531,10 @@ export class Game {
       this.settings = settings;
       saveSettings(settings);
       this.applySettings();
+    }, () => {
+      // The controller's Cross may have chosen it: held from here, it isn't a new press of the handbrake.
+      this.pedals.follow(this.input.car());
+      this.togglePause();
     }, (biome) => {
       // At the next frame, not amid the menu's own handling.
       this.runWanted = biome === null ? this.run : { start: this.biomeStart(biome), x: 0 };

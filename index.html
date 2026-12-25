@@ -331,17 +331,22 @@
       #paused .bar b { width: 4px; height: 12px; background: var(--line); }
       #paused .bar b.on { background: var(--ink); }
       /*
-       * The new runs on the Pause tab (see PauseMenu): the same run again, then each biome with a
-       * small picture of it (see biomeScene) and how far down it begins; the chosen one is filled
-       * as a chosen setting is.
+       * Resuming, and a new run, on the Pause tab (see PauseMenu): the same one again, or in a biome, whose row
+       * opens the biomes' list in place of the tab's rows: each with a small picture of it (see
+       * biomeScene) and how far down it begins. The chosen row is filled as a chosen setting is.
        */
-      #paused .actions + section { margin-top: 16px; }
       #paused .starts { gap: 2px; }
+      #paused .starts + section { margin-top: 14px; }
       #paused .starts li { gap: 10px; min-height: 28px; margin: 0 -8px; padding: 0 8px; cursor: pointer; }
-      #paused .starts .scene { flex: none; width: 36px; height: 20px; border-radius: 3px; }
-      #paused .starts .again { flex: none; display: grid; place-items: center; width: 36px; height: 20px; border-radius: 3px; background: rgb(29 39 51 / 0.07); color: var(--soft); }
-      #paused .starts .again svg { width: 13px; height: 13px; }
-      #paused .starts li.chosen .again { background: rgb(255 255 255 / 0.16); color: #fff; }
+      #paused .starts .picture { flex: none; display: grid; place-items: center; width: 36px; height: 20px; border-radius: 3px; overflow: hidden; }
+      #paused .starts .scene { display: block; width: 36px; height: 20px; }
+      #paused .starts .icon { background: rgb(29 39 51 / 0.07); color: var(--soft); }
+      #paused .starts .icon svg { width: 13px; height: 13px; }
+      #paused .starts .step { color: var(--faint); font-size: 17px; line-height: 1; }
+      #paused .biomes { display: none; }
+      #paused .picking > :not(.biomes) { display: none; }
+      #paused .picking > .biomes { display: block; }
+      #paused .starts li.chosen .icon { background: rgb(255 255 255 / 0.16); color: #fff; }
       #paused .starts small { margin-left: auto; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
       /*
        * The reset button under the settings: the tabs' toggle in small, lettered as the tabs, with a
@@ -372,9 +377,9 @@
       #paused .guide { display: none; }
       #paused .guiding > :not(.guide) { display: none; }
       #paused .guiding > .guide { display: block; }
-      #paused .guide header { display: flex; align-items: center; margin: 0 0 12px -6px; font-weight: 600; }
-      #paused .guide .back { padding: 0 6px; color: var(--faint); cursor: pointer; font-size: 17px; line-height: 1; }
-      #paused .guide .back:hover { color: rgb(var(--profile)); }
+      #paused :is(.guide, .biomes) header { display: flex; align-items: center; margin: 0 0 12px -6px; font-weight: 600; }
+      #paused :is(.guide, .biomes) .back { padding: 0 6px; color: var(--faint); cursor: pointer; font-size: 17px; line-height: 1; }
+      #paused :is(.guide, .biomes) .back:hover { color: rgb(var(--profile)); }
       #paused .guide ol { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
       #paused .guide li { gap: 4px 8px; flex-wrap: wrap; white-space: normal; }
       #paused .guide li > b {
@@ -425,7 +430,7 @@
        */
       :is(.legend .actions li.active, #paused :is(.settings, .starts) li.chosen) { background: rgb(var(--profile)); color: #fff; }
       :is(.legend .actions li.active, #paused :is(.settings, .starts) li.chosen) :is(.how-to, .aside, .or, .step, .step:hover, small) { color: rgb(255 255 255 / 0.8); }
-      :is(.legend .actions li.active, #paused .settings li.chosen) kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.5); }
+      :is(.legend .actions li.active, #paused :is(.settings, .starts) li.chosen) kbd { color: #fff; background: rgb(255 255 255 / 0.14); border-color: rgb(255 255 255 / 0.5); }
       .legend .actions li.active.sub::before { border-color: rgb(255 255 255 / 0.6); }
       #paused .settings li.chosen .step:hover { color: #fff; }
       #paused .settings li.chosen .bar b { background: rgb(255 255 255 / 0.3); }
@@ -492,18 +497,21 @@
         <h2>Paused</h2>
         <div class="pages">
           <div class="page open" data-page="pause" role="tabpanel">
-          <ul class="actions">
-            <li>Resume<span class="how-to" data-input="keys"><kbd>Esc</kbd></span><span class="how-to" data-input="pad"><kbd>Options</kbd><span class="or">or</span><kbd>○</kbd></span></li>
-            <li>Look around<span class="how-to" data-input="keys">Drag<span class="or">and</span>Scroll</span><span class="how-to" data-input="pad"><kbd>R stick</kbd></span></li>
-            <li>Start photo mode<span class="how-to">Right-drag<span class="or">or</span><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span></span></li>
-            <li>All the controls<span class="how-to"><kbd>?</kbd></span></li>
-          </ul>
+          <ul class="starts"></ul>
           <section>
             <h3>New run</h3>
             <ul class="starts"></ul>
           </section>
-          <p class="keys" data-input="keys"><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>Enter</kbd> start</p>
-          <p class="keys" data-input="pad">D-pad <kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>✕</kbd> start</p>
+          <section>
+            <h3>While paused</h3>
+            <ul class="actions">
+              <li>Look around<span class="how-to" data-input="keys">Drag<span class="or">and</span>Scroll</span><span class="how-to" data-input="pad"><kbd>R stick</kbd></span></li>
+              <li>Start photo mode<span class="how-to">Right-drag<span class="or">or</span><span class="held"><kbd data-key="shift">⇧</kbd>-drag</span></span></li>
+              <li>All the controls<span class="how-to"><kbd>?</kbd></span></li>
+            </ul>
+          </section>
+          <p class="keys" data-input="keys"><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>Enter</kbd> select</p>
+          <p class="keys" data-input="pad">D-pad <kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>✕</kbd> select</p>
           </div>
           <div class="page" data-page="controls" role="tabpanel">
             <div class="groups">

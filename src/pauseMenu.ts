@@ -62,9 +62,31 @@ const GUIDE = `
   </ol>
   <p class="done">All set: press <kbd>Options</kbd> to drive</p>
   <p class="keys"><kbd>←</kbd> or <kbd>○</kbd> back<span class="gap"></span>Works best in Chrome</p>`;
+/** The biomes' list (see PauseMenu), its rows filled in. */
+const BIOME_LIST = `
+  <header><span class="step back" aria-label="Back">‹</span>Start in a biome</header>
+  <ul class="starts"></ul>
+  <p class="keys" data-input="keys"><kbd>←</kbd> back<span class="gap"></span><kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>Enter</kbd> start</p>
+  <p class="keys" data-input="pad"><kbd>○</kbd> back<span class="gap"></span>D-pad <kbd>↑</kbd><kbd>↓</kbd> choose<span class="gap"></span><kbd>✕</kbd> start</p>`;
+/** A play mark, for resuming, and the keys that do it from anywhere on the card. */
+const RESUME_ICON = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>';
+const RESUME_KEYS =
+  '<span class="how-to" data-input="keys"><kbd>Esc</kbd></span><span class="how-to" data-input="pad"><kbd>Options</kbd><span class="or">or</span><kbd>○</kbd></span>';
 /** A circling arrow, for the reset button and restarting the run. */
 const RESET_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4.5h4.5"/></svg>';
+
+/** The Pause tab's rows, by index: resuming, the same run again, and the biomes' list. */
+const RESUME = 0;
+const AGAIN = 1;
+const PICK = 2;
+
+/** A row that resumes or starts a run (or opens the biomes' list): its picture and the note at its end. */
+interface StartRow {
+  li: HTMLLIElement;
+  picture: HTMLElement;
+  note: HTMLElement;
+}
 
 /** A setting's row: its value, its arrows, and its bar's steps (the volume). */
 interface Row {
@@ -87,14 +109,19 @@ interface Row {
  * it stands faded. Above it the controller's row says whether one is connected, and opens its
  * setup guide (see GUIDE) in place of the settings, by a click, Enter or right; left goes back.
  * On Controls, up and down scroll. Each change goes to `changed`.
- * On Pause, below what you can do, the new runs: the same one again, or one from the start of a biome
- * (see setRun). A click or Enter on the chosen one starts it (`startRun`); up and down choose, past either
- * end back to the tabs, and none is chosen as the card opens, so Enter alone starts nothing.
+ * On Pause, above the keys that work while paused: resuming, and a new run: the same one again, or one from the start of a biome,
+ * whose row opens a list of them in place of the tab's rows (by a click, Enter or right; left goes
+ * back). A click or Enter on the chosen one starts it (`startRun`). Up and down choose, past either
+ * end back to the tabs (in the list, round), and none is chosen as the card opens, so Enter alone does nothing, and the first press down lands on Resume.
  */
 export class PauseMenu {
   private tab: Tab = 'pause';
-  /** The new runs' rows: the same again, then each of BIOMES; and the chosen one, or -1 for none. */
-  private readonly starts: { li: HTMLLIElement; note: HTMLElement }[] = [];
+  /** The tab's rows (RESUME, AGAIN, PICK), and the biomes' in their list, in place of the tab's rows while open. */
+  private readonly starts: StartRow[] = [];
+  private readonly biomes: StartRow[] = [];
+  private readonly biomeList = document.createElement('div');
+  private picking = false;
+  /** The chosen row of those that show (the tab's, or the biomes'), or -1 for none. */
   private startChosen = -1;
   /** The biome the car is in, and the one the run started in (indexes in BIOMES). */
   private hereBiome = 0;
@@ -121,6 +148,7 @@ export class PauseMenu {
     root: HTMLElement,
     private settings: Settings,
     private readonly changed: (settings: Settings) => void,
+    private readonly resume: () => void,
     /** Starts a new run: from the start of a biome (its index in BIOMES), or null for the same run again. */
     private readonly startRun: (biome: number | null) => void,
   ) {
@@ -134,22 +162,24 @@ export class PauseMenu {
       this.tabs.set(tab, label);
       this.pages.set(tab, root.querySelector<HTMLElement>(`[data-page="${tab}"]`)!);
     }
-    const starts = root.querySelector<HTMLElement>('.starts')!;
-    for (let i = 0; i <= BIOMES.length; i++) {
-      const li = document.createElement('li');
-      li.innerHTML = i === 0 ? `<span class="again">${RESET_ICON}</span>` : biomeScene(i - 1);
-      const note = document.createElement('small');
-      li.append(i === 0 ? 'Restart run' : BIOMES[i - 1].name, note);
-      // Only by a mouse that moves: one resting where the card opens chooses nothing, so a stray
-      // Enter (or the controller's Cross) can't throw the run away.
-      li.addEventListener('pointermove', (e) => {
-        if ((e.movementX !== 0 || e.movementY !== 0) && this.startChosen !== i) this.chooseStart(i);
-      });
-      li.addEventListener('click', () => this.begin(i));
-      starts.append(li);
-      this.starts.push({ li, note });
-    }
-    starts.addEventListener('pointerleave', () => this.chooseStart(-1));
+    const [first, starts] = root.querySelectorAll<HTMLElement>('.starts');
+    const back = this.addStart(this.starts, first, 'Resume');
+    back.picture.classList.add('icon');
+    back.picture.innerHTML = RESUME_ICON;
+    back.li.insertAdjacentHTML('beforeend', RESUME_KEYS);
+    const again = this.addStart(this.starts, starts, 'Restart run');
+    again.picture.classList.add('icon');
+    again.picture.innerHTML = RESET_ICON;
+    this.addStart(this.starts, starts, 'Start in a biome').li.append(arrow('›', 'Choose'));
+    // The list gone for the biomes', the mouse leaves it too: that isn't a choice.
+    for (const list of [first, starts]) list.addEventListener('pointerleave', () => !this.picking && this.chooseStart(-1));
+    this.biomeList.className = 'biomes';
+    this.biomeList.innerHTML = BIOME_LIST;
+    this.biomeList.querySelector('.back')!.addEventListener('click', () => this.pick(false));
+    const biomes = this.biomeList.querySelector<HTMLElement>('.starts')!;
+    BIOMES.forEach((biome, i) => (this.addStart(this.biomes, biomes, biome.name).picture.innerHTML = biomeScene(i)));
+    biomes.addEventListener('pointerleave', () => this.picking && this.chooseStart(-1));
+    this.pages.get('pause')!.append(this.biomeList);
     const list = root.querySelector<HTMLElement>('.settings')!;
     OPTIONS.forEach((option, i) => {
       const li = document.createElement('li');
@@ -224,6 +254,18 @@ export class PauseMenu {
       if (input.consume('pad:Circle') || left) this.openGuide(false);
       return;
     }
+    // In the biomes' list: up and down go round it, left or Circle (or its back arrow) goes back.
+    if (this.picking) {
+      const n = this.biomes.length;
+      if (input.consume('pad:Circle') || left) this.pick(false);
+      else if (up || down) this.chooseStart(this.startChosen < 0 ? (down ? 0 : n - 1) : (this.startChosen + (down ? 1 : -1) + n) % n, true);
+      else if (enter && this.startChosen >= 0) this.begin(this.startChosen);
+      return;
+    }
+    if (this.tab === 'pause' && this.startChosen === PICK && right) {
+      this.pick(true);
+      return;
+    }
     // At the tabs (on Settings, above its first setting): left and right open the tab beside,
     // round from the last to the first.
     if (this.tab !== 'settings' || this.chosen < 0) {
@@ -259,11 +301,13 @@ export class PauseMenu {
   setRun(here: number, from: number): void {
     this.hereBiome = here;
     this.fromBiome = from;
+    this.starts[PICK].picture.innerHTML = biomeScene(here);
     this.render();
   }
 
   open(tab: Tab): void {
     this.startChosen = -1;
+    this.picking = false;
     // Settings opens with none of them chosen: the arrows start at the tabs.
     if (tab === 'settings' && tab !== this.tab) this.chosen = -1;
     if (tab !== 'settings') this.guideOpen = false;
@@ -330,9 +374,38 @@ export class PauseMenu {
     this.render();
   }
 
-  /** Starts the run of row `i`: the same again, or a biome's. */
+  /** Does what row `i` of those that show does: resumes, starts a run (the same again, or a biome's), or opens the biomes' list. */
   private begin(i: number): void {
-    this.startRun(i === 0 ? null : i - 1);
+    if (this.picking) this.startRun(i);
+    else if (i === RESUME) this.resume();
+    else if (i === AGAIN) this.startRun(null);
+    else this.pick(true);
+  }
+
+  /** Opens the biomes' list in place of the tab's rows, at the biome the car is in, or goes back from it. */
+  private pick(open: boolean): void {
+    this.picking = open;
+    this.chooseStart(open ? this.hereBiome : PICK, this.chosenByKeys);
+  }
+
+  /** Adds a row named `name` to `rows`, in `list`. */
+  private addStart(rows: StartRow[], list: HTMLElement, name: string): StartRow {
+    const i = rows.length;
+    const li = document.createElement('li');
+    const picture = document.createElement('span');
+    picture.className = 'picture';
+    const note = document.createElement('small');
+    li.append(picture, name, note);
+    // Only by a mouse that moves: one resting where the card opens chooses nothing, so a stray
+    // Enter (or the controller's Cross) can't throw the run away.
+    li.addEventListener('pointermove', (e) => {
+      if ((e.movementX !== 0 || e.movementY !== 0) && this.startChosen !== i) this.chooseStart(i);
+    });
+    li.addEventListener('click', () => this.begin(i));
+    list.append(li);
+    const row = { li, picture, note };
+    rows.push(row);
+    return row;
   }
 
   private choose(i: number, byKeys = false): void {
@@ -382,10 +455,11 @@ export class PauseMenu {
     // A row chosen by the keys: they're among the rows, and the toggle steps back a little.
     const among = (this.tab === 'settings' && this.chosen >= 0) || (this.tab === 'pause' && this.startChosen >= 0);
     toggle.classList.toggle('away', among && this.chosenByKeys);
-    this.starts.forEach(({ li, note }, i) => {
-      li.classList.toggle('chosen', i === this.startChosen);
-      setText(note, i === 0 ? `from ${BIOMES[this.fromBiome].name}` : i - 1 === this.hereBiome ? 'you’re here' : distanceDown(BIOMES[i - 1].from, this.settings.speedUnit));
-    });
+    this.biomeList.parentElement!.classList.toggle('picking', this.picking);
+    const rows = this.picking ? this.biomes : this.starts;
+    for (const row of [...this.starts, ...this.biomes]) row.li.classList.toggle('chosen', row === rows[this.startChosen]);
+    setText(this.starts[AGAIN].note, `from ${BIOMES[this.fromBiome].name}`);
+    this.biomes.forEach(({ note }, i) => setText(note, i === this.hereBiome ? 'you’re here' : distanceDown(BIOMES[i].from, this.settings.speedUnit)));
     for (const tab of TABS) {
       const open = tab === this.tab;
       this.tabs.get(tab)!.classList.toggle('open', open);
