@@ -1115,6 +1115,7 @@ export class Game {
     this.juice.stormWind.copy(this.sandstorm.wind());
     smokeWind.copy(this.sandstorm.wind()).multiplyScalar(this.sandstorm.level);
     smokeBody.update(gt, smokeWind);
+    smokeBody.focus.copy(this.car.position);
     this.juice.stormDust = this.sandstorm.tint;
     this.juice.stormShade = this.stage.sunShade;
     this.juice.sunshine = this.stage.sunShining;

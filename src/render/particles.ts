@@ -364,8 +364,17 @@ export class Particles {
   }
 
   emit(e: Emission): void {
-    // When full, overwrite a random live particle rather than dropping the new one.
-    const i = this.count < this.opts.capacity ? this.count++ : Math.floor(Math.random() * this.opts.capacity);
+    // When full, overwrite a live one rather than dropping the new one: the faintest of a few.
+    let i = this.count;
+    if (i < this.opts.capacity) this.count++;
+    else {
+      i = Math.floor(Math.random() * this.count);
+      for (let k = 0; k < 11; k++) {
+        const other = Math.floor(Math.random() * this.count);
+        if (this.alpha[other] < this.alpha[i]) i = other;
+      }
+    }
+    this.alpha[i] = e.alpha;
     e.position.toArray(this.position, i * 3);
     e.velocity.toArray(this.velocity, i * 3);
     e.color.toArray(this.tint, i * 3);
@@ -525,7 +534,7 @@ export class Particles {
       const o = i * 3;
       d.far[i] = Math.hypot(this.position[o] - eye.x, this.position[o + 1] - eye.y, this.position[o + 2] - eye.z) - this.size[i] / 2;
     }
-    // One body is the same whichever order its puffs are added in.
+    // The body sorts all its clouds' puffs together itself.
     if (!this.opts.body || !smokeBody.on) order.sort((a, b) => d.far[b] - d.far[a]);
     for (let k = 0; k < this.count; k++) {
       const i = order[k];

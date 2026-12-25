@@ -44,9 +44,13 @@ const JUICE = {
   /**
    * A snow puff fades while it overlaps a car's body (see clearOfCars): counting `puffCore` of its
    * radius as solid (its soft edge is nearly clear), it shows fully once `puffClear` m clear.
+   * Dust (drawn in slices, see SmokeBody, so it doesn't cut through the paint) only does so while
+   * small, less and less from the first of `dustClear` m in radius to the second: a plume's old
+   * puffs are tens of metres across, and would vanish whole as a car drives into them.
    */
   puffCore: 0.6,
   puffClear: 0.5,
+  dustClear: [1.5, 4] as const,
   /**
    * Sand: heavy, thrown and falling back, not floating like dust. Tyres in sand throw `sand.rate` ×
    * the usual spray, as a rooster tail: back at `back` (min..max) of the car's speed (so behind it,
@@ -855,7 +859,10 @@ export class Juice implements CarEvents {
     const clear = this.clearOfCars(cars);
     this.powder.update(dt, halfHeight, clear);
     const sight = this.sightClear(cars);
-    this.dust.update(dt, halfHeight, (x, y, z, radius) => clear(x, y, z, radius) * sight(x, y, z, radius), this.camera.position);
+    this.dust.update(dt, halfHeight, (x, y, z, radius) => {
+      const big = THREE.MathUtils.smoothstep(radius, JUICE.dustClear[0], JUICE.dustClear[1]);
+      return (big < 1 ? big + (1 - big) * clear(x, y, z, radius) : 1) * sight(x, y, z, radius);
+    }, this.camera.position);
     // Eased: a ridge comes between the camera and the sun from one frame to the next.
     this.sunOnIce += (this.sunshine - this.sunOnIce) * (1 - Math.exp(-dt / SUN_ON_ICE_EASE));
     this.ice.update(dt, halfHeight, this.sunOnIce);
@@ -1474,13 +1481,18 @@ export class Juice implements CarEvents {
     const dz = player.position.z - az;
     const far = dx * dx + dy * dy + dz * dz;
     if (far < 1e-6) return () => 1;
+    const length = Math.sqrt(far);
     return (x, y, z, radius) => {
       const along = (x - ax) * dx + (y - ay) * dy + (z - az) * dz;
       // Beside the camera's back or past the car: not in the way.
       if (along <= 0 || along >= far) return 1;
       const t = along / far;
       const off = Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) - radius * 2 * S.reach;
-      return keep + (1 - keep) * THREE.MathUtils.smoothstep(off, 0, S.corridor);
+      // Eased in from either end, over more metres the bigger it is, so a big puff doesn't thin all
+      // at once as its middle passes the car or the camera.
+      const ease = Math.min(Math.max(1, radius * 0.5), length / 2);
+      const inWay = THREE.MathUtils.smoothstep(t * length, 0, ease) * THREE.MathUtils.smoothstep((1 - t) * length, 0, ease);
+      return 1 - (1 - keep) * inWay * (1 - THREE.MathUtils.smoothstep(off, 0, S.corridor));
     };
   }
 
