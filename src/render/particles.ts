@@ -67,6 +67,8 @@ export interface ParticleOptions {
   body?: boolean;
   /** Faded out nearer the camera than the second distance (m), gone by the first (they'd show as big specks on the lens). */
   nearFade?: readonly [number, number];
+  /** Solid bits: one that gets into something solid (`clear` in update gives 0) is gone, rather than hidden until it's out again. */
+  stopped?: boolean;
   /** When they're drawn among the see-through things, if not PARTICLES_ORDER's turn. */
   renderOrder?: number;
   /**
@@ -508,7 +510,14 @@ export class Particles {
         rested[i] += dt;
         this.alpha[i] *= Math.max(0, 1 - rested[i] / landFade);
       }
-      if (clear) this.alpha[i] *= clear(this.position[o], this.position[o + 1], this.position[o + 2], this.size[i] / 2);
+      if (clear) {
+        const shows = clear(this.position[o], this.position[o + 1], this.position[o + 2], this.size[i] / 2);
+        if (shows <= 0 && this.opts.stopped) {
+          this.moveLast(i);
+          continue;
+        }
+        this.alpha[i] *= shows;
+      }
       i++;
     }
     if (this.drawn && eye) this.drawFarToNear(eye);

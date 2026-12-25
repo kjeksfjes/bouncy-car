@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GRAVITY } from '../constants';
 import type { Car, CarEvents, ContactSurface, Grind, GroundTouch, TyreState } from '../vehicle/car';
 import { SNOW_KINDS, type SnowKind, type SnowPack } from '../world/biome';
+import { bodyFloor, bodyTop } from '../vehicle/blueprint';
 import { SnowCover } from '../vehicle/snowCover';
 import { DUST_PUFF_COLOR, DustCover, type DustyLamps } from '../vehicle/dustCover';
 import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
@@ -50,6 +51,14 @@ const JUICE = {
    */
   puffCore: 0.6,
   puffClear: 0.5,
+  /**
+   * What the tyres throw up stays out of the cars (see outsideCars): a small puff under a car fades
+   * nearer its floor than `puffReach` of its radius, as deep as SmokeBody spreads it (its slices
+   * would come up through the floor). Only checked within `carReach` m of a car's middle (longer
+   * than from there to its corners).
+   */
+  puffReach: 0.76,
+  carReach: 3,
   dustClear: [1.5, 4] as const,
   /**
    * Sand: heavy, thrown and falling back, not floating like dust. Tyres in sand throw `sand.rate` ×
@@ -741,13 +750,14 @@ export class Juice implements CarEvents {
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small, body: true });
     this.powder = new Particles(scene, field, { capacity: 4500, blending: THREE.NormalBlending, ...JUICE.snowAir, quads: true });
-    this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, ...CLOD_AIR });
+    this.clods = new Particles(scene, field, { capacity: 1500, blending: THREE.NormalBlending, ...CLOD_AIR, stopped: true });
     this.sand = new Particles(scene, field, {
       capacity: 3000,
       blending: THREE.NormalBlending,
       gravity: 1,
       drag: 0.8,
       landFade: JUICE.sand.landFade,
+      stopped: true,
       grainy: { ...JUICE.sand.grain.cloud, depth: GRAIN_LOOKS[this.grainLook].cloud },
     });
     // Crisp little dots, after the dust plume (11.5) and before the falling snow's near flakes (12).
@@ -757,6 +767,7 @@ export class Juice implements CarEvents {
       gravity: 1,
       drag: 0.25,
       firm: 1,
+      stopped: true,
       renderOrder: 11.7,
       nearFade: JUICE.sand.grain.nearFade,
     });
@@ -856,7 +867,8 @@ export class Juice implements CarEvents {
     this.rubber.update();
     this.laySplats();
     this.splats.update();
-    this.snow.update(dt, halfHeight);
+    const outside = this.outsideCars(cars);
+    this.snow.update(dt, halfHeight, outside);
     const clear = this.clearOfCars(cars);
     this.powder.update(dt, halfHeight, clear);
     const inSight = this.inSight(cars);
@@ -871,9 +883,9 @@ export class Juice implements CarEvents {
     // Eased: a ridge comes between the camera and the sun from one frame to the next.
     this.sunOnIce += (this.sunshine - this.sunOnIce) * (1 - Math.exp(-dt / SUN_ON_ICE_EASE));
     this.ice.update(dt, halfHeight, this.sunOnIce);
-    this.clods.update(dt, halfHeight);
-    this.sand.update(dt, halfHeight);
-    this.grains.update(dt, halfHeight);
+    this.clods.update(dt, halfHeight, outside);
+    this.sand.update(dt, halfHeight, outside);
+    this.grains.update(dt, halfHeight, outside);
     this.crestPlumes(dt);
     this.crestSand.update(dt, halfHeight);
     this.sparks.update(dt, halfHeight);
@@ -896,6 +908,29 @@ export class Juice implements CarEvents {
         clear = Math.min(clear, THREE.MathUtils.smoothstep(gap, 0, JUICE.puffClear));
       }
       return clear;
+    };
+  }
+
+  /**
+   * How much of a small puff or a bit of sand at (x, y, z), `radius` m round, is outside the cars
+   * near the camera (see Particles.update): none inside the body (as undamaged), less close under
+   * its floor (see JUICE.puffReach), all of it above and beside the car and in its wheel arches.
+   */
+  private outsideCars(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
+    const near = cars.filter((c) => this.inRange(c)).map((c) => ({ at: c.position, bp: c.cfg.blueprint, toLocal: new THREE.Matrix4().copy(c.model.root.matrixWorld).invert() }));
+    const reach = JUICE.carReach ** 2;
+    return (x, y, z, radius) => {
+      let shows = 1;
+      for (const { at, bp, toLocal } of near) {
+        if ((x - at.x) ** 2 + (y - at.y) ** 2 + (z - at.z) ** 2 > reach) continue;
+        _p.set(x, y, z).applyMatrix4(toLocal);
+        const top = bodyTop(bp, _p.x, _p.z);
+        if (top === null || _p.y >= top) continue;
+        const under = bodyFloor(bp, _p.x, _p.z) - _p.y;
+        if (under <= 0) return 0;
+        shows = Math.min(shows, THREE.MathUtils.smoothstep(under, 0, radius * JUICE.puffReach));
+      }
+      return shows;
     };
   }
 

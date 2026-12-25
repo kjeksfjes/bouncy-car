@@ -166,6 +166,12 @@ export function bodyTop(bp: CarBlueprint, x: number, z: number): number | null {
   return deck + cabin * inward + bp.crown + bp.groundY;
 }
 
+/** How high (car-local Y) the undamaged body's underside is at `x`, `z`: its floor, or the top of a wheel arch over the wheel. */
+export function bodyFloor(bp: CarBlueprint, x: number, z: number): number {
+  const floor = sample(bp.rocker, z);
+  return (Math.abs(x) > bp.wellHalf ? Math.max(floor, archHeight(bp, z)) : floor) + bp.groundY;
+}
+
 /**
  * The lower body's side at `z` (right half), from the lower lip to the deck edge, as [x, height]
  * (heights above the drawing's ground line). Over an arch the side is cut off at the arch: it
