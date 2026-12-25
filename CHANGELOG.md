@@ -3,6 +3,36 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.17.0 – "Crash Cam and Controllers" (2026-12-25)
+
+Big crashes play out in slow motion, a PlayStation controller works,
+every car has its own engine sound, and smoke, dust and sandstorms look
+better.
+
+- **Crash cam:** big crashes and tumbles cut to a letterboxed
+  slow-motion camera. It can be switched off in Settings.
+- **Controller:** play and use the menus with a PlayStation controller,
+  with a setup guide in Settings.
+- **Engines:** a new V8 for your car with smooth gear shifts and engine
+  braking (the old sound is "Legacy" in Settings). AI cars each sound
+  different, and drop in pitch as they pass. The exhaust pops and spits
+  flames when you lift off.
+- **Smoke, dust and leaks:** smoke and dust drift as one body, keep
+  their colours and fade out. Engine smoke goes over the car, and tyre
+  spray stays out of the cabin. Coolant and oil stains suit the ground.
+- **Sandstorms and snow:** darker, amber storms with headlight beams in
+  the dust. Snow glitters in the sun.
+- **Driving:** a heavier car that bounces less and slides smoothly on
+  its roof and sides. The brake no longer runs on into reverse after
+  high speed, and the handbrake can be set.
+- **Menus and dashboard:** resume, restart or start in any biome from
+  the pause menu. Clearer dial and compass, and the position board only
+  shows in races.
+- **World and sounds:** cacti snap more easily, knocked-loose rocks stay
+  put, the spiky grass is gone, and stones and glass sound more real.
+- **Fixes:** resets out of dips, missing doors, jerking loose panels and
+  the air freshener on a crushed roof.
+
 ## v0.16.0 – "Brakes, Mud and Chrome" (2026-12-15)
 
 Brakes that can lock like a 70s car's, more mud flying at the camera,
