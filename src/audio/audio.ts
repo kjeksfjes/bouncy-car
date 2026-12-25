@@ -7,8 +7,8 @@ import { glassBreak, prepareGlass } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
 import type { EngineTune } from './engineTunes';
-import { ENGINE_PROCESSOR, loadEngineWorklet } from './engineWorklet';
-import { IDLE_RPM, SHIFT_RPM, gearRpm } from '../vehicle/engineRevs';
+import { PlayerVoice, PulseVoice, softClip, type EngineVoice } from './engineVoice';
+import { loadEngineWorklet } from './engineWorklet';
 import { loadNoiseWorklet, noiseNode } from './noiseWorklet';
 import { DragChain, GrindChain, SCRAPE, blendDrag, blendGrind, scrapeGrains, surfaceProfile, type GrindSound } from './scrape';
 import { Squeal, TYRE_ROLL, TYRE_SLIDE, loadLoudness, slideWildness, wilder } from './tyres';
@@ -197,26 +197,6 @@ const SAND_HIT = {
  */
 const SAND_LANDING = { thunk: 0.45, whumpf: 240, level: 1.4, decay: [0.28, 0.15] as const };
 
-/**
- * The engine's exhaust after the pulses (see engineWorklet.ts), the same for every tune (see
- * engineTunes.ts for the rest), by ear.
- */
-const ENGINE = {
-  /** The chest resonance (Hz): the low rumble. */
-  chestAt: 80,
-  /** The body (Hz, dB): weight in the range small speakers can still play. */
-  bodyAt: 170,
-  body: 6,
-  /**
-   * High revs lift the engine's notes out of the bass, so what's left below `at` (Hz) is raised by
-   * up to `gain` dB to keep it heavy: from `from` of the shift point's revs, in full at `to`.
-   */
-  heft: { at: 220, gain: 7, from: 0.65, to: 1 },
-};
-
-/** How long (s) a dying engine sputters and winds down before it's silent. */
-const STALL = 1.6;
-
 /** Panners: full volume within `ref` metres, fading with distance. */
 const PANNER: PannerOptions = {
   panningModel: 'equalpower',
@@ -240,17 +220,8 @@ class CarVoice {
   readonly panner: PannerNode;
   /** Dulls the car with distance while it snows (see SNOW_HUSH). */
   private readonly dull: BiquadFilterNode;
-  private readonly engine: AudioWorkletNode;
-  private readonly chest: BiquadFilterNode;
-  private readonly growl: BiquadFilterNode;
-  private readonly rasp: BiquadFilterNode;
-  /** Keeps the bass up as the revs climb (see ENGINE.heft). */
-  private readonly heft: BiquadFilterNode;
-  private readonly drive: GainNode;
-  /** Holds the saturation off centre (see EngineTune.bias). */
-  private readonly bias: ConstantSourceNode;
-  private readonly muffler: BiquadFilterNode[];
-  private readonly engineGain: GainNode;
+  /** Its engine: the player's or an AI car's kind (see EngineVoice). */
+  private engine: EngineVoice;
   /** Tyres rolling and sliding, by the ground under them (see tyres.ts). */
   private readonly tyreRoll: GrindChain;
   private readonly tyreSlide: DragChain;
@@ -258,10 +229,6 @@ class CarVoice {
   /** Body scraping: hard surfaces (rock, trees, cars) and soft ground (grass, snow, dirt). */
   private readonly grind: GrindChain;
   private readonly drag: DragChain;
-  private rpm = IDLE_RPM;
-  /** When a dying engine stops sputtering (context time); 0 while it runs or once it's stopped. */
-  private stallUntil = 0;
-  private wasAlive = true;
   lastCrunch = 0;
   /** Its horn's tones (see hornTones), the honk sounding now, and when it may honk next. */
   private readonly horn: number[];
@@ -287,59 +254,33 @@ class CarVoice {
     private readonly noise: AudioBuffer,
     profile: AudioBuffer,
     private readonly level: number,
-    own: boolean,
+    private readonly own: boolean,
     private readonly tune: EngineTune,
+    private legacy: boolean,
   ) {
     this.horn = hornTones(own);
     this.panner = new PannerNode(ctx, PANNER);
     this.dull = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: SLOW_OPEN, Q: 0.5 });
     this.panner.connect(this.dull).connect(out);
 
-    // Engine: combustion pulses (worklet) → exhaust resonances → soft saturation → muffler.
-    this.engine = new AudioWorkletNode(ctx, ENGINE_PROCESSOR, { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { tune: tune.pulses } });
-    const split = new ChannelSplitterNode(ctx, { numberOfOutputs: 2 });
-    this.engine.connect(split);
-    this.chest = new BiquadFilterNode(ctx, { type: 'peaking', frequency: ENGINE.chestAt, Q: 0.9, gain: tune.chest });
-    this.growl = new BiquadFilterNode(ctx, { type: 'peaking', frequency: tune.growlAt, Q: 0.8, gain: 0 });
-    this.rasp = new BiquadFilterNode(ctx, { type: 'peaking', frequency: tune.raspAt, Q: 1.2, gain: 0 });
-    this.heft = new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: ENGINE.heft.at, gain: 0 });
-    this.drive = new GainNode(ctx, { gain: tune.drive });
-    this.bias = new ConstantSourceNode(ctx, { offset: tune.bias });
-    const saturation = new WaveShaperNode(ctx, { curve: softClip(), oversample: '2x' });
-    this.bias.connect(saturation);
-    this.bias.start();
-    // Two low-passes in a row (24 dB/octave): a big muffler takes the fizz off steeply. Web Audio's
-    // low-pass Q is in dB; −3 dB is a flat (Butterworth) corner.
-    this.muffler = [0, 1].map(() => new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 600, Q: -3 }));
-    this.engineGain = new GainNode(ctx, { gain: 0 });
-    split
-      .connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 30 }), 0)
-      // Chest: the big, low exhaust resonance that makes a V8 rumble, and weight below it.
-      .connect(this.chest)
-      .connect(new BiquadFilterNode(ctx, { type: 'lowshelf', frequency: 180, gain: 4 }))
-      .connect(new BiquadFilterNode(ctx, { type: 'peaking', frequency: ENGINE.bodyAt, Q: 0.9, gain: ENGINE.body }))
-      .connect(this.growl)
-      .connect(this.rasp)
-      .connect(this.drive)
-      .connect(saturation)
-      .connect(this.muffler[0])
-      .connect(this.muffler[1])
-      // Takes out the constant push the bias leaves behind.
-      .connect(new BiquadFilterNode(ctx, { type: 'highpass', frequency: 25 }))
-      .connect(this.heft)
-      .connect(this.engineGain)
-      .connect(this.panner);
-    // A failing engine's rod knock: mechanical, heard through the block rather than the exhaust.
-    split
-      .connect(new BiquadFilterNode(ctx, { type: 'bandpass', frequency: 1800, Q: 2 }), 1)
-      .connect(new GainNode(ctx, { gain: 3 }))
-      .connect(this.engineGain);
-
+    this.engine = this.makeEngine();
     this.tyreRoll = new GrindChain(ctx, profile, noise, this.panner);
     this.tyreSlide = new DragChain(ctx, noise, this.panner);
     this.squeal = new Squeal(ctx, noise, this.panner);
     this.grind = new GrindChain(ctx, profile, noise, this.panner);
     this.drag = new DragChain(ctx, noise, this.panner);
+  }
+
+  /** The player's own voice, or an AI car's (the player's too, set to legacy: see Settings.engine). */
+  private makeEngine(): EngineVoice {
+    return this.own && !this.legacy ? new PlayerVoice(this.ctx, this.panner, this.tune) : new PulseVoice(this.ctx, this.panner, this.tune);
+  }
+
+  setLegacy(legacy: boolean): void {
+    if (legacy === this.legacy) return;
+    this.legacy = legacy;
+    this.engine.dispose();
+    this.engine = this.makeEngine();
   }
 
   /** Sounds its horn (see horn.ts), from where it is. */
@@ -376,34 +317,7 @@ class CarVoice {
     this.panner.positionZ.setTargetAtTime(p.z, now, 0.02);
 
     const speed = Math.abs(car.forwardSpeed);
-    // The brake drives it backwards, unless it only holds the car.
-    const backing = car.forwardSpeed < 1 && !car.lastInput.holdStill;
-    const throttle = Math.max(car.lastInput.throttle, backing ? car.lastInput.brake : 0);
-    const airborne = car.groundedWheels === 0;
-    // A dying engine sputters down to a stop over STALL seconds instead of cutting out.
-    if (this.wasAlive && !car.engineAlive) this.stallUntil = now + STALL;
-    this.wasAlive = car.engineAlive;
-    const stalling = !car.engineAlive && now < this.stallUntil;
-    // Free-revving in the air, otherwise RPM follows road speed through the gears.
-    const target = !car.engineAlive ? 0 : airborne && throttle > 0 ? SHIFT_RPM : gearRpm(speed, throttle);
-    this.rpm += (target - this.rpm) * Math.min(1, dt * (stalling ? 1.5 : target > this.rpm ? 6 : 3));
-    const alive = car.engineAlive || stalling ? 1 : 0;
-    const load = car.engineAlive ? throttle : 0;
-    const revs = this.rpm / SHIFT_RPM;
-    this.engine.parameters.get('rpm')!.setTargetAtTime(this.rpm * this.tune.revs * pitch * doppler, now, 0.03);
-    this.engine.parameters.get('load')!.setTargetAtTime(load, now, 0.05);
-    // Runs clean while alive; dying, it misfires, backfires and knocks as it stalls.
-    this.engine.parameters.get('health')!.setTargetAtTime(car.engineAlive ? 1 : 0, now, 0.1);
-    const tune = this.tune;
-    // Open throttle brings out the growl, the rasp and the grit; revs and throttle open the muffler up.
-    this.growl.gain.setTargetAtTime(tune.growlShut + load * tune.growlOpen, now, 0.06);
-    this.rasp.gain.setTargetAtTime(tune.raspShut + load * tune.raspOpen, now, 0.06);
-    this.heft.gain.setTargetAtTime(ENGINE.heft.gain * THREE.MathUtils.smoothstep(revs, ENGINE.heft.from, ENGINE.heft.to), now, 0.06);
-    this.drive.gain.setTargetAtTime(tune.drive + load * tune.driveLoad, now, 0.06);
-    const muffler = (tune.muffler + revs * tune.mufflerRevs + load * tune.mufflerLoad) * pitch;
-    for (const filter of this.muffler) filter.frequency.setTargetAtTime(muffler, now, 0.05);
-    const loud = (0.7 + 0.3 * load) * THREE.MathUtils.lerp(tune.levelShut, tune.levelOpen, load);
-    this.engineGain.gain.setTargetAtTime(MIX.engine * this.level * alive * engineLevel * loud, now, 0.08);
+    this.engine.update(dt, car, pitch, doppler, MIX.engine * this.level * engineLevel);
 
     this.tyres(dt, car, speed, pitch);
     this.scrape(dt, car, pitch);
@@ -493,15 +407,13 @@ class CarVoice {
 
   /** An afterfire pop in the pipe of `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
   afterfire(side: number, strength: number): void {
-    this.engine.port.postMessage({ pop: side < 0 ? 0 : 1, strength });
+    this.engine.afterfire(side, strength);
   }
 
   dispose(): void {
     const now = this.ctx.currentTime;
     this.panner.disconnect();
-    this.engine.port.postMessage('stop');
-    this.engine.disconnect();
-    this.bias.stop();
+    this.engine.dispose();
     this.grind.stop(now + 0.05);
     this.tyreRoll.stop(now + 0.05);
     this.tyreSlide.stop(now + 0.05);
@@ -523,6 +435,8 @@ export class GameAudio implements CarEvents {
   private paused = false;
   private volume = 1;
   private enginesOff = false;
+  /** The player's engine has the legacy sound (see Settings.engine). */
+  private legacyEngine = false;
   private eagerHonks = false;
   private snow = 0;
   private wind = 0;
@@ -534,6 +448,7 @@ export class GameAudio implements CarEvents {
       this.engine.setMuted(this.muted || this.paused);
       this.engine.setVolume(this.volume);
       this.engine.setEnginesOff(this.enginesOff);
+      this.engine.setLegacyEngine(this.legacyEngine);
       this.engine.setEagerHonks(this.eagerHonks);
       this.engine.setSnow(this.snow);
       this.engine.setWind(this.wind);
@@ -551,6 +466,12 @@ export class GameAudio implements CarEvents {
   setVolume(volume: number): void {
     this.volume = volume;
     this.engine?.setVolume(volume);
+  }
+
+  /** Whether the player's engine has the legacy sound (see Settings.engine). */
+  setLegacyEngine(legacy: boolean): void {
+    this.legacyEngine = legacy;
+    this.engine?.setLegacyEngine(legacy);
   }
 
   /** Dev: silences the cars' engines (tyres, scrapes and the rest go on), to hear everything else better. Returns whether they're off. */
@@ -747,6 +668,8 @@ class AudioEngine {
   private followers: { panner: PannerNode; dull: AudioNode; at: THREE.Vector3; until: number }[] = [];
   /** Dev: the cars' engines silenced, to hear the rest better. */
   private enginesOff = false;
+  /** The player's engine has the legacy sound (see Settings.engine). */
+  private legacyEngine = false;
   /** Dev: AI cars honk at every pass and answer every honk, with no pause between (see HONKS). */
   private eagerHonks = false;
   /**
@@ -848,6 +771,11 @@ class AudioEngine {
     this.enginesOff = off;
   }
 
+  setLegacyEngine(legacy: boolean): void {
+    this.legacyEngine = legacy;
+    if (this.player) this.voices.get(this.player)?.setLegacy(legacy);
+  }
+
   setEagerHonks(eager: boolean): void {
     this.eagerHonks = eager;
   }
@@ -900,7 +828,7 @@ class AudioEngine {
     const ownLevel = THREE.MathUtils.lerp(room.to, 1, THREE.MathUtils.smoothstep(nearest, room.full, room.none));
     cars.forEach((car, i) => {
       let voice = this.voices.get(car);
-      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine, i === 0, car.engineTune)));
+      if (!voice) this.voices.set(car, (voice = new CarVoice(this.ctx, this.loops, this.noise, this.profile, i === 0 ? 1 : MIX.aiEngine, i === 0, car.engineTune, i === 0 && this.legacyEngine)));
       // The player's own car keeps its pitch: the camera swinging round it would bend it all the time.
       voice.update(dt, car, this.pitch, i === 0 ? 1 : this.doppler(car), this.enginesOff ? 0 : i === 0 ? ownLevel : 1);
       voice.hush(this.rolloff(), this.dullAt(car.position.distanceTo(this.ear)));
@@ -1481,15 +1409,6 @@ function pickHonk(): HonkPattern {
   let roll = Math.random() * weights.reduce((sum, [, w]) => sum + w, 0);
   for (const [pattern, weight] of weights) if ((roll -= weight) < 0) return pattern;
   return weights[weights.length - 1][0];
-}
-
-function softClip(): Float32Array<ArrayBuffer> {
-  const curve = new Float32Array(1024);
-  for (let i = 0; i < curve.length; i++) {
-    const x = (i / (curve.length - 1)) * 2 - 1;
-    curve[i] = Math.tanh(x * 2.5);
-  }
-  return curve;
 }
 
 /** Up to `n` of `items`, different ones, picked at random. */

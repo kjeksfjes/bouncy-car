@@ -5,6 +5,7 @@ import { lightGround } from './render/headlightGround';
 import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './constants';
 import { GameAudio } from './audio/audio';
 import { ENGINE_TUNES, type EngineTune } from './audio/engineTunes';
+import { EngineLabPanel } from './engineLabPanel';
 import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
 import { Input } from './input';
@@ -338,6 +339,7 @@ export class Game {
   /** Dev mode: the test shortcuts, their legend and where the car is (see DEV_WORD). */
   private devMode = DEV_FROM_URL;
   private devKept = storedDev();
+  private readonly engineLab = new EngineLabPanel();
   /** Dev: the camera straight above (V), and the 2D map over the screen (Shift+V). */
   private mapView = false;
   private mapOverlay: MapOverlay | null = null;
@@ -753,6 +755,8 @@ export class Game {
       this.keepDev({ eagerHonks });
       this.hud.toast(eagerHonks ? 'HONKS: ALWAYS' : 'HONKS: NOW AND THEN');
     }
+    // Dev: 5 opens the engine lab.
+    if (this.devMode && this.input.consume('Digit5')) this.engineLab.toggle();
     // Dev: E silences the engines, to hear the rest better (not the E in typing the dev word).
     if (this.devMode && this.input.consume('KeyE') && !this.input.startsTyping(DEV_WORD)) {
       const enginesOff = this.audio.toggleEngines();
@@ -1374,6 +1378,7 @@ export class Game {
     if (!s.lensDirt) this.lensDirt.clear();
     this.hud.setSpeedUnit(s.speedUnit);
     this.audio.setVolume(s.volume);
+    this.audio.setLegacyEngine(s.engine === 'legacy');
   }
 
   /**
@@ -1760,6 +1765,7 @@ export class Game {
     this.inspectMode = null;
     this.terrain.inspect = null;
     this.hud.setInspect(null);
+    this.engineLab.close();
     this.audio.setEnginesOff(false);
     this.audio.setEagerHonks(false);
     if (this.devKept.colliders) this.colliderView.toggle();

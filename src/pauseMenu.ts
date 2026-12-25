@@ -24,6 +24,7 @@ const OPTIONS: readonly AnyOption[] = [
   { key: 'lensDirt', label: 'Snow and dirt on the lens', values: [true, false], name: onOff },
   { key: 'crashCam', label: 'Crash camera', values: [true, false], name: onOff },
   { key: 'speedUnit', label: 'Speed', values: ['kmh', 'mph'], name: (u) => (u === 'kmh' ? 'km/h' : 'mph') },
+  { key: 'engine', label: 'Engine sound', values: ['standard', 'legacy'], name: (e) => ({ standard: 'Standard', legacy: 'Legacy' })[e] },
   { key: 'volume', label: 'Volume', values: Array.from({ length: 11 }, (_, i) => i / 10), name: (v) => `${Math.round(v * 100)} %`, bar: true },
 ];
 
