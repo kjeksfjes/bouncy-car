@@ -152,6 +152,21 @@ function archHeight(bp: CarBlueprint, z: number): number {
 }
 
 /**
+ * How high (car-local Y) the undamaged body's top is at `x`, `z`: hood, windshield, roof, rear
+ * glass and trunk, sloping down from the roof's edge to the windows' foot; null beside the car, in
+ * front of it or behind it. The hood scoop and mirrors don't count.
+ */
+export function bodyTop(bp: CarBlueprint, x: number, z: number): number | null {
+  const out = Math.abs(x);
+  if (z < bp.front || z > bp.rear || out > sample(bp.halfWidth, z)) return null;
+  const deck = sample(bp.deck, z);
+  const { roof, roofHalf, sillHalf } = bp.greenhouse;
+  const cabin = z > roof[0][0] && z < roof[roof.length - 1][0] ? Math.max(0, sample(roof, z) - deck) : 0;
+  const inward = THREE.MathUtils.clamp((sillHalf - out) / (sillHalf - roofHalf), 0, 1);
+  return deck + cabin * inward + bp.crown + bp.groundY;
+}
+
+/**
  * The lower body's side at `z` (right half), from the lower lip to the deck edge, as [x, height]
  * (heights above the drawing's ground line). Over an arch the side is cut off at the arch: it
  * keeps its shape above it, and the points below it gather on the arch's edge, as wide as the

@@ -18,7 +18,7 @@ import { applyDent, inwardDirection } from './damage';
 import { grindPaint, wearPaint } from './paintWear';
 import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
-import { sample } from './blueprint';
+import { bodyTop, sample } from './blueprint';
 import { Smoke } from '../render/smoke';
 import { buildFreshener, FreshenerSwing } from './freshener';
 import { Afterfire } from './afterfire';
@@ -333,6 +333,8 @@ export class Car {
   private readonly touching = new Set<number>();
   private readonly panels: HingedPanels;
   private readonly smoke: Smoke;
+  /** How high its body is at a spot (see bodyTop). */
+  private readonly bodyTop: (x: number, z: number) => number | null;
   /** Car-local point on top of the engine, where steam and smoke come out. */
   private readonly engineVent: THREE.Vector3;
   /** Car-local drip points under the radiator (coolant) and the engine (oil). */
@@ -452,6 +454,7 @@ export class Car {
     this.panels = new HingedPanels(world, scene, debris, this.body, cfg.damage);
     this.panels.onTear = (piece) => this.events?.clank(this, piece.mesh.position.clone(), 1);
     this.smoke = new Smoke();
+    this.bodyTop = (x, z) => bodyTop(bp, x, z);
     const bp = cfg.blueprint;
     const ventZ = (bp.hood[0] + bp.hood[1]) / 2;
     this.engineVent = new THREE.Vector3(0, sample(bp.deck, ventZ) + bp.groundY + 0.05, ventZ);
@@ -1833,6 +1836,11 @@ export class Car {
     return this.smoke.nearest(eye);
   }
 
+  /** Thins its engine smoke for this frame (see Smoke.thin). */
+  thinSmoke(share: (x: number, y: number, z: number, radius: number) => number): void {
+    this.smoke.thin(share);
+  }
+
   /** Steam once the car is badly hurt, thick dark smoke once the engine has died. */
   private emitEngineSmoke(dt: number): void {
     const d = this.cfg.damage;
@@ -1846,7 +1854,8 @@ export class Car {
         this.smoke.emit(dt, 16, at, velocity, '#3b3b3e', 1.1);
       }
     }
-    this.smoke.update(dt);
+    const { position, quaternion } = this.model.root;
+    this.smoke.update(dt, { position, quaternion, top: this.bodyTop });
   }
 
   /** Dev: opens a leak at full rate, its tank filled up, or closes it again (the car's own damage may still leak); returns whether it's open. */

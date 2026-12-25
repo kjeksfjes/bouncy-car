@@ -116,7 +116,8 @@ const JUICE = {
      * `sight.corridor` m round it, a puff counting `sight.reach` of its size across), so the car
      * shows through its own cloud; the dust beside it and behind the car stays. Only while the car
      * is on firm sand (as the plume is full, see `soft`): in loose sand the faint dust gives its
-     * heavy spray body, and stays.
+     * heavy spray body, and stays. The player's engine smoke thins likewise, only to `sight.smoke`:
+     * at full strength it would outshine the thinned dust it drifts in.
      */
     plume: {
       perMetre: 1.5,
@@ -140,7 +141,7 @@ const JUICE = {
       wind: 0.3,
       gravity: 0,
       shade: [0.85, 1.05] as const,
-      sight: { keep: 0.25, corridor: 3, reach: 0.4 },
+      sight: { keep: 0.25, smoke: 0.6, corridor: 3, reach: 0.4 },
       light: 0.18,
       firm: 0.35,
     },
@@ -858,11 +859,15 @@ export class Juice implements CarEvents {
     this.snow.update(dt, halfHeight);
     const clear = this.clearOfCars(cars);
     this.powder.update(dt, halfHeight, clear);
-    const sight = this.sightClear(cars);
+    const inSight = this.inSight(cars);
+    const { keep, smoke } = JUICE.sand.plume.sight;
     this.dust.update(dt, halfHeight, (x, y, z, radius) => {
       const big = THREE.MathUtils.smoothstep(radius, JUICE.dustClear[0], JUICE.dustClear[1]);
-      return (big < 1 ? big + (1 - big) * clear(x, y, z, radius) : 1) * sight(x, y, z, radius);
+      return (big < 1 ? big + (1 - big) * clear(x, y, z, radius) : 1) * (1 - (1 - keep) * inSight(x, y, z, radius));
     }, this.camera.position);
+    const player = cars.find((c) => this.isPlayer(c));
+    // (off the sand there's no thinned dust to match)
+    if (player) player.thinSmoke((x, y, z, radius) => 1 - (1 - smoke) * player.tyreGround.sand * inSight(x, y, z, radius));
     // Eased: a ridge comes between the camera and the sun from one frame to the next.
     this.sunOnIce += (this.sunshine - this.sunOnIce) * (1 - Math.exp(-dt / SUN_ON_ICE_EASE));
     this.ice.update(dt, halfHeight, this.sunOnIce);
@@ -1462,15 +1467,17 @@ export class Juice implements CarEvents {
   }
 
   /**
-   * How much of a dust puff at (x, y, z), `radius` m round, shows for keeping the player's car in
-   * sight (see JUICE.sand.plume.sight): thinned where it lies between the camera and the car.
+   * How far a puff at (x, y, z), `radius` m round, is in the way of seeing the player's car (0..1:
+   * squarely between it and the camera), to thin it by (see JUICE.sand.plume.sight). On firm sand
+   * only, as firm as the plume reckons it.
    */
-  private sightClear(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
+  private inSight(cars: readonly Car[]): (x: number, y: number, z: number, radius: number) => number {
     const player = cars.find((c) => this.isPlayer(c));
-    if (!player) return () => 1;
-    const S = JUICE.sand.plume.sight;
-    const keep = this.sightKeep(player);
-    if (keep >= 1) return () => 1;
+    if (!player) return () => 0;
+    const P = JUICE.sand.plume;
+    const S = P.sight;
+    const firm = 1 - THREE.MathUtils.smoothstep(player.sandSoft, P.soft[0], P.soft[1]);
+    if (firm <= 0) return () => 0;
     const from = this.camera.position;
     const ax = from.x;
     const ay = from.y;
@@ -1480,27 +1487,20 @@ export class Juice implements CarEvents {
     const dy = player.position.y + 0.6 - ay;
     const dz = player.position.z - az;
     const far = dx * dx + dy * dy + dz * dz;
-    if (far < 1e-6) return () => 1;
+    if (far < 1e-6) return () => 0;
     const length = Math.sqrt(far);
     return (x, y, z, radius) => {
       const along = (x - ax) * dx + (y - ay) * dy + (z - az) * dz;
       // Beside the camera's back or past the car: not in the way.
-      if (along <= 0 || along >= far) return 1;
+      if (along <= 0 || along >= far) return 0;
       const t = along / far;
       const off = Math.hypot(x - (ax + dx * t), y - (ay + dy * t), z - (az + dz * t)) - radius * 2 * S.reach;
       // Eased in from either end, over more metres the bigger it is, so a big puff doesn't thin all
       // at once as its middle passes the car or the camera.
       const ease = Math.min(Math.max(1, radius * 0.5), length / 2);
       const inWay = THREE.MathUtils.smoothstep(t * length, 0, ease) * THREE.MathUtils.smoothstep((1 - t) * length, 0, ease);
-      return 1 - (1 - keep) * inWay * (1 - THREE.MathUtils.smoothstep(off, 0, S.corridor));
+      return firm * inWay * (1 - THREE.MathUtils.smoothstep(off, 0, S.corridor));
     };
-  }
-
-  /** How much of the dust in the line of sight to `car` is kept (see JUICE.sand.plume.sight): thinned on firm sand only, as firm as the plume reckons it. */
-  private sightKeep(car: Car): number {
-    const P = JUICE.sand.plume;
-    const firm = 1 - THREE.MathUtils.smoothstep(car.sandSoft, P.soft[0], P.soft[1]);
-    return 1 - (1 - P.sight.keep) * firm;
   }
 
   /** Follows thrown sand from `from` at `velocity` to where it lands, and leaves a splat there, `scale` × the usual size (see JUICE.sand.settle). */
