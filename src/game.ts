@@ -79,19 +79,21 @@ const SLOW_SPEEDS = [1 / 2, 1 / 4, 1 / 8, 1 / 16];
  * the car as a whole must change speed by `jolt` m/s or more in it (see jolt): a crash, not a
  * glancing knock. How slow time runs then (× normal) for `hold` s of real time, before
  * it speeds back up over `ramp` s and cuts back; and how long after one before another can start
- * (s), so it stays rare, and a car still tumbling doesn't set it off again. While the car is still tumbling (turning
+ * (s), so it stays rare, and a car still tumbling doesn't set it off again (only `restMissed` after a
+ * foreseen crash that didn't come, so the real one after it isn't missed). While the car is still tumbling (turning
  * over at `tumble` rad/s or more, about a level axis) it stays on, till `afterTumble` s after, and
  * past `hold` time eases up over `ease` s to `tumbleScale`; never longer than `longest` s in all.
  * Feel values.
  */
-const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, timeScale: 0.2, hold: 2.2, ramp: 0.8, rest: 12, tumble: 1.5, afterTumble: 0.5, tumbleScale: 0.5, ease: 1, longest: 15 };
+const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, timeScale: 0.2, hold: 2.2, ramp: 0.8, rest: 12, restMissed: 2, tumble: 1.5, afterTumble: 0.5, tumbleScale: 0.5, ease: 1, longest: 15 };
 /**
  * Seeing a crash coming (see foreseeCrash): how far ahead it looks (s of game time), and how fast
  * the car must close on what it's about to hit (m/s: well over CRASH_CAM.jolt, as the
  * car seldom loses all its speed in a hit). Its way is checked every `step` m,
  * `halfWidth` m either side of its middle (it measures about 2.05 m across: narrower, so it's a
  * hit squarely enough to be sure of, not a close pass), for trees and boulders standing
- * `rockHeight` m or more above the ground (see crashObstacle), from its nose (`nose` m
+ * `rockHeight` m or more above the ground (see crashObstacle; measured at 26 m/s: from 1 m up they
+ * all stop it, over a third of the lower ones it rides or jumps over), from its nose (`nose` m
  * ahead of its middle: it's about 4.9 m long); another car is a hit where their middles come
  * within `carLength` m along the car's way and `carWidth` across it: a clear overlap, short of the
  * car's length and width (a graze or a close pass isn't a crash). Higher than `airborne` m off the ground it doesn't look. Once
@@ -111,7 +113,14 @@ const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, time
  * speed by `jolt` m/s or more (a car just rolling over isn't one). Feel values.
  */
 const CRASH_LANDING = { upright: 0.4, tilted: 0.7, air: 1.5, step: 0.02, touch: 1, speed: 10, severity: 5, jolt: 8 };
-const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 0.6, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
+/**
+ * A tumble (see tumbled): turning over about a level axis at `rate` rad/s or more, without a break
+ * longer than `gap` s, it has gone `turned` rad round (past its roof, so not one just ending up on
+ * it), been upside down and hit the ground with its body, still going `speed` m/s or faster. No
+ * single hit in a tumble need be hard. Feel values.
+ */
+const CRASH_TUMBLE = { rate: 2.5, gap: 0.3, turned: 3.8, speed: 8 };
+const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 1, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
 const SLOW_LABELS = ['½×', '¼×', '⅛×', '1/16×'];
 /** How quickly slow motion eases in and out (1/s): about 0.3 s. */
 const SLOW_RAMP = 10;
@@ -300,6 +309,8 @@ export class Game {
   private readonly stepVelocity = new THREE.Vector3();
   /** When (in crashFor's time) the car was last seen tumbling in the crash cam (see tumbling). */
   private crashTumbled = -Infinity;
+  /** The tumble under way (see CRASH_TUMBLE): how far round it has gone (rad), the s since it last turned fast enough, and whether it has been upside down and hit the ground. */
+  private readonly tumble = { turned: 0, still: 0, over: false, touched: false };
   /** Game time (s) the crash cam has waited for a foreseen crash. */
   private crashWaited = 0;
   /** It gave up on a foreseen crash and is speeding back up (see CRASH_AHEAD.late): if it comes after all, it's on again. */
@@ -998,6 +1009,7 @@ export class Game {
       this.hud.setPhotoLock('follow');
     }
     this.foreseeCrash();
+    if (this.tumbled(gt) && this.crashCamMayStart()) this.beginCrashCam(this.car.position, null, 'TUMBLING');
     if (this.photoMode) {
       // While the action runs, the keys drive the car as usual; the photo camera takes the mouse.
       this.holdTurning();
@@ -1352,8 +1364,8 @@ export class Game {
    * The crash cam: time slows right down and the crash camera watches from beside the crash,
    * letterboxed, until time speeds back up and it cuts back. It starts a moment before a crash it
    * sees coming (see foreseeCrash), so the car is seen going in, else at a hit hard enough (see
-   * CRASH_CAM, and CRASH_LANDING for coming down wrong) as it comes. Pausing, a reset, a new car, photo mode, the map or another camera ends
-   * it early.
+   * CRASH_CAM, and CRASH_LANDING for coming down wrong) as it comes, or once the car is tumbling (see
+   * tumbled). Pausing, a reset, a new car, photo mode, the map or another camera ends it early.
    *
    * A hit on a car (see CarEvents.impact): on the player's, the crash a foreseen crash cam waits
    * for, or one hard enough to start it.
@@ -1464,7 +1476,9 @@ export class Game {
       const reach = speed * within;
       for (let d = 0; d <= reach; d += A.step) {
         const ahead = (A.nose + d) / speed;
-        const what = this.crashObstacle(p.x + v.x * ahead, p.z + v.z * ahead);
+        // In the air it may pass over a rock: how high its middle is by then.
+        const y = car.groundedWheels > 0 ? -Infinity : p.y + (car.velocity.y - 0.5 * GRAVITY * ahead) * ahead;
+        const what = this.crashObstacle(p.x + v.x * ahead, p.z + v.z * ahead, y);
         if (what !== null) {
           soonest = d / speed;
           this.crashWhy = what;
@@ -1502,14 +1516,15 @@ export class Game {
   /**
    * What a car's nose at (x, z) would crash into (see CRASH_AHEAD.halfWidth): a tree (not a young
    * one, which bends out of the way) or a boulder standing tall enough to stop it, not one it'd
-   * bump over (see CRASH_AHEAD.rockHeight); null if neither. Not a cairn, which goes over.
+   * bump over (see CRASH_AHEAD.rockHeight) or, its middle at height `y`, fly over; null if neither. Not a cairn, which goes over.
    */
-  private crashObstacle(x: number, z: number): 'TREE AHEAD' | 'ROCK AHEAD' | null {
+  private crashObstacle(x: number, z: number, y: number): 'TREE AHEAD' | 'ROCK AHEAD' | null {
     const A = CRASH_AHEAD;
     if (this.trees.blocking(x, z, A.halfWidth, isYoung)) return 'TREE AHEAD';
     const rock = this.rocks.blocking(x, z, A.halfWidth);
-    if (rock && rock.y + UNIT_HEIGHT * rock.sy - this.field.height(rock.x, rock.z) >= A.rockHeight) return 'ROCK AHEAD';
-    return null;
+    if (!rock) return null;
+    const top = rock.y + UNIT_HEIGHT * rock.sy;
+    return top >= y && top - this.field.height(rock.x, rock.z) >= A.rockHeight ? 'ROCK AHEAD' : null;
   }
 
   /**
@@ -1601,16 +1616,41 @@ export class Game {
 
   /** Whether the player's car is turning over: rolling or flipping (see CRASH_CAM.tumble), not just spinning flat. */
   private tumbling(): boolean {
+    return this.turningOver() >= CRASH_CAM.tumble;
+  }
+
+  /** How fast the player's car turns over (rad/s): its turning about the vertical left out. */
+  private turningOver(): number {
     const w = this.car.body.angvel();
-    // Its turning about the vertical left out.
-    return Math.hypot(w.x, w.z) >= CRASH_CAM.tumble;
+    return Math.hypot(w.x, w.z);
+  }
+
+  /** Follows the player's car turning over, `gt` s of game time on; true while it's in a real tumble (see CRASH_TUMBLE). */
+  private tumbled(gt: number): boolean {
+    const T = CRASH_TUMBLE;
+    const t = this.tumble;
+    const rate = this.turningOver();
+    if (rate >= T.rate) {
+      t.still = 0;
+      t.turned += rate * gt;
+      t.over ||= this.upOffGround(this.car) < 0;
+      t.touched ||= this.car.scraping;
+    } else if ((t.still += gt) > T.gap) {
+      this.endTumble();
+    }
+    return t.turned >= T.turned && t.over && t.touched && this.car.velocity.length() >= T.speed;
+  }
+
+  private endTumble(): void {
+    this.tumble.turned = 0;
+    this.tumble.over = this.tumble.touched = false;
   }
 
   /** Cuts from the crash cam back to the camera before it, if it's on. */
   private endCrashCam(): void {
     if (this.crashFor === null) return;
     this.crashFor = null;
-    this.sinceCrash = 0;
+    this.sinceCrash = this.crashMissed ? CRASH_CAM.rest - CRASH_CAM.restMissed : 0;
     this.crashCam.end();
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
     this.lensDirt.clear();
@@ -1893,7 +1933,7 @@ export class Game {
    * keeping its damage, with the terrain there built first.
    */
   private placeCar(x: number, start: number): void {
-    this.pedals.release();
+    this.carPut();
     const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
@@ -1911,7 +1951,7 @@ export class Game {
   private resetCar(car: Car, fallback?: Pose): void {
     if (car === this.car) {
       this.endCrashCam();
-      this.pedals.release();
+      this.carPut();
     }
     const p = car.position;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(car.model.root.quaternion);
@@ -1927,7 +1967,7 @@ export class Game {
 
   /** A race from here: the AI cars in a line across the slope beside the player's car, set upright facing downhill where it is (see Traffic.lineUp). */
   private lineUp(): void {
-    this.pedals.release();
+    this.carPut();
     const { x, z } = this.car.position;
     this.car.resetUpright(this.field, { x, z, yaw: 0 });
     this.splits.setStart(-z);
@@ -2009,9 +2049,15 @@ export class Game {
     }
   }
 
+  /** The player's car is put somewhere afresh: the handbrake off, and no tumble under way. */
+  private carPut(): void {
+    this.pedals.release();
+    this.endTumble();
+  }
+
   private replaceCar(): void {
     this.endCrashCam();
-    this.pedals.release();
+    this.carPut();
     const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
     // Clear of a trunk or boulder the wreck lies against, where it can drive on (see clearPose), as a reset is.
