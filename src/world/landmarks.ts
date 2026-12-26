@@ -22,6 +22,8 @@ export const LANDMARKS = {
   /** Kept clear of the spawn (m from the origin) and of set pieces (m). */
   spawnClear: 250,
   featureClear: 60,
+  /** Nor this near the road's clear ground (m, on top of ROAD.clear). */
+  roadClear: 12,
   /** Never on a valley floor (the open lane down it, see EnvSample.floor). */
   floorBelow: 0.2,
   /**
@@ -184,7 +186,7 @@ export class LandmarkLayout {
     for (let s = 0; s < samples; s++) {
       const x = (cellX + 0.5 + (hash2(cellX * 31 + s, cellZ, seed + 1) * 2 - 1) * L.spread) * cell;
       const z = (cellZ + 0.5 + (hash2(cellX * 31 + s, cellZ, seed + 2) * 2 - 1) * L.spread) * cell;
-      if (Math.hypot(x, z) < L.spawnClear || !f.features.clearOf(z, L.featureClear)) continue;
+      if (Math.hypot(x, z) < L.spawnClear || !f.features.clearOf(z, L.featureClear) || !f.road.clearOf(x, z, L.roadClear)) continue;
       const env = f.environment.at(x, z);
       if (env.floor > L.floorBelow || env.cliff > 0 || !fit(env)) continue;
       out.push({ x, z, env });
@@ -208,6 +210,7 @@ export class LandmarkLayout {
     const top = this.climb(best.x, best.z);
     if (!top) return null;
     const { x, z } = top;
+    if (!f.road.clearOf(x, z)) return null;
     return this.buildVarde(x, z, f.environment.at(x, z), key, r);
   }
 

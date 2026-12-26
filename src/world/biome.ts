@@ -578,11 +578,13 @@ export class Biome {
   /**
    * @param powderGround where the snow lies as fresh powder, sheltered and never icy (0..1: see
    *   Forest.pillowGround)
+   * @param paved whether the ground is the road's asphalt (see Road.paved)
    */
   constructor(
     seed: number,
     private readonly sun: THREE.Vector3,
     private readonly powderGround: (x: number, z: number) => number,
+    private readonly paved: (x: number, z: number) => boolean,
   ) {
     this.patch = makeNoise(seed + 20);
     this.kind = makeNoise(seed + 22);
@@ -910,6 +912,8 @@ export class Biome {
 
   /** What the ground is made of at (x, z), for a surface with this normal (see GroundMix). */
   mix(x: number, z: number, normal: THREE.Vector3, env: EnvSample, out: GroundMix = emptyMix()): GroundMix {
+    // Asphalt drives, sounds and sparks as stone does.
+    if (this.paved(x, z)) return Object.assign(out, { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 1 });
     const snow = this.snowCover(x, z, normal, env);
     const bare = 1 - snow;
     const rock = bare > 0 && this.isRock(x, z, env);

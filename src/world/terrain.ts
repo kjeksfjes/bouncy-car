@@ -2,7 +2,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { terrainMeshes } from './hullHooks';
 import * as THREE from 'three';
 import { emptySample, faceEnvironment } from './environment';
-import { CHUNK_RES, CHUNK_SIZE, cellSplit, chunkData, gridCorners, type ChunkData, type FromWorker, type ToWorker } from './chunkData';
+import { CHUNK_RES, CHUNK_SIZE, cellSplit, chunkData, gridCorners, planeHeight, type ChunkData, type FromWorker, type ToWorker } from './chunkData';
 import { activeDesertLookName } from '../render/desertLook';
 import { FarTerrain } from './farTerrain';
 import { hash2 } from './noise';
@@ -12,6 +12,7 @@ import { DetailScatter, type Rock, type RockLayout, type RockShape } from './det
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { MarkerPoles } from './markerPoles';
 import { PropScatter, type ChunkProps } from './props';
+import { RoadStrips } from './roadMesh';
 import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
 import type { TreeLayout } from './trees';
@@ -65,6 +66,8 @@ export class Terrain {
   readonly props: PropScatter;
   /** The marker poles at the cliff bands' gaps (see MarkerPoles). */
   readonly poles: MarkerPoles;
+  /** The road's asphalt (see RoadStrips). */
+  private readonly road: RoadStrips;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
   private inspectMode: InspectMode | null = null;
@@ -94,6 +97,7 @@ export class Terrain {
     addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
     this.poles = new MarkerPoles(field);
+    this.road = new RoadStrips(field, (x, z) => meshHeight(field, x, z));
     this.details = new DetailScatter(field, trees, rocks, world);
     this.far = new FarTerrain(field, scene, trees, CHUNK_SIZE, {
       ask: (tx, tz) => {
@@ -556,12 +560,14 @@ export class Terrain {
     const trees = this.props.populate(x0, z0, CHUNK_SIZE, env, body);
     const details = this.details.populate(x0, z0, CHUNK_SIZE, step, env, body);
     const poles = this.poles.populate(x0, z0, CHUNK_SIZE);
+    const road = this.road.populate(x0, z0, CHUNK_SIZE, env, splits);
     const props: ChunkProps = {
-      objects: [...trees.objects, ...details.objects, ...poles.objects],
+      objects: [...trees.objects, ...details.objects, ...poles.objects, ...road.objects],
       dispose: () => {
         trees.dispose();
         details.dispose();
         poles.dispose();
+        road.dispose();
       },
     };
     props.objects.forEach((o) => this.scene.add(o));
@@ -636,15 +642,6 @@ export function meshFace(field: TerrainField, x: number, z: number, middle: THRE
   const riseZ = first ? b - a : d - c;
   middle.set((gi + mx) * step, planeHeight(bc, a, b, c, d, mx, mz), (gj + mz) * step);
   normal.set(-riseX, step, -riseZ).normalize();
-}
-
-/**
- * Height inside one grid cell at (tx, tz) (0..1 across it) on its two triangles, from its corner
- * heights a (x0, z0), b (x0, z1), c (x1, z0), d (x1, z1), split from b to c if `bc`, else a to d.
- */
-function planeHeight(bc: boolean, a: number, b: number, c: number, d: number, tx: number, tz: number): number {
-  if (bc) return tx + tz <= 1 ? a + (c - a) * tx + (b - a) * tz : d + (b - d) * (1 - tx) + (c - d) * (1 - tz);
-  return tz >= tx ? a + (d - b) * tx + (b - a) * tz : a + (c - a) * tx + (d - c) * tz;
 }
 
 /**

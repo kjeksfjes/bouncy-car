@@ -13,6 +13,7 @@ import { Landform } from './landform';
 import { LandmarkLayout } from './landmarks';
 import { Mountain } from './mountain';
 import { makeNoise, smoothstep } from './noise';
+import { Road } from './road';
 
 /**
  * Shape of the mountain. These are hand-tuned feel values, not physical
@@ -192,6 +193,8 @@ export class TerrainField {
   readonly mountain: Mountain;
   /** The snowy forest's gentler, rolling slope and broader valleys (see Forest). */
   readonly woods: Forest;
+  /** The old road through the grassland, cut into the ground (see Road). */
+  readonly road: Road;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -209,8 +212,8 @@ export class TerrainField {
     readonly preset: TerrainPreset = 'classic',
     readonly descentStyle: DescentStyle = DEFAULT_DESCENT_STYLE,
   ) {
-    // The pillow fields' snow lies as powder (the woods are made below, before it's asked).
-    this.biome = new Biome(seed, SUN_DIR, (x, z) => this.woods.pillowGround(x, z));
+    // The pillow fields' snow lies as powder, and the road is asphalt (both made below, before they're asked).
+    this.biome = new Biome(seed, SUN_DIR, (x, z) => this.woods.pillowGround(x, z), (x, z) => this.road.paved(x, z));
     this.large = makeNoise(seed);
     this.mid = makeNoise(seed + 1);
     this.small = makeNoise(seed + 2);
@@ -244,6 +247,7 @@ export class TerrainField {
     );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
+    this.road = new Road(seed, (x, z) => this.landform(x, z) + this.features.height(x, z) + this.descents.height(x, z));
     this.spawnHeight = this.rawHeight(0, 0);
   }
 
@@ -317,7 +321,8 @@ export class TerrainField {
 
   private rawHeight(x: number, z: number, landform = this.landform(x, z)): number {
     const layers = this.surface(x, z, _surface);
-    return landform + layers.moguls + layers.kickers + this.features.height(x, z) + this.descents.height(x, z);
+    const natural = landform + layers.moguls + layers.kickers + this.features.height(x, z) + this.descents.height(x, z);
+    return this.road.shape(x, z, natural);
   }
 
   /** True on hard ground (see HARD_GROUND): mostly stone, or where the terrain shows mostly bare rock face. */
@@ -348,7 +353,7 @@ export class TerrainField {
     return this.biome.rockFace(n, env, this.biome.snowCover(x, z, n, env), this.biome.sandCover(x, z, n, env)) > HARD_GROUND.stone;
   }
 
-  /** The ground's colour at (x, z), into `out`: as the terrain is drawn there (see Biome.colour). */
+  /** The ground's colour at (x, z), into `out`: as the terrain is drawn there (see Biome.colour), the road's asphalt left out. */
   groundColour(x: number, z: number, out: THREE.Color): THREE.Color {
     return this.biome.colour(x, z, this.normal(x, z, _colourNormal), this.environment.at(x, z, _colourEnv), out);
   }
@@ -433,8 +438,8 @@ export class TerrainField {
     const patches = smoothstep(-0.25 - shift, 0.45 - shift, this.forest(x / T.patchScale, z / T.patchScale));
     const open = smoothstep(T.meadowFrom, T.meadowTo, this.meadow(x / T.meadowScale, z / T.meadowScale));
     // Lanes keep a way open through every wood (see Biome.lane), and no tree stands in a creek or
-    // among the pillows.
-    const keep = (1 - this.biome.lane(x, z)) * (1 - this.woods.creek(x, z, _creekSpot).bed) * (1 - this.woods.pillowGround(x, z));
+    // among the pillows or on the road.
+    const keep = (this.road.clearOf(x, z) ? 1 : 0) * (1 - this.biome.lane(x, z)) * (1 - this.woods.creek(x, z, _creekSpot).bed) * (1 - this.woods.pillowGround(x, z));
     // Toward the desert the trees die out (see Biome.treesLeft).
     const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep * this.biome.treesLeft(z);
     // In the grassland the trees gather into woods and groups instead.

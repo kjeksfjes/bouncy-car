@@ -146,3 +146,9 @@ export function cellSplit(field: TerrainField, gi: number, gj: number, a: number
   const middle = field.height((gi + 0.5) * step, z);
   return Math.abs((b + c) / 2 - middle) < Math.abs((a + d) / 2 - middle);
 }
+
+/** The height at (tx, tz) (0..1) in a mesh cell with corners a (0, 0), b (0, 1), c (1, 0) and d (1, 1), split from b to c (`bc`) or from a to d. */
+export function planeHeight(bc: boolean, a: number, b: number, c: number, d: number, tx: number, tz: number): number {
+  if (bc) return tx + tz <= 1 ? a + (c - a) * tx + (b - a) * tz : d + (b - d) * (1 - tx) + (c - d) * (1 - tz);
+  return tz >= tx ? a + (d - b) * tx + (b - a) * tz : a + (c - a) * tx + (d - c) * tz;
+}
