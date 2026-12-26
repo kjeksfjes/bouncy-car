@@ -92,7 +92,7 @@ export class CrashCamera {
     this.angle += SHOT.drift * dt;
     const pos = this.camera.position;
     pos.set(this.centre.x + Math.sin(this.angle) * this.distance, 0, this.centre.z + Math.cos(this.angle) * this.distance);
-    pos.y = this.field.height(pos.x, pos.z) + SHOT.height;
+    pos.y = this.field.heightUnder(pos.setY(car.y)) + SHOT.height;
     _aim.copy(car);
     pos.y += sightLift(this.field, pos, _aim, SIGHT);
     this.look.lerp(_aim, 1 - Math.exp(-SHOT.aim * dt));

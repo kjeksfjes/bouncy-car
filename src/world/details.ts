@@ -7,6 +7,7 @@ import { GROUND } from './biome';
 import { emptySample, type EnvGrid, type EnvSample } from './environment';
 import { hash2, makeNoise, mulberry32, smoothstep } from './noise';
 import type { ChunkProps } from './props';
+import type { Bridges } from './bridges';
 import { ROAD } from './roadLine';
 import type { TerrainField } from './terrainField';
 import type { LandmarkLayout, Varde } from './landmarks';
@@ -252,12 +253,13 @@ export class Obstacles {
     private readonly trees: TreeLayout,
     private readonly rocks: RockLayout,
     private readonly landmarks: LandmarkLayout,
+    private readonly bridges: Bridges,
     private readonly skipTree?: (tree: Tree) => boolean,
   ) {}
 
   /** The same obstacles for a driver who goes through young trees (see isYoung): they aren't in its way. */
   passingYoung(): Obstacles {
-    return (this.passing ??= new Obstacles(this.trees, this.rocks, this.landmarks, isYoung));
+    return (this.passing ??= new Obstacles(this.trees, this.rocks, this.landmarks, this.bridges, isYoung));
   }
 
   /** How many trees stand within `radius` m of (x, z): how thick the woods are there. */
@@ -265,10 +267,10 @@ export class Obstacles {
     return this.trees.countWithin(x, z, radius, this.skipTree);
   }
 
-  /** Whether a tree, a boulder or a tor comes within `clearance` of (x, z); `except` a varde to leave out (one the AI means to hit). */
+  /** Whether a tree, a boulder, a tor or a bridge's stonework comes within `clearance` of (x, z); `except` a varde to leave out (one the AI means to hit). */
   blocking(x: number, z: number, clearance: number, except?: Varde): boolean {
     return (
-      this.trees.blocking(x, z, clearance, this.skipTree) !== null || this.rocks.blocking(x, z, clearance) !== null || this.landmarks.blocking(x, z, clearance, except)
+      this.trees.blocking(x, z, clearance, this.skipTree) !== null || this.rocks.blocking(x, z, clearance) !== null || this.landmarks.blocking(x, z, clearance, except) || this.bridges.blocking(x, z, clearance)
     );
   }
 }

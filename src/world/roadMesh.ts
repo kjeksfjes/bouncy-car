@@ -4,6 +4,7 @@ import { planeHeight } from './chunkData';
 import type { EnvGrid } from './environment';
 import { hash2, makeNoise } from './noise';
 import type { ChunkProps } from './props';
+import { DECK_ENDS, DECK_HALF } from './road';
 import { ROAD, type RoadLine } from './roadLine';
 import type { TerrainField } from './terrainField';
 
@@ -86,6 +87,7 @@ export class RoadStrips {
       const h = env.heights;
       return planeHeight(splits[j * cells + i] === 1, h[o], h[o + env.n], h[o + 1], h[o + env.n + 1], (x - x0) / env.step - i, (z - z0) / env.step - j);
     };
+    const deck = (x: number, z: number) => road.level(x, z);
     const positions: number[] = [];
     const colours: number[] = [];
     // A piece from each point of the line to the next, in the chunk its middle lies in.
@@ -93,9 +95,14 @@ export class RoadStrips {
       const mx = (L.x[k] + L.x[k + 1]) / 2;
       const mz = (L.z[k] + L.z[k + 1]) / 2;
       if (mx < x0 || mx >= x0 + size || mz < z0 || mz >= z0 + size) continue;
-      const near = this.row(L, k, own, ground);
-      const far = this.row(L, k + 1, own, ground);
+      const bridge = L.bridges.some((b) => k >= b.from - DECK_ENDS && k < b.to + DECK_ENDS);
+      // Where the deck begins and ends, the strip still lies on the ground, so its pieces meet there.
+      const onDeck = (p: number) => L.bridges.some((b) => p > b.from - DECK_ENDS && p < b.to + DECK_ENDS);
+      const near = this.row(L, k, own, onDeck(k) ? deck : ground, onDeck(k));
+      const far = this.row(L, k + 1, own, onDeck(k + 1) ? deck : ground, onDeck(k + 1));
       for (let a = 0; a < ACROSS.length - 1; a++) {
+        // No gravel beside the asphalt on a bridge.
+        if (bridge && (a === 0 || a === ACROSS.length - 2)) continue;
         const [p, q, r, s] = [near[a], near[a + 1], far[a], far[a + 1]];
         // Counter-clockwise seen from above (across runs to the right of the way the line goes).
         this.face(k + own, a, 0, [p, q, r], positions, colours);
@@ -115,10 +122,11 @@ export class RoadStrips {
   }
 
   /** The strip's points across the line's point k (its look's: k + own). */
-  private row(L: RoadLine, k: number, own: number, ground: (x: number, z: number) => number): THREE.Vector3[] {
+  private row(L: RoadLine, k: number, own: number, ground: (x: number, z: number) => number, bridge: boolean): THREE.Vector3[] {
     return ACROSS.map((across, a) => {
       let out = across;
       if (a < 2 || a >= ACROSS.length - 2) out += LOOK.edge * this.noise(((k + own) * ROAD.spacing) / LOOK.ragged, a * 9.7);
+      if (bridge) out = Math.min(DECK_HALF, Math.max(-DECK_HALF, out));
       const x = L.x[k] - L.dz[k] * out;
       const z = L.z[k] + L.dx[k] * out;
       return new THREE.Vector3(x, ground(x, z) + LOOK.lift, z);

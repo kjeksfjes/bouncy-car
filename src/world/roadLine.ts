@@ -46,6 +46,15 @@ export const ROAD = {
   turn: 12,
   sharpest: 1.35,
   stray: 0.6,
+  /**
+   * Bridges: straight on over a hollow, `length` m from one side's ground to the other's (least,
+   * most), falling or climbing at most `grade`, with the ground at least `depth` m below somewhere
+   * and nowhere more than `poke` m above. One costs `toll` m of easy road on top of its length, so
+   * they're few and where the way round is worse. The structure itself (see Bridge) spans where the
+   * road ends up more than `from` m over the ground; the ground is left alone beneath it, eased into over
+   * `ease` m at either end, and kept `under` m below the road.
+   */
+  bridge: { length: [56, 125] as const, grade: 0.13, depth: 7, poke: 0.8, toll: 25, from: 1.3, ease: 7, under: 1.8 },
   /** The line's points lie `spacing` m apart; its bends are rounded over `round` m along it, its rises and dips over `level` m. */
   spacing: 2,
   round: 11,
@@ -86,17 +95,35 @@ export interface RoadLine {
   y: Float64Array;
   dx: Float64Array;
   dz: Float64Array;
+  /** How far the road has left the ground at each point: 0 on it .. 1 on a bridge. */
+  over: Float64Array;
+  bridges: Bridge[];
+}
+
+/** A bridge: the structure reaches from one of the line's points to another. */
+export interface Bridge {
+  from: number;
+  to: number;
+}
+
+/** A route's corner points [x, z], and which of them (the first of two) a bridge goes on from. */
+interface Route {
+  corners: [number, number][];
+  bridges: number[];
 }
 
 /** The most (m) a road or its banks can lie off the middle of its own ROAD.apart m: the next one's must stay clear of it. */
 export const ROAD_SPREAD = ROAD.shift + ROAD.drift + ROAD.across[1] + ROAD.reach;
 
+function commonFactor(a: number, b: number): number {
+  return b ? commonFactor(b, a % b) : Math.abs(a);
+}
+
 /** The ways a route may go from a grid point: to the points up to 3 cells off, one per direction. */
 const WAYS: readonly { i: number; j: number; length: number; angle: number }[] = (() => {
-  const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
   const out = [];
   for (let i = -3; i <= 3; i++) {
-    for (let j = -3; j <= 3; j++) if (gcd(Math.abs(i), Math.abs(j)) === 1) out.push({ i, j, length: Math.hypot(i, j), angle: Math.atan2(j, i) });
+    for (let j = -3; j <= 3; j++) if (commonFactor(i, j) === 1) out.push({ i, j, length: Math.hypot(i, j), angle: Math.atan2(j, i) });
   }
   return out;
 })();
@@ -118,7 +145,7 @@ function band(index: number, down: number, seed: number, wander: NoiseFunction2D
  * as corner points [x, z]: Dijkstra's search over the grid's points and the way each was reached, so
  * bends can cost.
  */
-function* findRoute(index: number, seed: number, ground: (x: number, z: number) => number): Steps<[number, number][]> {
+function* findRoute(index: number, seed: number, ground: (x: number, z: number) => number): Steps<Route> {
   const R = ROAD;
   const C = R.cell;
   const half = Math.ceil((R.shift + R.drift + R.across[1]) / C);
@@ -188,6 +215,28 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
     return out;
   };
 
+  /** What a bridge from point n on along way q, `times` its length, costs; Infinity where none goes. */
+  const B = R.bridge;
+  const bridge = (n: number, q: number, times: number): number => {
+    const way = WAYS[q];
+    const length = way.length * times * C;
+    const i = n % w;
+    const j = (n - i) / w;
+    const [a, b] = [i + way.i * times, j + way.j * times];
+    if (a < 0 || b < 0 || a >= w || b >= rows || outward(a, b) > 1) return Infinity;
+    const [h0, h1] = [height(n), height(b * w + a)];
+    if (Math.abs(h1 - h0) > B.grade * length) return Infinity;
+    const pieces = Math.round(length / 10);
+    let deepest = 0;
+    for (let p = 1; p < pieces; p++) {
+      const t = p / pieces;
+      const air = h0 + (h1 - h0) * t - between(i + (a - i) * t, j + (b - j) * t);
+      if (air < -B.poke) return Infinity;
+      deepest = Math.max(deepest, air);
+    }
+    return deepest < B.depth ? Infinity : B.toll + length;
+  };
+
   const best = new Float64Array(w * rows * K).fill(Infinity);
   const from = new Int32Array(w * rows * K).fill(-1);
   const queue = new Queue();
@@ -218,19 +267,37 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
           queue.push(total, to);
         }
       }
+      // Straight on over a hollow.
+      const way = WAYS[k];
+      for (let times = 2; way.length * times * C <= B.length[1]; times++) {
+        if (way.length * times * C < B.length[0]) continue;
+        const total = so + bridge(n, k, times);
+        const to = (n + times * (way.j * w + way.i)) * K + k;
+        if (total < Infinity && total < best[to]) {
+          best[to] = total;
+          from[to] = state;
+          queue.push(total, to);
+        }
+      }
     }
     return -1;
   };
   while (queue.size > 0) {
     const last = search(150);
     if (last >= 0) {
-      const route: [number, number][] = [];
+      const corners: [number, number][] = [];
+      const bridges: number[] = [];
+      let before: [number, number] | null = null;
       for (let s = last; s >= 0; s = from[s]) {
         const point = (s - (s % K)) / K;
         const i = point % w;
-        route.push([x0 + i * C, -(R.from + ((point - i) / w) * C)]);
+        const j = (point - i) / w;
+        // Longer than any way goes in one: a bridge from here (the route is read backwards).
+        if (before && Math.hypot(before[0] - i, before[1] - j) > 0 && commonFactor(before[0] - i, before[1] - j) > 1) bridges.push(corners.length);
+        before = [i, j];
+        corners.push([x0 + i * C, -(R.from + j * C)]);
       }
-      return route.reverse();
+      return { corners: corners.reverse(), bridges: bridges.map((c) => corners.length - 1 - c) };
     }
     yield;
   }
@@ -238,7 +305,7 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
 }
 
 /** Turns a route's corners into the road's line: evenly spaced points, bends and heights rounded off (see ROAD.round, ROAD.level). */
-function* layLine(route: readonly [number, number][], index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
+function* layLine({ corners: route, bridges }: Route, index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
   const R = ROAD;
   const x = blur(resample(route.map((p) => p[0]), route, R.spacing), R.round / R.spacing);
   yield;
@@ -254,6 +321,13 @@ function* layLine(route: readonly [number, number][], index: number, seed: numbe
     heights[i] = ground(lx[i], lz[i]);
     if (i % 150 === 0) yield;
   }
+  // Along (in points of the line) to each corner: the bends' rounding shortens it a little.
+  const cornerAt = alongTo(smooth);
+  const corner = alongTo(route);
+  const point = (c: number) => Math.min(count - 1, Math.round(cornerAt[Math.min(smooth.length - 1, Math.round(corner[c] / R.spacing))] / R.spacing));
+  const spans = bridges.map((c) => ({ from: point(c), to: point(c + 1) })).sort((a, b) => a.from - b.from);
+  // Over a hollow it goes straight from side to side.
+  for (const { from, to } of spans) for (let i = from + 1; i < to; i++) heights[i] = heights[from] + ((heights[to] - heights[from]) * (i - from)) / (to - from);
   const y = blur(heights, R.level / R.spacing);
   yield;
   const dx = new Float64Array(count);
@@ -265,16 +339,31 @@ function* layLine(route: readonly [number, number][], index: number, seed: numbe
     dx[i] = (lx[b] - lx[a]) / length;
     dz[i] = (lz[b] - lz[a]) / length;
   }
-  const line = { count, x: lx, z: lz, y, dx, dz };
-  addRises(line, index, seed);
+  const line: RoadLine = { count, x: lx, z: lz, y, dx, dz, over: new Float64Array(count), bridges: [] };
+  addRises(line, spans, index, seed);
+  for (const span of spans) addBridge(line, span, ground);
   return line;
+}
+
+/** Puts the bridge up over a span of the line, where the road is well over the ground (see ROAD.bridge). */
+function addBridge(line: RoadLine, span: Bridge, ground: (x: number, z: number) => number): void {
+  const B = ROAD.bridge;
+  const above = (i: number) => line.y[i] - ground(line.x[i], line.z[i]);
+  let from = span.from;
+  let to = span.to;
+  while (from < to && above(from) < B.from) from++;
+  while (to > from && above(to) < B.from) to--;
+  // The hollow may be gone, the road rounded off into it.
+  if ((to - from) * ROAD.spacing < B.length[0] / 3) return;
+  line.bridges.push({ from, to });
+  for (let i = from; i <= to; i++) line.over[i] = smoothstep(0, B.ease, Math.min(i - from, to - i) * ROAD.spacing);
 }
 
 /** How far (× its `long`) either side of its middle a rise reaches: past it there's next to nothing left of it. */
 const REACH = 3;
 
 /** Gives the road its rises (see ROAD.rise). */
-function addRises(line: RoadLine, index: number, seed: number): void {
+function addRises(line: RoadLine, spans: readonly Bridge[], index: number, seed: number): void {
   const R = ROAD.rise;
   const { y, dx, dz } = line;
   const step = ROAD.spacing;
@@ -297,7 +386,7 @@ function addRises(line: RoadLine, index: number, seed: number): void {
       const down = (y[i - near] - y[i + near]) / (2 * near * step);
       const bend = Math.acos(Math.min(1, dx[i - near] * dx[i + near] + dz[i - near] * dz[i + near]));
       const score = down / R.falls + bend / R.bend;
-      if (bend <= R.bend && score < least && even(i, near)) {
+      if (bend <= R.bend && score < least && even(i, near) && spans.every((b) => i + reach < b.from || i - reach > b.to)) {
         least = score;
         middle = i;
         fall = down;
@@ -313,10 +402,16 @@ function addRises(line: RoadLine, index: number, seed: number): void {
   }
 }
 
-/** `values` at the corners of `path`, read off every `spacing` m along it. */
-function resample(values: readonly number[], path: readonly (readonly [number, number])[], spacing: number): Float64Array {
+/** How far (m) along `path` each of its corners lies. */
+function alongTo(path: readonly (readonly [number, number])[]): number[] {
   const at = [0];
   for (let i = 1; i < path.length; i++) at.push(at[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+  return at;
+}
+
+/** `values` at the corners of `path`, read off every `spacing` m along it. */
+function resample(values: readonly number[], path: readonly (readonly [number, number])[], spacing: number): Float64Array {
+  const at = alongTo(path);
   const count = Math.floor(at[at.length - 1] / spacing) + 1;
   const out = new Float64Array(count);
   for (let k = 0, i = 1; k < count; k++) {

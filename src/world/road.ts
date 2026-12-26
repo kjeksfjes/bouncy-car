@@ -1,14 +1,16 @@
 import type { NoiseFunction2D } from 'simplex-noise';
 import { frameTimes } from '../frameTimes';
+import type * as THREE from 'three';
 import { makeNoise, smoothstep } from './noise';
 import { layRoad, ROAD, ROAD_SPREAD, type RoadLine, type Steps } from './roadLine';
 
-/** Where a spot lies to the road: how far (m) from its middle line, how far along it (in points of the line), and the road's height there. */
+/** Where a spot lies to the road: how far (m) from its middle line, how far along it (in points of the line), how far over the ground the road is there (see RoadLine.over), and its height. */
 interface RoadSpot {
   x: number;
   z: number;
   distance: number;
   along: number;
+  over: number;
   height: number;
 }
 
@@ -20,7 +22,7 @@ export class Road {
   /** The line's points within ROAD.reach of any spot in a cell, by cell. */
   private readonly near = new Map<number, number[]>();
   /** The spot last worked out (see at): each height and what's asked of it ask several times over. */
-  private readonly last: RoadSpot = { x: NaN, z: NaN, distance: Infinity, along: 0, height: 0 };
+  private readonly last: RoadSpot = { x: NaN, z: NaN, distance: Infinity, along: 0, over: 0, height: 0 };
 
   private constructor(
     /** Which one: 0 down the middle, counted to the right and (−) to the left. */
@@ -67,9 +69,37 @@ export class Road {
     const toEnd = Math.min(s.along, this.line.count - 1 - s.along) * R.spacing;
     // How far the ground may lie from the road's height here: any way at all where it runs out.
     const give = R.bank * out + R.steepen * out * out + RUN_OUT_GIVE * (1 - smoothstep(0, R.runOut, toEnd));
-    const road = s.height + R.heave[0] * this.uneven(x / R.heave[1], z / R.heave[1]) + R.bumps[0] * this.uneven(x / R.bumps[1] + 37.1, z / R.bumps[1] - 11.7);
-    const shaped = Math.min(road + give, Math.max(road - give, natural));
+    const road = this.level(x, z, s);
+    // On a bridge the ground goes its own way beneath, only never up to the road.
+    const most = road + give - R.bridge.under * s.over;
+    const least = road - give - DEEP * s.over * s.over;
+    const shaped = Math.min(most, Math.max(least, natural));
     return shaped + (natural - shaped) * smoothstep(R.blend, R.reach, s.distance);
+  }
+
+  /** How far over the ground the road is by (x, z): 0 on it .. 1 on a bridge. */
+  over(x: number, z: number): number {
+    return this.at(x, z).over;
+  }
+
+  /** The height (m) of a bridge's deck at (x, z), out to `half` m from its middle; NaN where there's none. */
+  deck(x: number, z: number, half: number): number {
+    if (this.line.bridges.length === 0) return NaN;
+    const s = this.at(x, z);
+    if (s.distance > half) return NaN;
+    for (const b of this.line.bridges) if (s.along >= b.from - DECK_ENDS && s.along <= b.to + DECK_ENDS) return this.level(x, z, s);
+    return NaN;
+  }
+
+  /** The line's point nearest (x, z), by the road. */
+  pointBy(x: number, z: number): number {
+    return Math.round(this.at(x, z).along);
+  }
+
+  /** The road's own height at (x, z), its unevenness with it, whatever carries it there. */
+  level(x: number, z: number, s = this.at(x, z)): number {
+    const R = ROAD;
+    return s.height + R.heave[0] * this.uneven(x / R.heave[1], z / R.heave[1]) + R.bumps[0] * this.uneven(x / R.bumps[1] + 37.1, z / R.bumps[1] - 11.7);
   }
 
   private at(x: number, z: number): RoadSpot {
@@ -79,6 +109,7 @@ export class Road {
     out.z = z;
     out.distance = Infinity;
     out.along = 0;
+    out.over = 0;
     out.height = 0;
     const list = this.near.get(lookupKey(Math.floor(x / LOOKUP), Math.floor(z / LOOKUP)));
     if (!list) return out;
@@ -90,6 +121,7 @@ export class Road {
     let nearest = 0;
     let height = 0;
     let along = 0;
+    let over = 0;
     let weights = 0;
     for (const i of list) {
       const dx = x - L.x[i];
@@ -104,6 +136,7 @@ export class Road {
       const w = (left * left) / (d2 + SOFTEN) ** 3;
       height += w * L.y[i];
       along += w * i;
+      over += w * L.over[i];
       weights += w;
     }
     if (best >= ROAD.reach * ROAD.reach) return out;
@@ -112,6 +145,7 @@ export class Road {
     const step = ROAD.spacing / 2;
     out.distance = Math.sqrt(Math.max(0, best - Math.min(past * past, step * step)));
     out.along = along / weights;
+    out.over = over / weights;
     out.height = height / weights;
     return out;
   }
@@ -119,6 +153,8 @@ export class Road {
 
 /** How close (m²) to a point of the line its weight stops growing (see Road.at): about its spacing, so the points don't show. */
 const SOFTEN = 9;
+/** How far (m) the ground may lie below the road on a bridge: more than it ever does. */
+const DEEP = 60;
 /** How far (m) the ground may lie from the road's height where it ends: more than it ever does. */
 const RUN_OUT_GIVE = 12;
 
@@ -134,6 +170,11 @@ function lookupKey(cx: number, cz: number): number {
  * (ROAD_SPREAD, 664 m).
  */
 const AHEAD = { aside: 3150, before: 3000 };
+
+/** A bridge's deck goes on over the ground this many of the line's points past either end, so there's no gap where the ground falls away. */
+export const DECK_ENDS = 2;
+/** Half the width (m) of a bridge between its low walls: the asphalt is a little narrower on it. */
+export const DECK_HALF = 3.9;
 
 /**
  * All the roads (see ROAD), each worked out when it's first asked about: at once (≈0.2 s) if the
@@ -209,9 +250,47 @@ export class Roads {
     return this.by(x, z)?.distance(x, z) ?? Infinity;
   }
 
-  /** Whether (x, z) is on asphalt. */
+  /** Whether the ground at (x, z) is asphalt: not beneath a bridge. */
   paved(x: number, z: number): boolean {
-    return this.distance(x, z) <= ROAD.half;
+    const road = this.by(x, z);
+    return road !== null && road.distance(x, z) <= ROAD.half && road.over(x, z) < 0.1;
+  }
+
+  /** How far over the ground a road is by (x, z) (see Road.over); 0 away from them. */
+  over(x: number, z: number): number {
+    return this.by(x, z)?.over(x, z) ?? 0;
+  }
+
+  /** The height (m) of a bridge's deck at (x, z); NaN where there's none (see Road.deck). */
+  deck(x: number, z: number): number {
+    return this.by(x, z)?.deck(x, z, DECK_HALF) ?? NaN;
+  }
+
+  /** The height (m) of the road at (x, z), carried on past its edges; NaN away from the roads. */
+  level(x: number, z: number): number {
+    const road = this.by(x, z);
+    return road && road.distance(x, z) < Infinity ? road.level(x, z) : NaN;
+  }
+
+  /** The deck's normal at (x, z), on a bridge. */
+  deckNormal(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const road = this.by(x, z)!;
+    const e = 0.5;
+    return out.set(road.level(x - e, z) - road.level(x + e, z), 2 * e, road.level(x, z - e) - road.level(x, z + e)).normalize();
+  }
+
+  /** Where to stand on the bridge at (x, z), facing the way the road goes down: its middle there, or `past` m beyond its lower end. */
+  deckPose(x: number, z: number, past: number | null): { x: number; y: number; z: number; yaw: number } {
+    const road = this.by(x, z)!;
+    const L = road.line;
+    let i = road.pointBy(x, z);
+    if (past !== null) i = Math.min(L.count - 1, L.bridges.find((b) => i >= b.from - DECK_ENDS && i <= b.to + DECK_ENDS)!.to + Math.round(past / ROAD.spacing));
+    return { x: L.x[i], y: road.level(L.x[i], L.z[i]), z: L.z[i], yaw: Math.atan2(-L.dx[i], -L.dz[i]) };
+  }
+
+  /** The roads worked out so far. */
+  get known(): Iterable<Road> {
+    return this.built.values();
   }
 
   /** Whether something reaching `margin` m from (x, z) stands clear of the roads (see ROAD.clear). */

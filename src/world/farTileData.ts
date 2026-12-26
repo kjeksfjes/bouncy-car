@@ -53,7 +53,7 @@ export function farTileData(field: TerrainField, tx: number, tz: number): FarTil
     const mz = (_a.z + _b.z + _c.z) / 3;
     field.biome.colour(mx, mz, _normal, _env, _colour);
     // The road runs over a tile's coarse faces: each takes its colour by how near its middle lies.
-    _colour.lerp(ROAD_FAR, 1 - smoothstep(ROAD.half / 2, ROAD.half + step / 2, field.roads.distance(mx, mz)));
+    _colour.lerp(ROAD_FAR, (1 - smoothstep(ROAD.half / 2, ROAD.half + step / 2, field.roads.distance(mx, mz))) * (1 - field.roads.over(mx, mz)));
     for (const v of [_a, _b, _c]) {
       v.toArray(positions, o);
       _colour.toArray(colors, o);

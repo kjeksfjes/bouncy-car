@@ -165,6 +165,18 @@ const _stand: Stand = { chance: 0, maturity: 0 };
 /** Kicker ridges at full height (m), for scaling them in the dev inspection view. */
 export const KICKER_HEIGHT = SHAPE.ridgeAmp;
 
+/** A place in the world. */
+interface Spot {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Something this far (m) below a deck's surface still counts as on it: wheels and scrapes reach a little into it. */
+const DECK_REACH = 1;
+/** What a bridge's deck counts as: as the road's asphalt (see Biome.mix). */
+const ASPHALT: Readonly<GroundMix> = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 1 };
+
 /**
  * Analytic terrain height h(x, z). Everything (meshes, colliders, props,
  * camera clamping, spawning) reads from this one function, so it stays the
@@ -356,6 +368,33 @@ export class TerrainField {
   /** The ground's colour at (x, z), into `out`: as the terrain is drawn there (see Biome.colour), the roads' asphalt left out. */
   groundColour(x: number, z: number, out: THREE.Color): THREE.Color {
     return this.biome.colour(x, z, this.normal(x, z, _colourNormal), this.environment.at(x, z, _colourEnv), out);
+  }
+
+  /** The deck under something at `at`, by its height (m); NaN off the bridges, and beneath them. */
+  deckUnder(at: Readonly<Spot>): number {
+    const deck = this.roads.deck(at.x, at.z);
+    return at.y > deck - DECK_REACH ? deck : NaN;
+  }
+
+  /** The height (m) of what's under something at `at`: a bridge's deck, or the ground. */
+  heightUnder(at: Readonly<Spot>): number {
+    const deck = this.deckUnder(at);
+    return Number.isNaN(deck) ? this.height(at.x, at.z) : deck;
+  }
+
+  /** The normal of what's under something at `at` (see heightUnder). */
+  normalUnder(at: Readonly<Spot>, out = new THREE.Vector3()): THREE.Vector3 {
+    return Number.isNaN(this.deckUnder(at)) ? this.normal(at.x, at.z, out) : this.roads.deckNormal(at.x, at.z, out);
+  }
+
+  /** What's under something at `at` is made of (see groundMix): a bridge's deck is asphalt. Shared result, overwritten on the next call. */
+  mixUnder(at: Readonly<Spot>): Readonly<GroundMix> {
+    return Number.isNaN(this.deckUnder(at)) ? this.groundMix(at.x, at.z) : ASPHALT;
+  }
+
+  /** Whether it's hard under something at `at` (see isHard). */
+  hardUnder(at: Readonly<Spot>): boolean {
+    return !Number.isNaN(this.deckUnder(at)) || this.isHard(at.x, at.z);
   }
 
   /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand. */

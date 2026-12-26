@@ -1049,7 +1049,7 @@ export class Juice implements CarEvents {
       }
       const J = JUICE;
       const p = car.position;
-      const into = Math.max(0, -car.velocity.dot(this.field.normal(p.x, p.z, _n)));
+      const into = Math.max(0, -car.velocity.dot(this.field.normalUnder(p, _n)));
       if (into > J.landingTearFrom && grassy(car.tyreGround)) {
         const along = Math.hypot(car.velocity.x, car.velocity.z);
         const length = THREE.MathUtils.lerp(J.landingTear[0], J.landingTear[1], Math.min(1, along / J.landingTearSpeed));
@@ -1069,7 +1069,7 @@ export class Juice implements CarEvents {
   private landingSpray(car: Car): void {
     const L = JUICE.landingLens;
     const p = car.position;
-    const into = Math.max(0, -car.velocity.dot(this.field.normal(p.x, p.z, _n)));
+    const into = Math.max(0, -car.velocity.dot(this.field.normalUnder(p, _n)));
     const cam = this.camera;
     const far = cam.position.distanceTo(p);
     if (!this.lens?.visible || into < L.from || far > L.near) return;
@@ -1087,7 +1087,7 @@ export class Juice implements CarEvents {
     _aimSide.set(_aimBack.z, 0, -_aimBack.x);
     const behind = Math.hypot(cam.position.x - p.x, cam.position.z - p.z);
     // The car's origin above the ground, for where the camera settles above it (see settledAbove).
-    const carAbove = p.y - this.field.height(p.x, p.z);
+    const carAbove = p.y - this.field.heightUnder(p);
     for (let i = 0; i < count; i++) {
       const tyre = tyres[i % tyres.length];
       _p.copy(tyre.contact);
@@ -1432,7 +1432,7 @@ export class Juice implements CarEvents {
     // The surface they fly off, facing out of it: on the ground its own (a box edge landing on it
     // reports a slanted contact normal, which would send the sparks steeply up); on anything else
     // the contact's (which points out of the car, into it).
-    if (grind.surface === 'ground') this.field.normal(grind.at.x, grind.at.z, _out);
+    if (grind.surface === 'ground') this.field.normalUnder(grind.at, _out);
     else _out.copy(grind.normal).negate();
     // Along it: the slide laid onto the surface.
     _slide.copy(grind.slide).addScaledVector(_out, -grind.slide.dot(_out));
@@ -1936,16 +1936,17 @@ export class Juice implements CarEvents {
   }
 
   private isRock(at: THREE.Vector3): boolean {
-    return this.field.isRockFace(at.x, at.z);
+    return Number.isNaN(this.field.deckUnder(at)) && this.field.isRockFace(at.x, at.z);
   }
 
   /** Hard ground that metal sparks against (see TerrainField.isHard). */
   private isHard(at: THREE.Vector3): boolean {
-    return this.field.isHard(at.x, at.z);
+    return this.field.hardUnder(at);
   }
 
   /** What the ground at `at` is made of; also leaves it in the shared mix that pickGround reads. */
   private groundAt(at: THREE.Vector3): GroundMix {
+    if (!Number.isNaN(this.field.deckUnder(at))) return Object.assign(_mix, this.field.mixUnder(at));
     return this.field.biome.mix(at.x, at.z, this.field.normal(at.x, at.z, _n), this.field.environment.at(at.x, at.z, _env), _mix);
   }
 

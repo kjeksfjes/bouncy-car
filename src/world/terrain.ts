@@ -13,6 +13,7 @@ import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { MarkerPoles } from './markerPoles';
 import { PropScatter, type ChunkProps } from './props';
 import { frameTimes } from '../frameTimes';
+import type { Bridges } from './bridges';
 import { RoadStrips } from './roadMesh';
 import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
@@ -97,6 +98,7 @@ export class Terrain {
     private readonly world: RAPIER.World,
     trees: TreeLayout,
     rocks: RockLayout,
+    private readonly bridges: Bridges,
   ) {
     addSandRipples(this.material);
     this.props = new PropScatter(trees, world, (x, z) => field.height(x, z));
@@ -190,6 +192,7 @@ export class Terrain {
     // Roads ahead are worked out only in frames the chunks left alone, and the far view built only
     // in those neither used, so they never add up.
     const { x, z } = centers[0].position;
+    this.bridges.update(x, z);
     const idle = built === 0 && !this.field.roads.prepare(x, z, ROAD_BUDGET);
     frameTimes.time('distant ground', () => this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), idle));
   }
@@ -333,8 +336,10 @@ export class Terrain {
     this.stale.delete(k);
   }
 
-  /** The drawn ground's height at (x, z), imprints included (see meshHeight), for things laid on it. */
+  /** The drawn ground's height at (x, z), imprints included (see meshHeight), or a bridge's deck over it, for things laid on it. */
   surfaceHeight(x: number, z: number): number {
+    const deck = this.field.roads.deck(x, z);
+    if (!Number.isNaN(deck)) return deck;
     let h = meshHeight(this.field, x, z);
     for (const m of this.imprints.within(x, z, 0)) h += m.offset(x, z);
     return h;
@@ -574,6 +579,7 @@ export class Terrain {
     const details = this.details.populate(x0, z0, CHUNK_SIZE, step, env, body);
     const poles = this.poles.populate(x0, z0, CHUNK_SIZE);
     const road = this.road.populate(x0, z0, CHUNK_SIZE, env, splits);
+    const letGo = this.bridges.hold(x0, z0, CHUNK_SIZE);
     const props: ChunkProps = {
       objects: [...trees.objects, ...details.objects, ...poles.objects, ...road.objects],
       dispose: () => {
@@ -581,6 +587,7 @@ export class Terrain {
         details.dispose();
         poles.dispose();
         road.dispose();
+        letGo();
       },
     };
     props.objects.forEach((o) => this.scene.add(o));

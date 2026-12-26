@@ -843,7 +843,7 @@ export class CarLights {
       local.add(_end.sub(_endWas));
     }
     this.root.localToWorld(f.pos.copy(local));
-    const ground = this.field.height(f.pos.x, f.pos.z) + f.radius;
+    const ground = this.field.heightUnder(f.pos) + f.radius;
     if (f.pos.y < ground) f.pos.y = ground;
   }
 

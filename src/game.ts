@@ -17,6 +17,7 @@ import { OrbitCamera } from './render/orbitCamera';
 import { CrashCamera } from './render/crashCamera';
 import { HeliCamera } from './render/heliCamera';
 import { MapCamera } from './render/mapCamera';
+import { Bridges } from './world/bridges';
 import { RoadMarks } from './render/roadMarks';
 import { PhotoCamera } from './render/photoCamera';
 import { GroundSection } from './render/groundSection';
@@ -96,7 +97,8 @@ const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, time
  * `halfWidth` m either side of its middle (it measures about 2.05 m across: narrower, so it's a
  * hit squarely enough to be sure of, not a close pass), for trees and boulders standing
  * `rockHeight` m or more above the ground (see crashObstacle; measured at 26 m/s: from 1 m up they
- * all stop it, over a third of the lower ones it rides or jumps over), from its nose (`nose` m
+ * all stop it, over a third of the lower ones it rides or jumps over), and for a bridge whose road
+ * lies more than `bridgeOver` m over the car's middle (lower, the car is driving onto it), from its nose (`nose` m
  * ahead of its middle: it's about 4.9 m long); another car is a hit where their middles come
  * within `carLength` m along the car's way and `carWidth` across it: a clear overlap, short of the
  * car's length and width (a graze or a close pass isn't a crash). Higher than `airborne` m off the ground it doesn't look. Once
@@ -144,7 +146,7 @@ interface CrashNote {
   up: number;
   jolt: number;
 }
-const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 1, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
+const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 1, bridgeOver: 0.5, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
 const SLOW_LABELS = ['½×', '¼×', '⅛×', '1/16×'];
 /** How quickly slow motion eases in and out (1/s): about 0.3 s. */
 const SLOW_RAMP = 10;
@@ -387,6 +389,7 @@ export class Game {
   private readonly photo: PhotoCamera;
   private readonly map: MapCamera;
   private readonly roadMarks: RoadMarks;
+  private readonly bridges: Bridges;
   private readonly audio = new GameAudio();
   private readonly juice: Juice;
   /** What the spray leaves stuck on the camera's lens (see LensDirt). */
@@ -499,9 +502,10 @@ export class Game {
     this.field = new TerrainField(seed, terrain, storedDescentStyle());
     this.trees = new TreeLayout(this.field);
     this.rocks = new RockLayout(this.field, this.trees);
-    const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks);
+    this.bridges = new Bridges(this.field, this.stage.scene, this.world);
+    const obstacles = new Obstacles(this.trees, this.rocks, this.field.landmarks, this.bridges);
     this.obstacles = obstacles;
-    this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks);
+    this.terrain = new Terrain(this.field, this.stage.scene, this.world, this.trees, this.rocks, this.bridges);
     const H = HEADLIGHT_POOL;
     this.headlightPool = new THREE.SpotLight(H.colour, 0, H.distance, H.angle, H.penumbra, H.decay);
     this.stage.scene.add(this.headlightPool, this.headlightPool.target);
@@ -580,7 +584,7 @@ export class Game {
       this.juice.uproot(at, velocity, radius, this.field.groundMix(at.x, at.z).sand > 0.5 ? 'sand' : 'soil');
     }, this.audio);
 
-    const spawn = new THREE.Vector3(startX, this.field.height(startX, -start) + 1.5, -start);
+    const spawn = new THREE.Vector3(startX, this.terrain.surfaceHeight(startX, -start) + 1.5, -start);
     this.terrain.update([{ position: spawn, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car = this.newCar(spawn, 0, ENGINE_TUNES.bigCam);
     this.car.hangFreshener();
@@ -1549,7 +1553,7 @@ export class Game {
       this.crashWhy = 'BAD LANDING AHEAD';
       return landing;
     }
-    if (p.y - this.field.height(p.x, p.z) > A.airborne) return null;
+    if (p.y - this.field.heightUnder(p) > A.airborne) return null;
     const v = _crashVel.copy(car.velocity).setY(0);
     const speed = v.length();
     let soonest = Infinity;
@@ -1600,9 +1604,11 @@ export class Game {
    * one, which bends out of the way) or a boulder standing tall enough to stop it, not one it'd
    * bump over (see CRASH_AHEAD.rockHeight) or, its middle at height `y`, fly over; null if neither. Not a cairn, which goes over.
    */
-  private crashObstacle(x: number, z: number, y: number): 'TREE AHEAD' | 'ROCK AHEAD' | null {
+  private crashObstacle(x: number, z: number, y: number): 'TREE AHEAD' | 'ROCK AHEAD' | 'BRIDGE AHEAD' | null {
     const A = CRASH_AHEAD;
     if (this.trees.blocking(x, z, A.halfWidth, isYoung)) return 'TREE AHEAD';
+    // A bridge's stonework, for a car on the ground beneath it: not one about to drive onto it.
+    if (y === -Infinity && this.field.roads.level(x, z) - this.car.position.y > A.bridgeOver && this.bridges.blocking(x, z, A.halfWidth)) return 'BRIDGE AHEAD';
     const rock = this.rocks.blocking(x, z, A.halfWidth);
     if (!rock) return null;
     const top = rock.y + UNIT_HEIGHT * rock.sy;
@@ -1634,7 +1640,7 @@ export class Game {
     const p = this.car.position;
     const v = this.car.velocity;
     const t = this.traceClock.t;
-    const into = -v.dot(this.field.normal(p.x, p.z, _crashGround));
+    const into = -v.dot(this.field.normalUnder(p, _crashGround));
     const note: CrashNote = {
       t: r2(t),
       event,
@@ -1644,7 +1650,7 @@ export class Game {
       z: r2(p.z),
       speed: r2(v.length()),
       into: r2(into),
-      height: r2(p.y - this.field.height(p.x, p.z)),
+      height: r2(p.y - this.field.heightUnder(p)),
       up: r2(this.upOffGround(this.car)),
       jolt: r2(this.hitJolt),
     };
@@ -1659,7 +1665,7 @@ export class Game {
   private upOffGround(car: Car): number {
     const r = car.body.rotation();
     _crashUp.set(0, 1, 0).applyQuaternion(_crashTurn.set(r.x, r.y, r.z, r.w));
-    return _crashUp.dot(this.field.normal(car.position.x, car.position.z, _crashGround));
+    return _crashUp.dot(this.field.normalUnder(car.position, _crashGround));
   }
 
   /**
@@ -1671,14 +1677,15 @@ export class Game {
     const L = CRASH_LANDING;
     const car = this.car;
     const p = car.position;
-    if (car.groundedWheels > 0 || p.y - this.field.height(p.x, p.z) < L.air || this.upOffGround(car) > L.tilted) return null;
+    if (car.groundedWheels > 0 || p.y - this.field.heightUnder(p) < L.air || this.upOffGround(car) > L.tilted) return null;
     const v = car.velocity;
     for (let t = L.step; t <= within; t += L.step) {
       const x = p.x + v.x * t;
       const z = p.z + v.z * t;
       const y = p.y + v.y * t - 0.5 * GRAVITY * t * t;
-      if (y - this.field.height(x, z) > L.touch) continue;
-      const n = this.field.normal(x, z, _crashGround);
+      _crashAt.set(x, y, z);
+      if (y - this.field.heightUnder(_crashAt) > L.touch) continue;
+      const n = this.field.normalUnder(_crashAt, _crashGround);
       if (-(v.x * n.x + (v.y - GRAVITY * t) * n.y + v.z * n.z) < L.speed) return null;
       const r = car.body.rotation();
       const w = car.body.angvel();
@@ -2052,7 +2059,7 @@ export class Game {
    */
   private placeCar(x: number, start: number): void {
     this.carPut();
-    const to = new THREE.Vector3(x, this.field.height(x, -start), -start);
+    const to = new THREE.Vector3(x, this.terrain.surfaceHeight(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
     this.splits.setStart(start);
@@ -2078,7 +2085,9 @@ export class Game {
     const last = this.lastReset;
     const again = car === this.car && last !== null && this.lastTime / 1000 - last.at < R.within && Math.hypot(p.x - last.x, p.z - last.z) < R.near;
     const from = again ? Math.min(last.from + R.further, R.most) : 0;
-    const to = clearPose(this.obstacles, this.groundHeight, p.x, p.z, yaw, from) ?? fallback;
+    // On a bridge: in the middle of it, or past its end when that didn't help.
+    const onBridge = !Number.isNaN(this.field.deckUnder(p));
+    const to = onBridge ? this.field.roads.deckPose(p.x, p.z, again ? 6 + from : null) : (clearPose(this.obstacles, this.groundHeight, p.x, p.z, yaw, from) ?? fallback);
     car.resetUpright(this.field, to);
     if (car === this.car) this.lastReset = { x: to?.x ?? p.x, z: to?.z ?? p.z, at: this.lastTime / 1000, from };
   }

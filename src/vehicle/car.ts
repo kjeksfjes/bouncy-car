@@ -1069,10 +1069,10 @@ export class Car {
     if (scrapeFound && this.scrapeSurface === 'ground') {
       const at = this.scrapePoint;
       const field = this.debris.field;
-      Object.assign(this.scrapeGround, field.groundMix(at.x, at.z));
+      Object.assign(this.scrapeGround, field.mixUnder(at));
       this.scrapeSoftness = field.sandSoftness(at.x, at.z);
       // Near-vertical rock counts as stone whatever its cover.
-      if (field.isHard(at.x, at.z)) this.scrapeGround.stone = 1;
+      if (field.hardUnder(at)) this.scrapeGround.stone = 1;
     }
     const d = this.cfg.damage;
     for (const impact of this.pending.values()) {
@@ -1129,8 +1129,8 @@ export class Car {
     if (surface !== 'ground') return _give;
     const at = this.localToWorld(local);
     const field = this.debris.field;
-    if (field.isHard(at.x, at.z)) return _give;
-    const mix = field.groundMix(at.x, at.z);
+    if (field.hardUnder(at)) return _give;
+    const mix = field.mixUnder(at);
     const d = this.cfg.damage;
     // What each ground takes off the harm, and what that spreads the dents by.
     let off = 0;
@@ -1208,7 +1208,7 @@ export class Car {
     const surface = other ? surfaceOf(other) : 'ground';
     if (surface === 'ground') {
       const at = this.localToWorld(local);
-      if (!this.debris.field.isHard(at.x, at.z)) return speed;
+      if (!this.debris.field.hardUnder(at)) return speed;
     }
     if (this.grindCount < MAX_GRINDS) {
       const grind = this.grindPool[this.grindCount++];
@@ -1236,9 +1236,9 @@ export class Car {
     if (surface !== 'ground') return _hitWear;
     const at = this.localToWorld(local);
     const field = this.debris.field;
-    if (field.isHard(at.x, at.z)) return _hitWear;
+    if (field.hardUnder(at)) return _hitWear;
     const d = this.cfg.damage;
-    const mix = field.groundMix(at.x, at.z);
+    const mix = field.mixUnder(at);
     const by = (soft: { snow: number; grass: number }) => mix.snow * soft.snow + (mix.grass + mix.dirt + mix.sand) * soft.grass + mix.stone;
     _hitWear.chips = by(d.softHitChips);
     _hitWear.scratches = by(d.softHitScratches);
@@ -1614,18 +1614,18 @@ export class Car {
 
   /**
    * Puts the car back on its wheels, keeping its damage: where it is and as it's facing, or at
-   * `to` with heading `to.yaw` (0 = downhill).
+   * `to` with heading `to.yaw` (0 = downhill): on the ground there, or on the bridge at height `to.y`.
    */
-  resetUpright(field: TerrainField, to?: { x: number; z: number; yaw: number }): void {
-    const t = to ? { x: to.x, y: 0, z: to.z } : this.body.translation();
+  resetUpright(field: TerrainField, to?: { x: number; y?: number; z: number; yaw: number }): void {
+    const t = to ? { x: to.x, y: to.y ?? -Infinity, z: to.z } : this.body.translation();
     _fwd.set(0, 0, -1).applyQuaternion(this.currQuat).setY(0);
     const yaw = to ? to.yaw : _fwd.lengthSq() > 1e-4 ? Math.atan2(-_fwd.x, -_fwd.z) : 0;
     _q.setFromAxisAngle(UP, yaw);
     // Clear the highest ground under the footprint, so steep slopes don't trap the body.
-    let ground = field.height(t.x, t.z);
+    let ground = field.heightUnder(t);
     for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       _tmp.set(x * this.hullHalf.x, 0, z * this.hullHalf.z).applyQuaternion(_q);
-      ground = Math.max(ground, field.height(t.x + _tmp.x, t.z + _tmp.z));
+      ground = Math.max(ground, field.heightUnder({ x: t.x + _tmp.x, y: t.y, z: t.z + _tmp.z }));
     }
     this.place(_p.set(t.x, ground + 1.5, t.z), _q);
   }
@@ -1931,7 +1931,7 @@ export class Car {
       }
       const at = this.model.root.localToWorld(from);
       // Only on the ground: drops shaken off mid-air would land somewhere unpredictable.
-      if (at.y - field.height(at.x, at.z) > 1) continue;
+      if (at.y - field.heightUnder(at) > 1) continue;
       this.debris.fluids.drip(at.x, at.z, kind, size, velocity, 1 + Math.min(speed, 30) * 0.08);
     }
     return lost;
@@ -1994,8 +1994,8 @@ export class Car {
     }
     _tyreMid.divideScalar(n);
     const field = this.debris.field;
-    Object.assign(this.tyreGround, field.groundMix(_tyreMid.x, _tyreMid.z));
-    if (field.isHard(_tyreMid.x, _tyreMid.z)) this.tyreGround.stone = 1;
+    Object.assign(this.tyreGround, field.mixUnder(_tyreMid));
+    if (field.hardUnder(_tyreMid)) this.tyreGround.stone = 1;
     this.sandSoft = this.tyreGround.sand > 0 ? field.sandSoftness(_tyreMid.x, _tyreMid.z) : 0;
     const pack = this.tyreGround.snow > 0 ? field.snowPack(_tyreMid.x, _tyreMid.z) : null;
     const W = this.cfg.tire.snow;
