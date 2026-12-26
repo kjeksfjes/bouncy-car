@@ -1,4 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
+import { frameTimes } from '../frameTimes';
 import { makeNoise, smoothstep } from './noise';
 import { layRoad, ROAD, ROAD_SPREAD, type RoadLine, type Steps } from './roadLine';
 
@@ -127,10 +128,12 @@ function lookupKey(cx: number, cz: number): number {
 
 /**
  * How far ahead of the player roads are worked out (see Roads.prepare): any whose middle lies within
- * `aside` m to the side, from `before` m above the first of them. More than the far view reaches
- * (FarTerrain's radius) and half a road's band, so it's there before anything asks about its ground.
+ * `aside` m to the side, from `before` m above the first of them. Far enough that it's there before anything asks about its ground:
+ * the far view's tiles (1250 m, and half a tile, 128 m), whose trees keep clear of great oaks up to
+ * 1080 m further on (see LANDMARKS.oak.cell), which keep clear of roads; and half a road's band
+ * (ROAD_SPREAD, 664 m).
  */
-const AHEAD = { aside: 2100, before: 3000 };
+const AHEAD = { aside: 3150, before: 3000 };
 
 /**
  * All the roads (see ROAD), each worked out when it's first asked about: at once (≈0.2 s) if the
@@ -168,8 +171,10 @@ export class Roads {
 
   /** Works on road `index` for up to `ms` ms; the road once it's done, else null. */
   work(index: number, ms: number): Road | null {
-    const done = this.built.get(index);
-    if (done) return done;
+    return this.built.get(index) ?? frameTimes.time('roads', () => this.workOn(index, ms));
+  }
+
+  private workOn(index: number, ms: number): Road | null {
     let steps = this.building.get(index);
     if (!steps) this.building.set(index, (steps = Road.build(index, this.seed, this.ground, this.uneven)));
     const start = performance.now();
@@ -178,6 +183,7 @@ export class Roads {
       if (!done) continue;
       this.building.delete(index);
       this.built.set(index, value);
+      frameTimes.note(`road ${index} worked out${ms === Infinity ? ', all at once' : ''}`);
       return value;
     } while (performance.now() - start < ms);
     return null;

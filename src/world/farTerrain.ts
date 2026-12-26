@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { frameTimes } from '../frameTimes';
 import { replaceOnce as patchOnce } from '../render/shaderPatch';
 import { addStormFront } from '../render/stormFront';
 import type { FarTileReply } from './chunkData';
@@ -206,6 +207,7 @@ export class FarTerrain {
 
   /** Builds tile `k` from its data, in place of the one there (so there's never a hole). */
   private place(k: string, data: FarTileData): void {
+    frameTimes.note(`distant tile ${k}`);
     const old = this.tiles.get(k);
     if (old) this.dispose(old);
     this.tiles.set(k, { mesh: this.build(data), trees: null, stale: false });
@@ -239,7 +241,9 @@ export class FarTerrain {
     }
     this.job = null;
     const tile = this.tiles.get(job.key);
-    if (tile) tile.trees = this.plant(job.found);
+    if (!tile) return;
+    tile.trees = this.plant(job.found);
+    frameTimes.note(`trees on distant tile ${job.key}`);
   }
 
   /** The far trees for a tile: one instanced mesh per kind, sunk with the far ground. */

@@ -12,6 +12,7 @@ import { DetailScatter, type Rock, type RockLayout, type RockShape } from './det
 import { IMPRINT, Imprints, type BedGround, type Imprint } from './imprints';
 import { MarkerPoles } from './markerPoles';
 import { PropScatter, type ChunkProps } from './props';
+import { frameTimes } from '../frameTimes';
 import { RoadStrips } from './roadMesh';
 import { addSandRipples, rippleFirmness } from '../render/sandRipples';
 import type { TerrainField } from './terrainField';
@@ -151,6 +152,7 @@ export class Terrain {
    * back), or here and now with `now` (where the ground must be there this frame: a new start).
    */
   update(centers: StreamCenter[], budget: number, now = false): void {
+    frameTimes.part('ground');
     const cells = centers.map((c) => ({
       cx: Math.floor(c.position.x / CHUNK_SIZE),
       cz: Math.floor(c.position.z / CHUNK_SIZE),
@@ -189,7 +191,7 @@ export class Terrain {
     // in those neither used, so they never add up.
     const { x, z } = centers[0].position;
     const idle = built === 0 && !this.field.roads.prepare(x, z, ROAD_BUDGET);
-    this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), idle);
+    frameTimes.time('distant ground', () => this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), idle));
   }
 
   /** Builds the nearest missing and stale chunks, up to `budget` of each, working their data out here. */
@@ -367,7 +369,12 @@ export class Terrain {
    * Builds chunk (cx, cz) into the scene and the physics world: from its data (see ChunkData),
    * worked out off the main thread, or here and now without.
    */
-  private build(cx: number, cz: number, data: ChunkData = chunkData(this.field, cx, cz)): Chunk {
+  private build(cx: number, cz: number, data?: ChunkData): Chunk {
+    frameTimes.note(`ground chunk ${cx},${cz}${data ? '' : ', worked out here'}`);
+    return frameTimes.time('ground chunks', () => this.buildFrom(cx, cz, data ?? chunkData(this.field, cx, cz)));
+  }
+
+  private buildFrom(cx: number, cz: number, data: ChunkData): Chunk {
     const n = CHUNK_RES + 1;
     const step = CHUNK_SIZE / CHUNK_RES;
     const x0 = cx * CHUNK_SIZE;
@@ -582,6 +589,7 @@ export class Terrain {
   }
 
   private dispose(chunk: Chunk): void {
+    frameTimes.note('ground chunk removed');
     this.scene.remove(chunk.mesh);
     chunk.mesh.geometry.dispose();
     chunk.props.objects.forEach((o) => this.scene.remove(o));

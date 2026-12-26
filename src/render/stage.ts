@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { frameTimes } from '../frameTimes';
 import type { LensDirt } from './lensDirt';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
 import { groundDust } from './sandRipples';
@@ -660,6 +661,10 @@ export class Stage {
   sunShining = 0;
 
   render(): void {
+    frameTimes.time('drawing', () => this.draw());
+  }
+
+  private draw(): void {
     smokeBody.strength = 1 - SMOKE_FLAT * Math.max(this.overcast, this.dustTint);
     smokeBody.prepare(this.renderer, this.camera, this.scene.fog);
     this.renderer.render(this.scene, this.camera);

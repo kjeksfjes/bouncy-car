@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { fitBeamGround, HEAD_BEAM_SHAPE, headBeamStrength } from './vehicle/headBeams';
 import { lightGround } from './render/headlightGround';
 import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './constants';
+import { frameTimes } from './frameTimes';
 import { GameAudio } from './audio/audio';
 import { ENGINE_TUNES, type EngineTune } from './audio/engineTunes';
 import { EngineLabPanel } from './engineLabPanel';
@@ -589,6 +590,7 @@ export class Game {
   }
 
   start(): void {
+    document.addEventListener('visibilitychange', () => frameTimes.skip());
     // Any of these may change the paused picture without moving the camera (see PAUSE_STILL).
     for (const type of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'wheel', 'resize']) {
       addEventListener(type, () => (this.stirred = true), { passive: true });
@@ -638,13 +640,32 @@ export class Game {
    * silently killing the loop, so a crash leaves something to report.
    */
   private frame = (now: number): void => {
+    frameTimes.on = this.devMode;
+    frameTimes.begin(now);
+    const simulated = this.simulated;
     try {
       this.tick(now);
     } catch (error) {
       this.reportError(error);
     }
+    if (frameTimes.on) this.endFrameTimes(this.simulated - simulated);
     requestAnimationFrame(this.frame);
   };
+
+  /** Dev: tells the stopwatch how the frame was, `simulated` s of physics in it (see FrameTimes). */
+  private endFrameTimes(simulated: number): void {
+    const { x, z } = this.car.position;
+    const { programs, memory } = this.stage.renderer.info;
+    frameTimes.end({
+      paused: this.paused,
+      t: this.traceClock.t,
+      x,
+      z,
+      speed: this.car.velocity.length(),
+      steps: Math.round(simulated / PHYSICS_STEP),
+      counts: { shaders: programs?.length ?? 0, textures: memory.textures, geometries: memory.geometries, 'AI cars': this.traffic.cars.length },
+    });
+  }
 
   private readonly reportedErrors = new Set<string>();
 
@@ -985,6 +1006,7 @@ export class Game {
       return;
     }
 
+    frameTimes.part('AI driving');
     const controls = new Map<Car, CarInput>();
     // In dev mode the autopilot is for testing how the AI drives: it races (no cairn hunting), as
     // the lined-up cars do.
@@ -1008,6 +1030,7 @@ export class Game {
 
     this.keepCalm();
 
+    frameTimes.part('physics');
     const cars = this.allCars;
     // Slow motion feeds physics less time: it still steps at PHYSICS_STEP (damage and the rest
     // are tuned per step), just less often, and everything is drawn interpolated between steps.
@@ -1047,6 +1070,7 @@ export class Game {
     for (const car of this.allCars) car.syncVisual(alpha, gt);
     const pos = this.car.position;
     this.terrain.update(this.streamCenters(), STREAM_BUDGET);
+    frameTimes.part('cameras');
     // With the autopilot driving, a right-drag, Shift+drag or Option+drag hands the camera to photo
     // mode at once, following the car (paused, the same drag starts it free, see above).
     if (this.autopilot && !this.photoMode && !this.mapView && this.pointer.freeLook) {
@@ -1080,6 +1104,7 @@ export class Game {
     this.lensDirt.visible = !this.mapView && this.settings.lensDirt;
     this.lensDirt.downhill = this.field.biome.distance(pos.z);
     this.lensDirt.update(gt);
+    frameTimes.part('loose things and weather');
     this.debris.update(gt, pos, this.view, alpha);
     this.cacti.update(gt);
     this.deadTrees.update(gt);
@@ -1128,12 +1153,13 @@ export class Game {
       this.thunder(hit);
     }
     this.stage.setFlash(this.lightning.inside);
-    this.traffic.update(gt, pos, this.view);
+    frameTimes.time('traffic', () => this.traffic.update(gt, pos, this.view));
     this.stage.follow(pos);
     this.updateWarmth(dt);
     this.ai.debug = this.autopilot && this.showAiDebug ? (this.ai.debug ?? emptyAiDebug()) : null;
     this.aiDebug.update(this.ai.debug, this.ai.woodsPath, this.car.model.root, this.stage.camera, this.mapView);
     this.colliderView.update(this.world, pos, this.car.drawnLag(_lag));
+    frameTimes.part('smoke, dust and sparks');
     // Traffic may have despawned cars just now; again use a fresh list.
     const live = this.allCars;
     this.juice.snowfall = this.snowAmount();
@@ -1151,8 +1177,10 @@ export class Game {
     this.juice.update(gt, live, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.strikeFire.update(gt, this.stage.camera.position, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
     this.stormSparks.update(gt, this.stage.camera, storm.active ? storm.haze : 0, this.stage.renderer.getDrawingBufferSize(this.bufferSize).y / 2);
+    frameTimes.part('sound');
     this.audio.setHorn(this.input.horn && !this.paused);
     this.audio.update(gt, this.stage.camera, live);
+    frameTimes.part('HUD');
     this.hud.update(this.car, this.autopilot, this.pedals.dragging);
     this.hud.followGround(this.warmth);
     this.hud.setController(this.input.controller.name !== null);
@@ -1163,6 +1191,7 @@ export class Game {
     this.positions.update(racers, this.race, !!this.race || this.devMode);
     this.compass.update(dt, this.stage.camera, racers);
     if (this.devMode) this.hud.setWhere(this.describeWhere(), this.splits.text);
+    frameTimes.part('other');
     // The first frame compiles what a crash first shows (glass shards, cracked panes, smashed
     // lenses, light wires, and the sun's flare as the camera swings round) and works out what the
     // car's first crash needs (see Car.warmCrash), so it doesn't stall on them.
@@ -1202,7 +1231,7 @@ export class Game {
   }
 
   /**
-   * Dev: saves the AI cars' traces (the last TRACE.keep s) as JSON through the dev server, to
+   * Dev: saves the AI cars' traces (the last TRACE.keep s) and the latest hitches (see FrameTimes) as JSON through the dev server, to
    * ai-logs/ in the project (see vite.config.ts), with where it happened and the address to start
    * there again.
    */
@@ -1216,6 +1245,7 @@ export class Game {
       gameTime: Math.round(this.traceClock.t * 100) / 100,
       keep: TRACE.keep,
       crashCam: this.crashNotes,
+      frames: frameTimes.report(),
       cars: [
         { name: 'your car (autopilot)', records: this.ai.trace?.records ?? [] },
         ...this.traffic.cars.map((a) => ({ name: a.name ?? a.paint, records: a.driver.trace?.records ?? [] })),
@@ -1225,7 +1255,8 @@ export class Game {
       const response = await fetch('/__ai-log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(log) });
       if (!response.ok) throw new Error(`${response.status}`);
       const { file } = (await response.json()) as { file: string };
-      this.hud.toast(`AI log saved: ${file}`);
+      const hitches = frameTimes.hitches.length;
+      this.hud.toast(`Log saved: ${file} (${hitches} ${hitches === 1 ? 'hitch' : 'hitches'})`);
     } catch (error) {
       console.error('Saving the AI log failed', error);
       this.hud.toast('Could not save the AI log: only the dev server (npm run dev) can');
