@@ -49,7 +49,16 @@ export const ROAD = {
   /** The line's points lie `spacing` m apart; its bends are rounded over `round` m along it, its rises and dips over `level` m. */
   spacing: 2,
   round: 11,
-  level: 22,
+  level: 16,
+  /**
+   * Rises: about one in every `every` m of road, where it's straightest and falls least, a share
+   * `chance` of them made. The road dips below where it would lie, climbs at `up` (rise over run) at
+   * its steepest and tops out as far above it. `long` m is a rise's scale: most of the climb lies
+   * within half of it either side of its middle, and the whole of it within REACH ×. None where the
+   * road bends more than `bend` rad, or anywhere near falls more than `falls` or climbs by itself,
+   * as it does over the ground's own dips.
+   */
+  rise: { every: 260, chance: 0.85, up: [0.05, 0.11] as const, long: [20, 32] as const, falls: 0.24, bend: 0.8 },
   /**
    * The banks: past the verge the ground may lie `bank` m higher or lower than the road per m out,
    * and `steepen` × the square of that distance more, so on steep ground they steepen until they
@@ -229,7 +238,7 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
 }
 
 /** Turns a route's corners into the road's line: evenly spaced points, bends and heights rounded off (see ROAD.round, ROAD.level). */
-function* layLine(route: readonly [number, number][], ground: (x: number, z: number) => number): Steps<RoadLine> {
+function* layLine(route: readonly [number, number][], index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
   const R = ROAD;
   const x = blur(resample(route.map((p) => p[0]), route, R.spacing), R.round / R.spacing);
   yield;
@@ -256,7 +265,52 @@ function* layLine(route: readonly [number, number][], ground: (x: number, z: num
     dx[i] = (lx[b] - lx[a]) / length;
     dz[i] = (lz[b] - lz[a]) / length;
   }
-  return { count, x: lx, z: lz, y, dx, dz };
+  const line = { count, x: lx, z: lz, y, dx, dz };
+  addRises(line, index, seed);
+  return line;
+}
+
+/** How far (× its `long`) either side of its middle a rise reaches: past it there's next to nothing left of it. */
+const REACH = 3;
+
+/** Gives the road its rises (see ROAD.rise). */
+function addRises(line: RoadLine, index: number, seed: number): void {
+  const R = ROAD.rise;
+  const { y, dx, dz } = line;
+  const step = ROAD.spacing;
+  const span = Math.round(R.every / step);
+  /** Whether the road falls steadily within `near` points of point i: neither too steeply nor climbing. */
+  const even = (i: number, near: number) => {
+    for (let j = i - near; j < i + near; j++) if (y[j + 1] > y[j] || y[j] - y[j + 1] > R.falls * step) return false;
+    return true;
+  };
+  for (let s = 0; (s + 1) * span < line.count; s++) {
+    const draw = (n: number) => hash2(index * 4001 + s, n, seed + 463);
+    if (draw(0) >= R.chance) continue;
+    const long = R.long[0] + (R.long[1] - R.long[0]) * draw(1);
+    const reach = Math.ceil((REACH * long) / step);
+    const near = Math.round((1.5 * long) / step);
+    let middle = -1;
+    let fall = 0;
+    let least = Infinity;
+    for (let i = Math.max(s * span, reach); i < Math.min((s + 1) * span, line.count - reach); i++) {
+      const down = (y[i - near] - y[i + near]) / (2 * near * step);
+      const bend = Math.acos(Math.min(1, dx[i - near] * dx[i + near] + dz[i - near] * dz[i + near]));
+      const score = down / R.falls + bend / R.bend;
+      if (bend <= R.bend && score < least && even(i, near)) {
+        least = score;
+        middle = i;
+        fall = down;
+      }
+    }
+    if (middle < 0) continue;
+    // A bell curve's slope: below, up through its middle, above. It climbs `up` on top of undoing the fall.
+    const climb = fall + R.up[0] + (R.up[1] - R.up[0]) * draw(2);
+    for (let i = middle - reach; i <= middle + reach; i++) {
+      const t = ((i - middle) * step) / long;
+      y[i] += climb * long * t * Math.exp((-t * t) / 2);
+    }
+  }
 }
 
 /** `values` at the corners of `path`, read off every `spacing` m along it. */
@@ -342,5 +396,5 @@ class Queue {
 
 /** Finds road `index`'s way down the ground (without its small bumps) and lays its line. */
 export function* layRoad(index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
-  return yield* layLine(yield* findRoute(index, seed, ground), ground);
+  return yield* layLine(yield* findRoute(index, seed, ground), index, seed, ground);
 }
