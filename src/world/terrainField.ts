@@ -13,6 +13,7 @@ import { Landform } from './landform';
 import { LandmarkLayout } from './landmarks';
 import { Mountain } from './mountain';
 import { makeNoise, smoothstep } from './noise';
+import { Plains, PLAINS } from './plains';
 
 /**
  * Shape of the mountain. These are hand-tuned feel values, not physical
@@ -192,6 +193,8 @@ export class TerrainField {
   readonly mountain: Mountain;
   /** The snowy forest's gentler, rolling slope and broader valleys (see Forest). */
   readonly woods: Forest;
+  /** The plains to pick up speed on, in the grassland and the desert (see Plains). */
+  readonly plains: Plains;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
   private readonly spawnHeight: number;
@@ -222,13 +225,15 @@ export class TerrainField {
     this.rough = makeNoise(seed + 9);
     this.bigKicker = makeNoise(seed + 10);
     this.cactusPatch = makeNoise(seed + 71);
-    // No set pieces past the steppe's start: the dunes are the desert's.
-    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe);
     this.descents = new Descents(seed, descentStyle);
+    // The plains keep off the desert's descents, and the set pieces off the plains.
+    this.plains = new Plains(seed, (from, to) => this.descents.overlaps(from - DESERT_ZONE.desert, to - DESERT_ZONE.desert));
+    // No set pieces past the steppe's start: the dunes are the desert's.
+    this.features = new DescentFeatures(seed, makeNoise(seed + 6), preset, DESERT_ZONE.steppe, (from, to) => this.plains.overlaps(from, to));
     this.mountain = new Mountain(seed);
     this.woods = new Forest(seed);
-    // The dunes die down on the descents' faces, so each reads as one long slope.
-    this.dunes = new Dunes(seed, (x, z) => this.descents.face(x, z));
+    // The dunes die down on the descents' faces, so each reads as one long slope, and on the plains.
+    this.dunes = new Dunes(seed, (x, z) => Math.max(this.descents.face(x, z), (1 - PLAINS.dunes) * this.plains.calm(x, z)));
     this.landforms = new Landform(
       seed,
       (x, z) => this.baseGround(x, z),
@@ -241,6 +246,7 @@ export class TerrainField {
       this.dunes,
       this.mountain,
       this.woods,
+      this.plains,
     );
     this.environment = new Environment(this, SUN_DIR);
     this.landmarks = new LandmarkLayout(this);
@@ -290,7 +296,8 @@ export class TerrainField {
       s.largeAmp;
     const swell = this.preset === 'varied' ? this.swell(x / s.swellScaleX, z / s.swellScale) * s.swellAmp : 0;
     const rolls = this.woods.rolls(x, z, s.slope - this.woods.lessSlope(z));
-    return z * s.slope + this.mountain.steeper(z) + this.woods.gentler(z) + rolls + swell + large;
+    const slope = z * s.slope + this.mountain.steeper(z) + this.woods.gentler(z) + this.plains.height(x, z);
+    return slope + rolls + (swell + large) * (1 - (1 - PLAINS.hills) * this.plains.calm(x, z));
   }
 
   /** The small-scale layers laid over the landform: moguls (with the fine roughness) and kicker ridges, in m. */
@@ -310,8 +317,10 @@ export class TerrainField {
     const size = 1 + (s.bigKickerMax - 1) * big;
     const ridgeShape = 1 - Math.abs(this.ridge(x / s.ridgeScaleX, z / s.ridgeScaleZ));
     const ridgeMask = smoothstep(-0.1, 0.5, this.ridgeMask(x / s.ridgeMaskScale, z / s.ridgeMaskScale));
-    out.moguls = mid + small;
-    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask * (1 - desert);
+    // On a plain only light bumps are left.
+    const calm = this.plains.calm(x, z);
+    out.moguls = mid * (1 - (1 - PLAINS.moguls) * calm) + small;
+    out.kickers = Math.pow(ridgeShape, s.ridgeSharpness / (1 + (size - 1) * s.bigKickerWiden)) * s.ridgeAmp * size * ridgeMask * (1 - desert) * (1 - calm);
     return out;
   }
 
@@ -432,9 +441,9 @@ export class TerrainField {
     const shift = T.suitabilityShift * treeSuitability(env, 'spruce') - this.biome.woodsShift(x, z, env);
     const patches = smoothstep(-0.25 - shift, 0.45 - shift, this.forest(x / T.patchScale, z / T.patchScale));
     const open = smoothstep(T.meadowFrom, T.meadowTo, this.meadow(x / T.meadowScale, z / T.meadowScale));
-    // Lanes keep a way open through every wood (see Biome.lane), and no tree stands in a creek or
-    // among the pillows.
-    const keep = (1 - this.biome.lane(x, z)) * (1 - this.woods.creek(x, z, _creekSpot).bed) * (1 - this.woods.pillowGround(x, z));
+    // Lanes keep a way open through every wood (see Biome.lane), no tree stands in a creek or
+    // among the pillows, and few out on a plain.
+    const keep = this.plains.growth(x, z) * (1 - this.biome.lane(x, z)) * (1 - this.woods.creek(x, z, _creekSpot).bed) * (1 - this.woods.pillowGround(x, z));
     // Toward the desert the trees die out (see Biome.treesLeft).
     const forest = patches * (1 - open) * this.treeline(z) * T.maxChance * keep * this.biome.treesLeft(z);
     // In the grassland the trees gather into woods and groups instead.
@@ -457,7 +466,7 @@ export class TerrainField {
     const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
     if (low <= 0) return 0;
     const patch = smoothstep(C.patch[0], C.patch[1], this.cactusPatch(x / C.patchScale, z / C.patchScale));
-    return C.chance * dry * low * patch * (1 - this.descents.face(x, z));
+    return C.chance * dry * low * patch * (1 - this.descents.face(x, z)) * this.plains.growth(x, z);
   }
 
   /**

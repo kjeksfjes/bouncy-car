@@ -192,12 +192,16 @@ export class DescentFeatures {
   private firstBandSlot: number | null | undefined;
   private firstCouloirCell: number | null | undefined;
 
-  /** @param until no set pieces in slots reaching past this distance downhill (m) */
+  /**
+   * @param until no set pieces in slots reaching past this distance downhill (m)
+   * @param taken whether something the set pieces below the cliff bands must keep off lies between two distances downhill (m)
+   */
   constructor(
     private readonly seed: number,
     private readonly wave: NoiseFunction2D,
     private readonly preset: TerrainPreset,
-    private readonly until = Infinity,
+    private readonly until: number,
+    private readonly taken: (from: number, to: number) => boolean,
   ) {
     this.slot = preset === 'classic' ? CLASSIC.slot : FEATURES.slot;
   }
@@ -385,8 +389,7 @@ export class DescentFeatures {
     for (let j = Math.max(0, k - 1); j <= k + 1; j++) {
       const f = this.feature(j);
       if (!f) continue;
-      const up = f.bell !== 0 ? f.halfWidth : f.band ? BANDS.cut[1] : f.lipUp + f.lipDown;
-      const down = f.bell !== 0 ? f.halfWidth : f.band ? f.band.gapLength : f.length;
+      const [up, down] = extent(f);
       if (z < f.z + up + FEATURES.waveAmp + margin && z > f.z - down - FEATURES.waveAmp - margin) return false;
     }
     return true;
@@ -436,6 +439,10 @@ export class DescentFeatures {
       const room = F.slot - 2 * F.margin - up - down;
       base.z = -k * F.slot - F.margin - up - r(7) * Math.max(0, room);
       f = base;
+    }
+    if (f && !f.band) {
+      const [up, down] = extent(f);
+      if (this.taken(-f.z - up - F.waveAmp, -f.z + down + F.waveAmp)) f = null;
     }
     this.features.set(k, f);
     return f;
@@ -512,6 +519,13 @@ export class DescentFeatures {
     }
     return this.cumulative[k];
   }
+}
+
+/** How far (m) a set piece reaches uphill and downhill of its line. */
+function extent(f: Feature): [up: number, down: number] {
+  if (f.bell !== 0) return [f.halfWidth, f.halfWidth];
+  if (f.band) return [BANDS.cut[1], f.band.gapLength];
+  return [f.lipUp + f.lipDown, f.length];
 }
 
 /** Picks a key with probability proportional to its weight, from `r` in 0..1. */

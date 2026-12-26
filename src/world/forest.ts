@@ -1,5 +1,5 @@
 import type { NoiseFunction2D } from 'simplex-noise';
-import { hash2, makeNoise, smoothstep } from './noise';
+import { hash2, makeNoise, rampIntegral, smoothstep } from './noise';
 
 /**
  * Where the snowy forest's own shape holds (m downhill, by fixed distance: the ground's shape
@@ -261,13 +261,4 @@ export interface CreekSpot {
   sink: number;
   /** 1 in the creek, out to CREEKS.clear × its half width .. 0 outside (where the trees may stand). */
   bed: number;
-}
-
-/** ∫₀^d smoothstep(a, b, x) dx, in closed form. */
-function rampIntegral(d: number, a: number, b: number): number {
-  if (d <= a) return 0;
-  const w = b - a;
-  if (d >= b) return w / 2 + (d - b);
-  const t = (d - a) / w;
-  return w * (t * t * t - (t * t * t * t) / 2);
 }

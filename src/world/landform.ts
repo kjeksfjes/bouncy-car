@@ -1,6 +1,7 @@
 import type { NoiseFunction2D } from 'simplex-noise';
 import type { CreekSpot, Forest } from './forest';
 import type { Mountain } from './mountain';
+import { PLAINS } from './plains';
 import { hash2, makeNoise, smoothstep } from './noise';
 
 /**
@@ -198,6 +199,11 @@ export interface DesertLand {
   height(x: number, z: number): number;
 }
 
+/** The plains, which the landforms level off onto: how much of one (x, z) is (0..1, see Plains). */
+export interface PlainLand {
+  calm(x: number, z: number): number;
+}
+
 /**
  * The terrain's large landforms, without the moguls, kicker ridges and set pieces laid over them.
  * A pure function of position, independent of the biomes.
@@ -224,6 +230,7 @@ export class Landform {
    * @param desert the dunes the landforms give way to down in the desert
    * @param mountain the snowy mountain's bowls, which stand in for the valleys and gullies at the top
    * @param forest the snowy forest's shallower, broader valleys and softer gullies
+   * @param plains the plains the landforms level off onto
    */
   constructor(
     private readonly seed: number,
@@ -232,6 +239,7 @@ export class Landform {
     private readonly desert: DesertLand,
     private readonly mountain: Mountain,
     private readonly forest: Forest,
+    private readonly plains: PlainLand,
   ) {
     this.meander = makeNoise(seed + 20);
     this.bend = makeNoise(seed + 21);
@@ -280,6 +288,12 @@ export class Landform {
       Object.assign(spot, emptySpot());
       return this.base(x, z) + this.desert.height(x, z) * share;
     }
+    const calm = this.plains.calm(x, z);
+    // Out on a plain: level at its depth below the ridge tops, easing down to the desert's ground.
+    if (calm >= 1) {
+      Object.assign(spot, emptySpot(), { below: PLAINS.below });
+      return this.base(x, z) + (VALLEYS.depth - PLAINS.below) * (1 - flat) + this.desert.height(x, z) * share;
+    }
     const top = this.mountain.share(z);
     // At the top, bowls instead of the valleys and gullies (the bowls' ridges at the valleys' crest
     // height), easing over into them below it.
@@ -312,7 +326,16 @@ export class Landform {
     // The snowy forest's creeks cut in, and its pillows stand on the rest.
     const creek = this.forest.creek(x, z, _creek);
     const pillows = this.forest.pillows(x, z, creek.bed, this.sites.clear);
-    const relief = valleys + spot.gully + knoll - creek.sink + pillows;
+    let relief = valleys + spot.gully + knoll - creek.sink + pillows;
+    if (calm > 0) {
+      relief += (VALLEYS.depth - PLAINS.below - relief) * calm;
+      spot.below += (PLAINS.below - spot.below) * calm;
+      const keep = 1 - calm;
+      spot.depth *= keep;
+      spot.gully *= keep;
+      spot.knoll *= keep;
+      spot.ledge *= keep;
+    }
     if (flat <= 0) return this.base(x, z) + relief;
     // Through the steppe the valleys, gullies and knolls flatten out as the dunes grow in.
     const keep = 1 - flat;
