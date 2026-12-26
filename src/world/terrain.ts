@@ -45,6 +45,9 @@ const SKIRT = {
   eps: 1e-3,
 };
 
+/** Time (ms) a frame to work out the roads ahead (see Roads.prepare). */
+const ROAD_BUDGET = 2;
+
 /** Whether points `p` and `q` (in `vertices`) both lie on the same side of chunk (x0, z0)'s rim. */
 function onRim(vertices: Float32Array, p: number, q: number, x0: number, z0: number): boolean {
   const on = (a: number, b: number, line: number) => Math.abs(a - line) < SKIRT.eps && Math.abs(b - line) < SKIRT.eps;
@@ -66,7 +69,7 @@ export class Terrain {
   readonly props: PropScatter;
   /** The marker poles at the cliff bands' gaps (see MarkerPoles). */
   readonly poles: MarkerPoles;
-  /** The road's asphalt (see RoadStrips). */
+  /** The roads' asphalt (see RoadStrips). */
   private readonly road: RoadStrips;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
@@ -182,8 +185,11 @@ export class Terrain {
         this.stale.delete(k);
       }
     }
-    // The far view builds only in frames the chunks left alone, so the two never add up.
-    this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), built === 0);
+    // Roads ahead are worked out only in frames the chunks left alone, and the far view built only
+    // in those neither used, so they never add up.
+    const { x, z } = centers[0].position;
+    const idle = built === 0 && !this.field.roads.prepare(x, z, ROAD_BUDGET);
+    this.far.update(centers[0].position, (cx, cz) => this.chunks.has(key(cx, cz)), idle);
   }
 
   /** Builds the nearest missing and stale chunks, up to `budget` of each, working their data out here. */

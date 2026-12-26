@@ -16,6 +16,7 @@ import { OrbitCamera } from './render/orbitCamera';
 import { CrashCamera } from './render/crashCamera';
 import { HeliCamera } from './render/heliCamera';
 import { MapCamera } from './render/mapCamera';
+import { RoadMarks } from './render/roadMarks';
 import { PhotoCamera } from './render/photoCamera';
 import { GroundSection } from './render/groundSection';
 import { PointerOrbit } from './render/pointerOrbit';
@@ -384,6 +385,7 @@ export class Game {
   private readonly groundHeight = (x: number, z: number): number => this.field.height(x, z);
   private readonly photo: PhotoCamera;
   private readonly map: MapCamera;
+  private readonly roadMarks: RoadMarks;
   private readonly audio = new GameAudio();
   private readonly juice: Juice;
   /** What the spray leaves stuck on the camera's lens (see LensDirt). */
@@ -519,6 +521,7 @@ export class Game {
     this.crashCam = new CrashCamera(this.stage.camera, this.field);
     const ground = (x: number, z: number) => this.terrain.surfaceHeight(x, z);
     this.map = new MapCamera(this.stage.camera, this.pointer);
+    this.roadMarks = new RoadMarks(this.stage.scene, this.field.roads);
     this.photo = new PhotoCamera(this.stage.camera, this.pointer, (ndc, out) => this.stage.surfaceAt(ndc, out), FEATURES.groundSection ? null : ground);
     this.clods = new Clods(this.stage.scene, ground, (x, z, out) => this.field.groundColour(x, z, out));
     this.birds = new Birds(this.stage.scene, this.field, this.trees, ground, {
@@ -954,7 +957,7 @@ export class Game {
       // Everything stands still except the camera, which runs on real time so the frozen
       // scene can be looked around. A right-drag, Shift+drag or Option+drag hands it to photo mode's free camera.
       if (!this.photoMode && !this.mapView && this.pointer.freeLook) this.setPhotoMode(true);
-      if (this.mapView) this.map.update(dt, this.car.position);
+      if (this.mapView) this.updateMapView(dt);
       else if (this.photoMode) {
         const keys = this.input.car();
         this.holdTurning();
@@ -1058,7 +1061,7 @@ export class Game {
       this.holdTurning();
       this.photo.update(dt, 0, 0, false, this.car.position);
     } else if (this.mapView) {
-      this.map.update(dt, this.car.position);
+      this.updateMapView(dt);
     } else if (this.crashFor !== null) {
       this.crashFor += dt;
       this.crashCam.update(dt, this.car.position, this.car.velocity);
@@ -1859,9 +1862,15 @@ export class Game {
     if (on) this.map.begin();
     else {
       this.map.end();
+      this.roadMarks.hide();
       (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
     }
     this.markDevCard();
+  }
+
+  private updateMapView(dt: number): void {
+    this.map.update(dt, this.car.position);
+    this.roadMarks.update(this.car.position, this.map.above);
   }
 
   /** Dev: opens the 2D map round where the view is (the map view's middle, or the car), or closes it. */

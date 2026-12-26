@@ -4,11 +4,11 @@ import { planeHeight } from './chunkData';
 import type { EnvGrid } from './environment';
 import { hash2, makeNoise } from './noise';
 import type { ChunkProps } from './props';
-import { ROAD } from './road';
+import { ROAD, type RoadLine } from './roadLine';
 import type { TerrainField } from './terrainField';
 
 /**
- * How the road looks: old, sun-bleached asphalt with ragged edges on a gravel verge, darker where
+ * How the roads look: old, sun-bleached asphalt with ragged edges on a gravel verge, darker where
  * it's been patched, its yellow centre line worn. A strip laid on the drawn ground, `lift` m over
  * it. Feel values.
  */
@@ -37,15 +37,18 @@ const COLOURS = {
   line: new THREE.Color('#c9a545'),
 };
 
-/** The road's colour from afar, where its strip isn't drawn (see farTileData). */
+/** A road's colour from afar, where its strip isn't drawn (see farTileData). */
 export const ROAD_FAR = COLOURS.asphalt.clone().lerp(COLOURS.gravel, 0.25);
 
 /** The strip's points across the road (m from its middle), −: the ragged edges move the outer two either side. */
 const ACROSS = [-LOOK.gravel, -ROAD.half, -3, -2, -1, -LOOK.line, LOOK.line, 1, 2, 3, ROAD.half, LOOK.gravel];
 
+/** The points of the roads' lines are counted this far apart from one road to the next for their looks, so no two are patched and worn alike: more than a road has, and a whole number of dashes. */
+const APART = 60_000;
+
 const _colour = new THREE.Color();
 
-/** Draws the road's asphalt over the loaded chunks' ground (the ground itself is shaped to it: see Road.shape). */
+/** Draws the roads' asphalt over the loaded chunks' ground (the ground itself is shaped to them: see Road.shape). */
 export class RoadStrips {
   private readonly material = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -68,7 +71,12 @@ export class RoadStrips {
 
   /** The strip over the chunk from (x0, z0), `size` m square, whose drawn ground is `env`'s heights, its cells split by `splits`. */
   populate(x0: number, z0: number, size: number, env: EnvGrid, splits: Uint8Array): ChunkProps {
-    const L = this.field.road.line;
+    // The roads lie more than a chunk apart, so at most one reaches into it.
+    const [index] = this.field.roads.reaching(x0, x0 + size, z0, z0 + size);
+    const road = index === undefined ? null : this.field.roads.work(index, Infinity);
+    if (!road) return { objects: [], dispose: () => {} };
+    const L = road.line;
+    const own = index * APART;
     const cells = env.n - 1;
     const ground = (x: number, z: number): number => {
       const i = Math.floor((x - x0) / env.step);
@@ -85,13 +93,13 @@ export class RoadStrips {
       const mx = (L.x[k] + L.x[k + 1]) / 2;
       const mz = (L.z[k] + L.z[k + 1]) / 2;
       if (mx < x0 || mx >= x0 + size || mz < z0 || mz >= z0 + size) continue;
-      const near = this.row(k, ground);
-      const far = this.row(k + 1, ground);
+      const near = this.row(L, k, own, ground);
+      const far = this.row(L, k + 1, own, ground);
       for (let a = 0; a < ACROSS.length - 1; a++) {
         const [p, q, r, s] = [near[a], near[a + 1], far[a], far[a + 1]];
         // Counter-clockwise seen from above (across runs to the right of the way the line goes).
-        this.face(k, a, 0, [p, q, r], positions, colours);
-        this.face(k, a, 1, [q, s, r], positions, colours);
+        this.face(k + own, a, 0, [p, q, r], positions, colours);
+        this.face(k + own, a, 1, [q, s, r], positions, colours);
       }
     }
     if (positions.length === 0) return { objects: [], dispose: () => {} };
@@ -106,12 +114,11 @@ export class RoadStrips {
     return { objects: [mesh], dispose: () => geometry.dispose() };
   }
 
-  /** The strip's points across the line's point k. */
-  private row(k: number, ground: (x: number, z: number) => number): THREE.Vector3[] {
-    const L = this.field.road.line;
+  /** The strip's points across the line's point k (its look's: k + own). */
+  private row(L: RoadLine, k: number, own: number, ground: (x: number, z: number) => number): THREE.Vector3[] {
     return ACROSS.map((across, a) => {
       let out = across;
-      if (a < 2 || a >= ACROSS.length - 2) out += LOOK.edge * this.noise((k * ROAD.spacing) / LOOK.ragged, a * 9.7);
+      if (a < 2 || a >= ACROSS.length - 2) out += LOOK.edge * this.noise(((k + own) * ROAD.spacing) / LOOK.ragged, a * 9.7);
       const x = L.x[k] - L.dz[k] * out;
       const z = L.z[k] + L.dx[k] * out;
       return new THREE.Vector3(x, ground(x, z) + LOOK.lift, z);

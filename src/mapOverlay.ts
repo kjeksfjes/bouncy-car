@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RockLayout } from './world/details';
 import { INSPECT_LEGENDS, type InspectMode } from './world/inspect';
+import type { RoadLine } from './world/roadLine';
 import { CHUNK_SIZE } from './world/terrain';
 import { MapObjects, TERRAIN_MAP, TerrainMap, type MapObject } from './world/terrainMap';
 import type { TerrainField } from './world/terrainField';
@@ -22,21 +23,26 @@ const DRAW = {
   tree: { colour: '#1e5a32', radius: 3.5 },
   oak: { colour: '#0f3d1f', radius: 20 },
   boulder: { colour: '#3d4148', min: 4 },
+  /** The roads: wider than they are, to be seen on the map, with a dark edge. */
+  road: { colour: '#ffffff', width: 14, edge: '#23262b', edgeWidth: 26 },
   loaded: { fill: 'rgb(43 125 233 / 0.14)', line: '#2b7de9', width: 12 },
 };
 
 const _forward = new THREE.Vector3();
 
 /**
- * Dev: the 2D map (see TerrainMap) over the middle of the screen, filling in as it builds: the ground,
- * then the trees and boulders on it, with the loaded chunks marked live, the car, a scale and a key.
+ * Dev: the 2D map (see TerrainMap) over the middle of the screen, filling in as it builds: the roads,
+ * the ground, then the trees and boulders on it, with the loaded chunks marked live, the car, a scale and a key.
  * The ground builds again when the inspection view changes.
  */
 export class MapOverlay {
   private readonly box = document.createElement('div');
   private readonly canvas = document.createElement('canvas');
   private readonly context: CanvasRenderingContext2D;
-  /** Trees and boulders; the loaded chunks, redrawn when they change. */
+  /** The roads still to be drawn (see Roads.reaching). */
+  private readonly roadsLeft: number[];
+  /** The roads; trees and boulders; the loaded chunks, redrawn when they change. */
+  private readonly roads: CanvasRenderingContext2D;
   private readonly things: CanvasRenderingContext2D;
   private readonly loaded: CanvasRenderingContext2D;
   private loadedKey = '';
@@ -58,6 +64,8 @@ export class MapOverlay {
     this.context = this.canvas.getContext('2d')!;
     this.map = new TerrainMap(field, centre, mode);
     this.objects = new MapObjects(trees, rocks, this.map.x0, this.map.z0);
+    const extent = M.size * M.step;
+    this.roadsLeft = field.roads.reaching(this.map.x0, this.map.x0 + extent, this.map.z0, this.map.z0 + extent);
     // Drawn in world metres: x across, z down the map.
     const layer = () => {
       const canvas = document.createElement('canvas');
@@ -76,13 +84,14 @@ export class MapOverlay {
     scale.style.setProperty('--km', String(km));
     scale.innerHTML = '1 km<i></i>';
     this.box.append(this.canvas);
+    this.roads = layer();
     this.things = layer();
     this.loaded = layer();
     const key = document.createElement('div');
     key.className = 'map-key';
     const swatch = (colour: string, label: string, square = false) =>
       `<span><i style="background:${colour};${square ? `border-radius:2px;border:1.5px solid ${DRAW.loaded.line}` : ''}"></i>${label}</span>`;
-    key.innerHTML = swatch(DRAW.tree.colour, 'trees') + swatch(DRAW.boulder.colour, 'boulders') + swatch(DRAW.loaded.fill, 'loaded', true);
+    key.innerHTML = swatch(DRAW.road.colour, 'roads') + swatch(DRAW.tree.colour, 'trees') + swatch(DRAW.boulder.colour, 'boulders') + swatch(DRAW.loaded.fill, 'loaded', true);
     this.box.append(this.car, scale, key, this.info);
     document.getElementById('hud')!.append(this.box);
   }
@@ -96,11 +105,19 @@ export class MapOverlay {
     if (mode !== this.map.mode) this.map = new TerrainMap(this.field, this.centre, mode);
   }
 
-  /** Builds on (the ground, then what's on it), and moves the car's marker and the loaded area. */
+  /** Builds on (the roads, the ground, then what's on it), and moves the car's marker and the loaded area. */
   update(car: { position: THREE.Vector3; quaternion: THREE.Quaternion }, paused: boolean, chunks: Iterable<[number, number]>): void {
     const start = performance.now();
     const budget = paused ? BUILD_MS.paused : BUILD_MS.playing;
     while (performance.now() - start < budget) {
+      // The roads first, as the ground asks for them.
+      if (this.roadsLeft.length > 0) {
+        const road = this.field.roads.work(this.roadsLeft[0], budget - (performance.now() - start));
+        if (!road) break;
+        this.roadsLeft.shift();
+        this.drawRoad(road.line);
+        continue;
+      }
       const tile = this.map.build();
       if (tile) {
         this.context.putImageData(this.map.image, 0, 0, tile.x, tile.y, TERRAIN_MAP.tile, TERRAIN_MAP.tile);
@@ -131,6 +148,22 @@ export class MapOverlay {
           : '';
     const text = `${(extent / 1000).toFixed(1)} km across · ${what}${left}`;
     if (this.info.textContent !== text) this.info.textContent = text;
+  }
+
+  private drawRoad(line: RoadLine): void {
+    const c = this.roads;
+    const D = DRAW.road;
+    c.lineJoin = c.lineCap = 'round';
+    c.beginPath();
+    for (let i = 0; i < line.count; i++) c.lineTo(line.x[i], line.z[i]);
+    for (const [colour, width] of [
+      [D.edge, D.edgeWidth],
+      [D.colour, D.width],
+    ] as const) {
+      c.strokeStyle = colour;
+      c.lineWidth = width;
+      c.stroke();
+    }
   }
 
   private draw(found: MapObject[]): void {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { emptySample, faceEnvironment } from './environment';
 import { hash2, smoothstep } from './noise';
-import { ROAD } from './road';
+import { ROAD } from './roadLine';
 import { ROAD_FAR } from './roadMesh';
 import type { TerrainField } from './terrainField';
 
@@ -53,7 +53,7 @@ export function farTileData(field: TerrainField, tx: number, tz: number): FarTil
     const mz = (_a.z + _b.z + _c.z) / 3;
     field.biome.colour(mx, mz, _normal, _env, _colour);
     // The road runs over a tile's coarse faces: each takes its colour by how near its middle lies.
-    _colour.lerp(ROAD_FAR, 1 - smoothstep(ROAD.half / 2, ROAD.half + step / 2, field.road.distance(mx, mz)));
+    _colour.lerp(ROAD_FAR, 1 - smoothstep(ROAD.half / 2, ROAD.half + step / 2, field.roads.distance(mx, mz)));
     for (const v of [_a, _b, _c]) {
       v.toArray(positions, o);
       _colour.toArray(colors, o);

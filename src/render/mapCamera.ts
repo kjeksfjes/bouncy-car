@@ -31,6 +31,11 @@ export class MapCamera {
     private readonly pointer: PointerOrbit,
   ) {}
 
+  /** How high (m) above the car the camera is. */
+  get above(): number {
+    return this.height;
+  }
+
   begin(): void {
     this.fov = this.camera.fov;
     this.far = this.camera.far;

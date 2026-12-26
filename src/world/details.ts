@@ -7,7 +7,7 @@ import { GROUND } from './biome';
 import { emptySample, type EnvGrid, type EnvSample } from './environment';
 import { hash2, makeNoise, mulberry32, smoothstep } from './noise';
 import type { ChunkProps } from './props';
-import { ROAD } from './road';
+import { ROAD } from './roadLine';
 import type { TerrainField } from './terrainField';
 import type { LandmarkLayout, Varde } from './landmarks';
 import { isYoung, type Tree, type TreeLayout } from './trees';
@@ -206,7 +206,7 @@ export class RockLayout {
     const x = (cellX + hash2(cellX, cellZ, seed + 41)) * R.cell;
     const z = (cellZ + hash2(cellX, cellZ, seed + 42)) * R.cell;
     if (Math.hypot(x, z) < R.spawnClear) return null;
-    if (f.landmarks.near(x, z, R.minRadius + R.extraOnRock) || !f.road.clearOf(x, z)) return null;
+    if (f.landmarks.near(x, z, R.minRadius + R.extraOnRock) || !f.roads.clearOf(x, z)) return null;
     const env = f.environment.atNode(x, z, grid, _env);
     if (env.cliff > R.cliffBelow || f.features.parts(x, z).lip > R.lipBelow) return null;
     const onRock = f.biome.isRock(x, z, env);
@@ -513,7 +513,7 @@ export class DetailScatter {
     };
     this.scatter(x0, z0, size, SHRUBS.cell, 51, (x, z, r) => {
       const e = sample(x, z);
-      if (!e || !this.bare(x, z, e) || this.field.road.distance(x, z) < ROAD.half + ROAD.verge) return;
+      if (!e || !this.bare(x, z, e) || this.field.roads.distance(x, z) < ROAD.half + ROAD.verge) return;
       const S = SHRUBS;
       const edge = this.field.biome.woodEdge(x, z, e, S.edgeBand);
       // Shrubs thin out through the steppe (the desert's own plants: bc-077.9), dried as the grass yellows.

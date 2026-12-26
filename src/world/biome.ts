@@ -141,6 +141,12 @@ const BIOME = {
 };
 
 /**
+ * Where the grassland lies (m downhill): from the last of the snow to the steppe, by fixed
+ * distance: for the roads (see ROAD).
+ */
+export const GRASSLAND = { from: BIOME.thawEnd, to: BIOME.steppeStart };
+
+/**
  * Where the steppe and the desert begin (m downhill), by fixed distance: for the ground's shape
  * (see Dunes), which mustn't follow the biome shifts B makes.
  */
@@ -578,7 +584,7 @@ export class Biome {
   /**
    * @param powderGround where the snow lies as fresh powder, sheltered and never icy (0..1: see
    *   Forest.pillowGround)
-   * @param paved whether the ground is the road's asphalt (see Road.paved)
+   * @param paved whether the ground is a road's asphalt (see Roads.paved)
    */
   constructor(
     seed: number,
