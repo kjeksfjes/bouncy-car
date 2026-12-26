@@ -45,7 +45,6 @@ const C = {
   mediumDune: '#4fae8f',
   descentFace: '#3050b0',
   duneCalm: '#c4cbe6',
-  plain: '#7fc4b4',
   steep0: '#9fd4a0',
   steep15: '#d9e27a',
   steep25: '#f0c04a',
@@ -111,7 +110,6 @@ export const INSPECT_LEGENDS: Record<InspectMode, { title: string; entries: Lege
       { colour: C.mediumDune, label: 'medium dune (stronger = taller)' },
       { colour: C.descentFace, label: 'descent (stronger = steeper)' },
       { colour: C.duneCalm, label: 'dunes smoothed away (descent)' },
-      { colour: C.plain, label: 'plain' },
     ],
   },
   steepness: {
@@ -226,7 +224,6 @@ export function inspectColour(
     if (dropSlope > 0.03) out.copy(col.dropFace);
     if (p.lip > 0.15) out.copy(col.hump);
     desertLayers(field, x, z, out);
-    out.lerp(col.plain, 0.8 * field.plains.calm(x, z));
     return out;
   }
 

@@ -212,7 +212,7 @@ export class RockLayout {
     const slope = (Math.atan(env.slope) * 180) / Math.PI;
     const edge = R.onEdge * smoothstep(R.convexFrom, R.convexFrom + 0.4, env.curvature) * smoothstep(R.slopeFrom, R.slopeFrom + 12, slope);
     const cluster = 0.3 + 1.4 * smoothstep(0.1, 0.5, this.cluster(x / R.clusterScale, z / R.clusterScale));
-    const chance = Math.max(onRock ? R.onRock : 0, edge, R.stray) * cluster * f.plains.growth(x, z);
+    const chance = Math.max(onRock ? R.onRock : 0, edge, R.stray) * cluster;
     if (hash2(cellX, cellZ, seed + 43) >= chance) return null;
 
     const size = hash2(cellX, cellZ, seed + 44);

@@ -370,16 +370,14 @@ const COVER = {
  * between them (B). The forest begins where the trees have grown in a little (the treeline
  * starts at 400 m, see TerrainField); the thaw and grassland follow BIOME.
  */
-export const BIOMES = [
+export const BIOMES: readonly { name: string; from: number }[] = [
   { name: 'Snowy mountain', from: 0 },
   { name: 'Snowy forest', from: 1200 },
   { name: 'Thaw', from: BIOME.thawStart },
   { name: 'Grassland', from: BIOME.thawEnd },
   { name: 'Steppe', from: BIOME.steppeStart },
   { name: 'Desert', from: BIOME.desertStart },
-] as const satisfies readonly { name: string; from: number }[];
-
-export type BiomeName = (typeof BIOMES)[number]['name'];
+];
 
 /** The plain mountain slope's sun exposure (measured median, see EnvSample.exposure). */
 const PLAIN_EXPOSURE = 0.7;

@@ -104,11 +104,6 @@ export class Descents {
     this.rows = [gentle, steep];
   }
 
-  /** Whether any descent (edge to foot, give or take its wander) reaches into from..to (m down from the desert's start). */
-  overlaps(from: number, to: number): boolean {
-    return this.rows.some((row) => row.overlaps(from, to));
-  }
-
   /** The height (m, ≤ 0) the descents have taken off the ground at (x, z). */
   height(x: number, z: number): number {
     let h = 0;
