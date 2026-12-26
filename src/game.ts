@@ -68,7 +68,7 @@ import { FinishLine } from './world/finishLine';
 import { Clods } from './world/clods';
 import { Obstacles, RockLayout, UNIT_HEIGHT } from './world/details';
 import { isYoung, TreeLayout } from './world/trees';
-import { AiTrace, TRACE, type TraceClock } from './vehicle/aiTrace';
+import { AiTrace, r2, TRACE, type TraceClock } from './vehicle/aiTrace';
 
 const CAMERA_MODES = ['orbit', 'heli'] as const;
 /** Slow-motion speeds (game time per real time) and their HUD labels; it starts at ¼. */
@@ -107,7 +107,8 @@ const CRASH_CAM = { severity: 9, groundSeverity: 18, breaking: 4, jolt: 16, time
  * than `upright` along the ground's (see upOffGround: 0 is on its side; a car tilted down a
  * slope lands on it the right way). Seen coming in the air: higher than
  * `air` m off the ground (its middle), checked every `step` s of game time down to `touch` m (its
- * middle, lying on its roof) at `speed` m/s down or faster, and only once it's tilted already (its
+ * middle, lying on its roof) at `speed` m/s or faster into the ground (straight at it: coming down
+ * along a slope is no hard landing), and only once it's tilted already (its
  * up no more than `tilted` up, ≈ 45°: less, and the air's levelling, see Car, mostly rights it in
  * time). It comes only as a hit on the ground lying wrong, not one on its wheels. As it comes: a hit on the ground
  * `severity` hard (m/s over the car's toughness, see CRASH_CAM) lying that way, changing the car's
@@ -121,6 +122,26 @@ const CRASH_LANDING = { upright: 0.4, tilted: 0.7, air: 1.5, step: 0.02, touch: 
  * single hit in a tumble need be hard. Feel values.
  */
 const CRASH_TUMBLE = { rate: 2.5, gap: 0.3, turned: 3.8, speed: 8 };
+/**
+ * Dev: a note of the crash cam in the AI log (see Game.noteCrash): a crash that `started` it, or one
+ * `foreseen` (`within` s ahead); and while it waits for that one, a hit that was it (`came`), one
+ * that wasn't (`passed over`), or none in time (`near miss`). With the car's speed, how fast it goes
+ * into the ground under it (m/s), how high over that its middle is (m), its up along the ground's
+ * (see Game.upOffGround) and the hardest change of speed this frame (m/s).
+ */
+interface CrashNote {
+  t: number;
+  event: 'started' | 'foreseen' | 'came' | 'passed over' | 'near miss';
+  why: string;
+  within: number | null;
+  x: number;
+  z: number;
+  speed: number;
+  into: number;
+  height: number;
+  up: number;
+  jolt: number;
+}
 const CRASH_AHEAD = { within: 0.35, speed: 22, step: 0.75, halfWidth: 0.6, rockHeight: 1, nose: 2.4, carLength: 4.2, carWidth: 1.6, airborne: 2.5, late: 0.25, keepSpeed: 5, keepWithin: 0.6, longest: 1.2 };
 const SLOW_LABELS = ['½×', '¼×', '⅛×', '1/16×'];
 /** How quickly slow motion eases in and out (1/s): about 0.3 s. */
@@ -302,6 +323,8 @@ export class Game {
   private crashWait = 0;
   /** Dev: what the crash cam last saw coming (see crashAhead), for why it starts. */
   private crashWhy = '';
+  /** Dev: what the crash cam did over the last TRACE.keep s, for the AI log (see noteCrash). */
+  private readonly crashNotes: CrashNote[] = [];
   /** The hardest hit on the player's car in this frame's physics (m/s of severity), for what it breaks (see broke). */
   private hitHard = 0;
   /** The most the player's car as a whole changed speed in a hit in this frame's physics (m/s, see jolt). */
@@ -1189,6 +1212,7 @@ export class Game {
       player: { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, autopilot: this.autopilot },
       gameTime: Math.round(this.traceClock.t * 100) / 100,
       keep: TRACE.keep,
+      crashCam: this.crashNotes,
       cars: [
         { name: 'your car (autopilot)', records: this.ai.trace?.records ?? [] },
         ...this.traffic.cars.map((a) => ({ name: a.name ?? a.paint, records: a.driver.trace?.records ?? [] })),
@@ -1401,7 +1425,7 @@ export class Game {
     const hard = wrong || (severity >= (surface === 'ground' ? CRASH_CAM.groundSeverity : CRASH_CAM.severity) && this.hitJolt >= CRASH_CAM.jolt);
     // A foreseen crash comes as a hit on what it saw coming: not a bump on the ground on the way, nor
     // a landing on its wheels after all, unless a hard one.
-    this.crashCamHit(at, surface !== 'ground' || hard, hard, wrong ? 'LANDED WRONG' : `HARD HIT (${severity.toFixed(1)})`);
+    this.crashCamHit(at, surface !== 'ground' || hard, hard, wrong ? 'LANDED WRONG' : `${hard ? 'HARD HIT' : 'HIT'} (${severity.toFixed(1)})`);
   }
 
   /**
@@ -1430,6 +1454,7 @@ export class Game {
    */
   private crashCamHit(at: THREE.Vector3, comes: boolean, hard: boolean, why: string): void {
     if (this.crashFor !== null) {
+      if (this.crashHit === null || this.crashMissed) this.noteCrash(comes ? 'came' : 'passed over', why);
       if ((this.crashHit === null || this.crashMissed) && comes) {
         this.crashHit = this.crashFor;
         this.crashMissed = false;
@@ -1451,6 +1476,7 @@ export class Game {
   private beginCrashCam(at: THREE.Vector3, within: number | null, why: string): void {
     // Dev: why it started.
     if (this.devMode) this.hud.toast(`CRASH CAM: ${why}`);
+    this.noteCrash(within === null ? 'started' : 'foreseen', why, within);
     this.crashFor = 0;
     this.crashTumbled = -Infinity;
     this.crashWaited = 0;
@@ -1565,6 +1591,31 @@ export class Game {
     this.crashHit = this.crashFor! - CRASH_CAM.hold;
     this.crashMissed = true;
     if (this.devMode) this.hud.toast('CRASH CAM: NEAR MISS');
+    this.noteCrash('near miss', this.crashWhy);
+  }
+
+  /** Dev: notes what the crash cam did and why, with how the car was, for the AI log (see saveAiLog); `within` s ahead, if foreseen. */
+  private noteCrash(event: CrashNote['event'], why: string, within: number | null = null): void {
+    if (!this.devMode) return;
+    const p = this.car.position;
+    const v = this.car.velocity;
+    const t = this.traceClock.t;
+    const into = -v.dot(this.field.normal(p.x, p.z, _crashGround));
+    const note: CrashNote = {
+      t: r2(t),
+      event,
+      why,
+      within: within === null ? null : r2(within),
+      x: r2(p.x),
+      z: r2(p.z),
+      speed: r2(v.length()),
+      into: r2(into),
+      height: r2(p.y - this.field.height(p.x, p.z)),
+      up: r2(this.upOffGround(this.car)),
+      jolt: r2(this.hitJolt),
+    };
+    this.crashNotes.push(note);
+    while (this.crashNotes[0].t < t - TRACE.keep) this.crashNotes.shift();
   }
 
   /**
@@ -1593,13 +1644,14 @@ export class Game {
       const z = p.z + v.z * t;
       const y = p.y + v.y * t - 0.5 * GRAVITY * t * t;
       if (y - this.field.height(x, z) > L.touch) continue;
-      if (v.y - GRAVITY * t > -L.speed) return null;
+      const n = this.field.normal(x, z, _crashGround);
+      if (-(v.x * n.x + (v.y - GRAVITY * t) * n.y + v.z * n.z) < L.speed) return null;
       const r = car.body.rotation();
       const w = car.body.angvel();
       const spin = Math.hypot(w.x, w.y, w.z);
       _crashUp.set(0, 1, 0).applyQuaternion(_crashTurn.set(r.x, r.y, r.z, r.w));
       if (spin > 0) _crashUp.applyAxisAngle(_crashAxis.set(w.x, w.y, w.z).divideScalar(spin), spin * t);
-      if (_crashUp.dot(this.field.normal(x, z, _crashGround)) > L.upright) return null;
+      if (_crashUp.dot(n) > L.upright) return null;
       _crashAt.set(x, y, z);
       return t;
     }
