@@ -2055,10 +2055,11 @@ export class Game {
 
   /**
    * Puts the car `start` m downhill from the top and `x` m across, upright and facing downhill,
-   * keeping its damage, with the terrain there built first.
+   * keeping its damage, with the terrain there built first. A sandstorm stays behind.
    */
   private placeCar(x: number, start: number): void {
     this.carPut();
+    this.sandstorm.clear();
     const to = new THREE.Vector3(x, this.terrain.surfaceHeight(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });

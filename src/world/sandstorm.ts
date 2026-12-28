@@ -113,7 +113,7 @@ export class Sandstorm {
     this.time = Math.max(0, SANDSTORM.approach.from - distance) / SANDSTORM.approach.speed;
   }
 
-  /** A new run: clear air at once, and a storm to come as the car next drives down past its place. */
+  /** A new run, or the car put somewhere else: clear air at once, and a storm to come as the car next drives down past its place. */
   clear(): void {
     this.next('none');
     this.receding = null;
