@@ -21,7 +21,7 @@ export const ROAD = {
    * its narrowest and widest (noise at `acrossScale` m), whose middle drifts by up to `drift` m
    * (at `driftScale` m).
    */
-  apart: 1400,
+  apart: 2800,
   shift: 150,
   across: [150, 380] as readonly [number, number],
   acrossScale: 700,
