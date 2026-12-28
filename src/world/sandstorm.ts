@@ -22,6 +22,9 @@ import * as THREE from 'three';
  * It comes from `from` (horizontal: downhill and a little across, so a car driving down the
  * mountain sees it coming and drives into it), its wind blowing the other way at `wind` m/s in
  * gusts of ± `gust` of it (three slow waves of `periods` s), its heading wandering by ± `veer` rad.
+ *
+ * It belongs to the desert: it dies out over the last `ends` m before the sand ends ahead of the
+ * car. Put somewhere else within `carries` m, still in the desert, the car is still in it.
  */
 const SANDSTORM = {
   approach: { from: 2500, speed: 20, shows: 0.55, browns: 0.4, breeze: 0.25, tint: 0.55 },
@@ -41,7 +44,12 @@ const SANDSTORM = {
   gustiness: 0.4,
   periods: [6.1, 2.7, 1.3] as const,
   veer: 0.25,
+  ends: 400,
+  carries: 3000,
 };
+
+/** How many spots over SANDSTORM.ends the sand ahead is read at (see Sandstorm.sandAhead). */
+const SAND_SAMPLES = 8;
 
 /** Where (m downhill) a storm comes as the car passes (see SANDSTORM.at). */
 function pickTrigger(): number {
@@ -84,6 +92,10 @@ export class Sandstorm {
   private readonly windNow = new THREE.Vector3();
   /** Seconds since the wall began moving off (it goes on after the storm's stages), or null while it isn't. */
   private receding: number | null = null;
+  /** How thick the dust would be with sand all round (see `haze`). */
+  private dust = 0;
+  /** Whether this storm dies out where the sand ends: once it has been in the desert (one started elsewhere, a dev key's, blows on there). */
+  private native = false;
 
   /** Whether a storm is going (not counting its lingering haze). */
   get active(): boolean {
@@ -99,6 +111,7 @@ export class Sandstorm {
     this.facing(SANDSTORM.from);
     this.next('approaching');
     this.receding = null;
+    this.native = false;
     return true;
   }
 
@@ -110,17 +123,39 @@ export class Sandstorm {
     this.facing(from);
     this.next('approaching');
     this.receding = null;
+    this.native = false;
     this.time = Math.max(0, SANDSTORM.approach.from - distance) / SANDSTORM.approach.speed;
   }
 
   /** A new run, or the car put somewhere else: clear air at once, and a storm to come as the car next drives down past its place. */
   clear(): void {
-    this.next('none');
-    this.receding = null;
-    this.haze = this.tint = this.level = 0;
+    this.end();
     this.trigger = pickTrigger();
     this.lastDownhill = null;
     this.armed = true;
+  }
+
+  /** The car is put `distance` m away, in the desert or not: near enough there, a storm goes on as it was; else it stays behind (see clear). */
+  carPut(distance: number, inDesert: boolean): void {
+    const going = this.stage !== 'none' || this.receding !== null;
+    if (!going || !inDesert || distance > SANDSTORM.carries) this.clear();
+  }
+
+  /** No storm, at once. */
+  private end(): void {
+    this.next('none');
+    this.receding = null;
+    this.native = false;
+    this.dust = this.haze = this.tint = this.level = 0;
+    this.wallDistance = null;
+    this.wallFade = 0;
+  }
+
+  /** How much of the next SANDSTORM.ends m down from `downhill` is desert (0..1), by `dryness` (see Biome.dryness). */
+  private sandAhead(downhill: number, dryness: (downhill: number) => number): number {
+    let sum = 0;
+    for (let i = 0; i < SAND_SAMPLES; i++) sum += dryness(downhill + (i / (SAND_SAMPLES - 1)) * SANDSTORM.ends);
+    return sum / SAND_SAMPLES;
   }
 
   private facing(from: THREE.Vector3): void {
@@ -131,8 +166,9 @@ export class Sandstorm {
   /**
    * @param dt game time (s)
    * @param downhill how far down the mountain the car is (m, −z)
+   * @param dryness how much of a desert it is so far down (0..1, see Biome.dryness)
    */
-  update(dt: number, downhill: number): void {
+  update(dt: number, downhill: number, dryness: (downhill: number) => number): void {
     const S = SANDSTORM;
     const A = S.approach;
     this.clock += dt;
@@ -141,7 +177,10 @@ export class Sandstorm {
     const last = this.lastDownhill;
     if (this.armed && last !== null && last < this.trigger && downhill >= this.trigger) {
       this.armed = false;
-      if (this.stage === 'none') this.toggle();
+      if (this.stage === 'none') {
+        this.toggle();
+        this.native = true;
+      }
     }
     if (!this.armed && downhill < this.trigger - S.rearm) {
       this.armed = true;
@@ -173,7 +212,7 @@ export class Sandstorm {
       this.wallDistance = A.speed * this.receding;
       this.wallFrom.copy(this.from).negate();
       // Coming out of the clearing dust.
-      this.wallFade = (1 - this.haze) * outOfDistance(this.wallDistance);
+      this.wallFade = (1 - this.dust) * outOfDistance(this.wallDistance);
     }
     // The wind: freshening as the wall comes, a gust front just ahead of it, then the storm.
     let level = 0;
@@ -199,8 +238,9 @@ export class Sandstorm {
       rate = 0.08;
     }
     this.level = level;
-    this.haze += (goal - this.haze) * (1 - Math.exp(-rate * dt));
-    if (this.stage === 'none' && this.haze < 0.002) this.haze = 0;
+    this.dust += (goal - this.dust) * (1 - Math.exp(-rate * dt));
+    if (this.stage === 'none' && this.dust < 0.002) this.dust = 0;
+    this.haze = this.dust;
     // Early: the air before the wall browns while it's still far off; it stays so through the storm
     // (under its dust) and clears as it passes.
     const ahead =
@@ -212,6 +252,19 @@ export class Sandstorm {
             ? A.tint * (1 - smooth(this.time, 0, S.ease))
             : 0;
     this.tint = Math.max(this.haze, ahead);
+    // Dying out where the sand ends.
+    if (this.stage === 'none' && this.receding === null) return;
+    const sand = this.sandAhead(downhill, dryness);
+    if (sand === 1) this.native = true;
+    if (!this.native || sand === 1) return;
+    if (sand === 0) {
+      this.end();
+      return;
+    }
+    this.level *= sand;
+    this.haze *= sand;
+    this.tint *= sand;
+    this.wallFade *= sand;
   }
 
   private next(stage: Stage): void {

@@ -420,6 +420,8 @@ export class Game {
   private readonly snowfall: Snowfall;
   /** A sandstorm now and then in the desert (see Sandstorm), and its grit in the air. */
   private readonly sandstorm = new Sandstorm();
+  /** How much of a desert it is `downhill` m down (see Biome.dryness). */
+  private readonly drynessAt = (downhill: number) => this.field.biome.dryness(-downhill);
   /** Its dry lightning, flashing in the dust and in its wall. */
   private readonly lightning = new StormLightning();
   /** Its strikes close by, inside it (see NearStrike). */
@@ -1119,7 +1121,7 @@ export class Game {
     this.bendingTrees.update();
     this.treeSway.update(gt, this.allCars, this.stage.camera.position);
     this.snowClock += gt;
-    this.sandstorm.update(gt, -this.car.position.z);
+    this.sandstorm.update(gt, -this.car.position.z, this.drynessAt);
     const wind = this.windNow();
     this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());
@@ -2055,11 +2057,12 @@ export class Game {
 
   /**
    * Puts the car `start` m downhill from the top and `x` m across, upright and facing downhill,
-   * keeping its damage, with the terrain there built first. A sandstorm stays behind.
+   * keeping its damage, with the terrain there built first. A sandstorm goes on
+   * round it only a short way off in the desert (see Sandstorm.carPut).
    */
   private placeCar(x: number, start: number): void {
     this.carPut();
-    this.sandstorm.clear();
+    this.sandstorm.carPut(Math.hypot(x - this.car.position.x, start + this.car.position.z), this.drynessAt(start) === 1);
     const to = new THREE.Vector3(x, this.terrain.surfaceHeight(x, -start), -start);
     this.terrain.update([{ position: to, radius: LOAD_RADIUS }], INITIAL_CHUNKS, true);
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
