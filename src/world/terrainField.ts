@@ -205,7 +205,7 @@ export class TerrainField {
   readonly mountain: Mountain;
   /** The snowy forest's gentler, rolling slope and broader valleys (see Forest). */
   readonly woods: Forest;
-  /** The old roads through the grassland, cut into the ground (see Roads). */
+  /** The old roads through the grassland and the desert, cut into the ground (see Roads). */
   readonly roads: Roads;
   /** What the ground is like (slope, curvature, moisture, sun exposure, elevation), for whatever grows on it. */
   readonly environment: Environment;
@@ -224,8 +224,8 @@ export class TerrainField {
     readonly preset: TerrainPreset = 'classic',
     readonly descentStyle: DescentStyle = DEFAULT_DESCENT_STYLE,
   ) {
-    // The pillow fields' snow lies as powder, and the roads are asphalt (both made below, before they're asked).
-    this.biome = new Biome(seed, SUN_DIR, (x, z) => this.woods.pillowGround(x, z), (x, z) => this.roads.paved(x, z));
+    // The pillow fields' snow lies as powder, and the roads are asphalt or packed sand (both made below, before they're asked).
+    this.biome = new Biome(seed, SUN_DIR, (x, z) => this.woods.pillowGround(x, z), (x, z) => this.roads.surface(x, z));
     this.large = makeNoise(seed);
     this.mid = makeNoise(seed + 1);
     this.small = makeNoise(seed + 2);
@@ -397,8 +397,9 @@ export class TerrainField {
     return !Number.isNaN(this.deckUnder(at)) || this.isHard(at.x, at.z);
   }
 
-  /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand. */
+  /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand, and on a road, where it's packed. */
   sandSoftness(x: number, z: number): number {
+    if (this.roads.surface(x, z)) return 0;
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.sandCover(x, z, n, env) <= 0) return 0;
@@ -438,9 +439,10 @@ export class TerrainField {
 
   /**
    * Why the sand is soft at (x, z) (see Biome.sandLooseness), sampled as sandSoftness does, or null
-   * where there's no sand. Shared result, overwritten on the next call.
+   * where there's no sand (nor any loose: on a road). Shared result, overwritten on the next call.
    */
   sandLooseness(x: number, z: number): Readonly<SandLooseness> | null {
+    if (this.roads.surface(x, z)) return null;
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.sandCover(x, z, n, env) <= 0) return null;
@@ -497,7 +499,7 @@ export class TerrainField {
   cactusChance(x: number, z: number): number {
     const C = CACTI;
     const dry = smoothstep(C.dry[0], C.dry[1], this.biome.dryness(z));
-    if (dry <= 0) return 0;
+    if (dry <= 0 || !this.roads.clearOf(x, z)) return 0;
     const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
     if (low <= 0) return 0;
     const patch = smoothstep(C.patch[0], C.patch[1], this.cactusPatch(x / C.patchScale, z / C.patchScale));
@@ -514,7 +516,7 @@ export class TerrainField {
     const S = C.steppe;
     const dry = this.biome.dryness(z);
     const share = smoothstep(S.from[0], S.from[1], dry) * (1 - smoothstep(S.fade[0], S.fade[1], dry));
-    if (share <= 0) return 0;
+    if (share <= 0 || !this.roads.clearOf(x, z)) return 0;
     const low = 1 - smoothstep(C.low[0], C.low[1], this.dunes.height(x, z) * this.dunes.share(z));
     return S.chance * share * low * (1 - this.descents.face(x, z));
   }

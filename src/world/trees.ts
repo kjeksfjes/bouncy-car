@@ -179,7 +179,7 @@ export class TreeLayout {
   private dead(cellX: number, cellZ: number, x: number, z: number, grid?: EnvGrid): Tree | null {
     const seed = this.field.seed;
     const chance = this.field.biome.deadTrees(z);
-    if (chance <= 0 || hash2(cellX, cellZ, seed + 22) >= chance) return null;
+    if (chance <= 0 || hash2(cellX, cellZ, seed + 22) >= chance || !this.field.roads.clearOf(x, z)) return null;
     if (this.field.normal(x, z, _n).y < 0.82) return null;
     if (this.field.biome.isRock(x, z, this.field.environment.atNode(x, z, grid, _env))) return null;
     const D = DEAD_TREE;

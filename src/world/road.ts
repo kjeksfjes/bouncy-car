@@ -2,7 +2,7 @@ import type { NoiseFunction2D } from 'simplex-noise';
 import { frameTimes } from '../frameTimes';
 import type * as THREE from 'three';
 import { makeNoise, smoothstep } from './noise';
-import { layRoad, ROAD, ROAD_SPREAD, type RoadLine, type Steps } from './roadLine';
+import { desertRoad, findJoint, layRoad, ROAD, ROAD_SPREAD, type Joint, type RoadLine, type Steps } from './roadLine';
 
 /** Where a spot lies to the road: how far (m) from its middle line, how far along it (in points of the line), how far over the ground the road is there (see RoadLine.over), and its height. */
 interface RoadSpot {
@@ -17,7 +17,10 @@ interface RoadSpot {
 /** Side (m) of the cells the line's points are looked up by. */
 const LOOKUP = 16;
 
-/** One of the roads (see ROAD). Pure, deterministic per seed. */
+/** What a road is made of at a spot: old asphalt, or the desert's packed sand. */
+export type RoadSurface = 'asphalt' | 'sand';
+
+/** A part of one of the roads (see ROAD.parts). Pure, deterministic per seed. */
 export class Road {
   /** The line's points within ROAD.reach of any spot in a cell, by cell. */
   private readonly near = new Map<number, number[]>();
@@ -25,19 +28,21 @@ export class Road {
   private readonly last: RoadSpot = { x: NaN, z: NaN, distance: Infinity, along: 0, over: 0, height: 0 };
 
   private constructor(
-    /** Which one: 0 down the middle, counted to the right and (−) to the left. */
+    /** Which road: 0 down the middle, counted to the right and (−) to the left. */
     readonly index: number,
+    /** Which part of it: 0 the grassland's, then on down the desert. */
+    readonly part: number,
     readonly line: RoadLine,
     private readonly uneven: NoiseFunction2D,
   ) {}
 
   /**
-   * Builds road `index`, a little at a time.
+   * Builds the part of road `index` from joint `top` to joint `foot`, a little at a time.
    * @param ground the lie of the land it's laid on, without its small bumps
    * @param uneven the noise its own bumps come from
    */
-  static *build(index: number, seed: number, ground: (x: number, z: number) => number, uneven: NoiseFunction2D): Steps<Road> {
-    const road = new Road(index, yield* layRoad(index, seed, ground), uneven);
+  static *build(index: number, part: number, top: Joint, foot: Joint, seed: number, ground: (x: number, z: number) => number, uneven: NoiseFunction2D): Steps<Road> {
+    const road = new Road(index, part, yield* layRoad(index, part, top, foot, seed, ground), uneven);
     const reach = ROAD.reach;
     for (let i = 0; i < road.line.count; i++) {
       const x = road.line.x[i];
@@ -66,15 +71,17 @@ export class Road {
     const s = this.at(x, z);
     if (s.distance >= R.reach) return natural;
     const out = Math.max(0, s.distance - R.half - R.verge);
-    const toEnd = Math.min(s.along, this.line.count - 1 - s.along) * R.spacing;
-    // How far the ground may lie from the road's height here: any way at all where it runs out.
-    const give = R.bank * out + R.steepen * out * out + RUN_OUT_GIVE * (1 - smoothstep(0, R.runOut, toEnd));
+    const desert = desertRoad(-z);
+    const by = (grass: number, sand: number) => grass + (sand - grass) * desert;
+    // How far the ground may lie from the road's height here: any way at all where it starts.
+    const start = this.part === 0 ? 1 - smoothstep(0, R.runOut, s.along * R.spacing) : 0;
+    const give = by(R.bank, R.desert.bank) * out + by(R.steepen, R.desert.steepen) * out * out + RUN_OUT_GIVE * start;
     const road = this.level(x, z, s);
     // On a bridge the ground goes its own way beneath, only never up to the road.
     const most = road + give - R.bridge.under * s.over;
     const least = road - give - DEEP * s.over * s.over;
     const shaped = Math.min(most, Math.max(least, natural));
-    return shaped + (natural - shaped) * smoothstep(R.blend, R.reach, s.distance);
+    return shaped + (natural - shaped) * smoothstep(by(R.blend, R.desert.blend), R.reach, s.distance);
   }
 
   /** How far over the ground the road is by (x, z): 0 on it .. 1 on a bridge. */
@@ -155,7 +162,7 @@ export class Road {
 const SOFTEN = 9;
 /** How far (m) the ground may lie below the road on a bridge: more than it ever does. */
 const DEEP = 60;
-/** How far (m) the ground may lie from the road's height where it ends: more than it ever does. */
+/** How far (m) the ground may lie from the road's height where it starts: more than it ever does. */
 const RUN_OUT_GIVE = 12;
 
 function lookupKey(cx: number, cz: number): number {
@@ -163,13 +170,22 @@ function lookupKey(cx: number, cz: number): number {
 }
 
 /**
- * How far ahead of the player roads are worked out (see Roads.prepare): any whose middle lies within
- * `aside` m to the side, from `before` m above the first of them. Far enough that it's there before anything asks about its ground:
+ * How far round the player roads are worked out (see Roads.prepare): any whose middle lies within
+ * `aside` m to the side, their parts from `behind` m uphill to `before` m downhill. Far enough that it's there before anything asks about its ground:
  * the far view's tiles (1250 m, and half a tile, 128 m), whose trees keep clear of great oaks up to
  * 1080 m further on (see LANDMARKS.oak.cell), which keep clear of roads; and half a road's band
  * (ROAD_SPREAD, 664 m).
  */
-const AHEAD = { aside: 3150, before: 3000 };
+const AHEAD = { aside: 3150, before: 3000, behind: 2500 };
+
+/**
+ * The asphalt gives way to packed sand through the steppe, from `from` to `to` m downhill, in patches
+ * about `patch` m across. Feel values.
+ */
+const ASPHALT = { from: ROAD.to - 50, to: ROAD.to + 500, patch: 9 };
+
+/** A part of a road, by one number: its road's index × this + its part. More parts than anyone drives. */
+const PARTS = 4096;
 
 /** A bridge's deck goes on over the ground this many of the line's points past either end, so there's no gap where the ground falls away. */
 export const DECK_ENDS = 2;
@@ -177,13 +193,15 @@ export const DECK_ENDS = 2;
 export const DECK_HALF = 3.9;
 
 /**
- * All the roads (see ROAD), each worked out when it's first asked about: at once (≈0.2 s) if the
+ * All the roads (see ROAD), each part worked out when it's first asked about: at once (≈0.2 s) if the
  * ground there is needed now, or ahead of time, a little every frame (see prepare). Pure,
  * deterministic per seed, whatever order they're asked in.
  */
 export class Roads {
   private readonly built = new Map<number, Road>();
   private readonly building = new Map<number, Steps<Road>>();
+  /** Where each road's parts begin, by road, as far as they've been asked for. */
+  private readonly joints = new Map<number, Joint[]>();
   private readonly uneven: NoiseFunction2D;
 
   /** @param ground the lie of the land the roads are laid on, without its small bumps */
@@ -194,51 +212,79 @@ export class Roads {
     this.uneven = makeNoise(seed + 450);
   }
 
-  /** The road that (x, z) may lie by; null where there can't be one. */
+  /** The part of a road that (x, z) may lie by; null where there can't be one. */
   by(x: number, z: number): Road | null {
-    if (-z < ROAD.from - 2 * ROAD.reach || -z > ROAD.to + 2 * ROAD.reach) return null;
+    if (-z < ROAD.from - 2 * ROAD.reach) return null;
     const index = Math.round(x / ROAD.apart);
     if (Math.abs(x - index * ROAD.apart) > ROAD_SPREAD) return null;
-    return this.built.get(index) ?? this.work(index, Infinity);
+    const id = index * PARTS + this.partAt(index, -z);
+    return this.built.get(id) ?? this.work(id, Infinity);
   }
 
-  /** The roads that may reach into x0..x1, z0..z1, by index. */
+  /** Which part of road `index` passes `down` m downhill. */
+  private partAt(index: number, down: number): number {
+    if (down < ROAD.to) return 0;
+    // A joint lies up to ROAD.parts.shift m off the even spacing.
+    let part = 2 + Math.floor((down - ROAD.to) / ROAD.parts.part);
+    while (part > 1 && this.joint(index, part).down > down) part--;
+    return part;
+  }
+
+  /** Where part `part` of road `index` begins. */
+  private joint(index: number, part: number): Joint {
+    let list = this.joints.get(index);
+    if (!list) this.joints.set(index, (list = []));
+    return (list[part] ??= findJoint(index, part, this.seed, this.ground));
+  }
+
+  /** The parts of the roads that may reach into x0..x1, z0..z1: numbers to give to `work`. */
   reaching(x0: number, x1: number, z0: number, z1: number): number[] {
     const out: number[] = [];
-    if (-z0 < ROAD.from - 2 * ROAD.reach || -z1 > ROAD.to + 2 * ROAD.reach) return out;
-    for (let i = Math.ceil((x0 - ROAD_SPREAD) / ROAD.apart); i * ROAD.apart <= x1 + ROAD_SPREAD; i++) out.push(i);
+    if (-z0 < ROAD.from - 2 * ROAD.reach) return out;
+    for (let i = Math.ceil((x0 - ROAD_SPREAD) / ROAD.apart); i * ROAD.apart <= x1 + ROAD_SPREAD; i++) {
+      for (let part = this.partAt(i, -z1); part <= this.partAt(i, -z0); part++) out.push(i * PARTS + part);
+    }
     return out;
   }
 
-  /** Works on road `index` for up to `ms` ms; the road once it's done, else null. */
-  work(index: number, ms: number): Road | null {
-    return this.built.get(index) ?? frameTimes.time('roads', () => this.workOn(index, ms));
+  /** Works on a part of a road (see reaching) for up to `ms` ms; it once it's done, else null. */
+  work(id: number, ms: number): Road | null {
+    return this.built.get(id) ?? frameTimes.time('roads', () => this.workOn(id, ms));
   }
 
-  private workOn(index: number, ms: number): Road | null {
-    let steps = this.building.get(index);
-    if (!steps) this.building.set(index, (steps = Road.build(index, this.seed, this.ground, this.uneven)));
+  private workOn(id: number, ms: number): Road | null {
+    const index = Math.floor(id / PARTS);
+    const part = id - index * PARTS;
+    let steps = this.building.get(id);
+    if (!steps) this.building.set(id, (steps = Road.build(index, part, this.joint(index, part), this.joint(index, part + 1), this.seed, this.ground, this.uneven)));
     const start = performance.now();
     do {
       const { done, value } = steps.next();
       if (!done) continue;
-      this.building.delete(index);
-      this.built.set(index, value);
-      frameTimes.note(`road ${index} worked out${ms === Infinity ? ', all at once' : ''}`);
+      this.building.delete(id);
+      this.built.set(id, value);
+      frameTimes.note(`road ${index}, part ${part} worked out${ms === Infinity ? ', all at once' : ''}`);
       return value;
     } while (performance.now() - start < ms);
     return null;
   }
 
-  /** Works on the nearest road the player at (x, z) may soon see, for up to `ms` ms; false when they're all there. */
+  /** Works on the nearest part of a road the player at (x, z) may soon see, for up to `ms` ms; false when they're all there. */
   prepare(x: number, z: number, ms: number): boolean {
-    if (-z < ROAD.from - AHEAD.before || -z > ROAD.to + AHEAD.aside) return false;
-    const middle = Math.round(x / ROAD.apart);
-    const reach = Math.ceil(AHEAD.aside / ROAD.apart);
+    const A = AHEAD;
+    const aside = A.aside - ROAD_SPREAD;
     let next: number | null = null;
-    for (let i = middle - reach; i <= middle + reach; i++) {
-      const off = Math.abs(i * ROAD.apart - x);
-      if (off <= AHEAD.aside && !this.built.has(i) && (next === null || off < Math.abs(next * ROAD.apart - x))) next = i;
+    let nearest = Infinity;
+    for (const id of this.reaching(x - aside, x + aside, z - A.before, z + A.behind)) {
+      if (this.built.has(id)) continue;
+      const index = Math.floor(id / PARTS);
+      const down = this.joint(index, id - index * PARTS).down;
+      // The part the player is in counts as near, however far up it began.
+      const off = Math.abs(index * ROAD.apart - x) + Math.max(0, down + z);
+      if (off < nearest) {
+        nearest = off;
+        next = id;
+      }
     }
     if (next === null) return false;
     this.work(next, ms);
@@ -250,10 +296,18 @@ export class Roads {
     return this.by(x, z)?.distance(x, z) ?? Infinity;
   }
 
-  /** Whether the ground at (x, z) is asphalt: not beneath a bridge. */
-  paved(x: number, z: number): boolean {
+  /** What the ground at (x, z) is made of where it's road: null off the roads, and beneath a bridge. */
+  surface(x: number, z: number): RoadSurface | null {
     const road = this.by(x, z);
-    return road !== null && road.distance(x, z) <= ROAD.half && road.over(x, z) < 0.1;
+    return road !== null && road.distance(x, z) <= ROAD.half && road.over(x, z) < 0.1 ? this.madeOf(x, z) : null;
+  }
+
+  /** What a road is made of by (x, z): asphalt down to the steppe, then ever more packed sand (see ASPHALT). */
+  madeOf(x: number, z: number): RoadSurface {
+    const A = ASPHALT;
+    if (-z <= A.from) return 'asphalt';
+    if (-z >= A.to) return 'sand';
+    return 0.5 + 0.5 * this.uneven(x / A.patch - 71.3, z / A.patch + 19.9) > smoothstep(A.from, A.to, -z) ? 'asphalt' : 'sand';
   }
 
   /** How far over the ground a road is by (x, z) (see Road.over); 0 away from them. */
@@ -288,7 +342,7 @@ export class Roads {
     return { x: L.x[i], y: road.level(L.x[i], L.z[i]), z: L.z[i], yaw: Math.atan2(-L.dx[i], -L.dz[i]) };
   }
 
-  /** The roads worked out so far. */
+  /** The parts of the roads worked out so far. */
   get known(): Iterable<Road> {
     return this.built.values();
   }

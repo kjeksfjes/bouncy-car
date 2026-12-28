@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { NoiseFunction2D } from 'simplex-noise';
 import type { EnvSample } from './environment';
+import type { RoadSurface } from './road';
 import { makeNoise, smoothstep } from './noise';
 import type { Species } from './trees';
 
@@ -584,13 +585,13 @@ export class Biome {
   /**
    * @param powderGround where the snow lies as fresh powder, sheltered and never icy (0..1: see
    *   Forest.pillowGround)
-   * @param paved whether the ground is a road's asphalt (see Roads.paved)
+   * @param road what the ground is made of where it's road, else null (see Roads.surface)
    */
   constructor(
     seed: number,
     private readonly sun: THREE.Vector3,
     private readonly powderGround: (x: number, z: number) => number,
-    private readonly paved: (x: number, z: number) => boolean,
+    private readonly road: (x: number, z: number) => RoadSurface | null,
   ) {
     this.patch = makeNoise(seed + 20);
     this.kind = makeNoise(seed + 22);
@@ -757,7 +758,7 @@ export class Biome {
   }
 
   /** Sand's colour at (x, z): its slowly drifting tone (see SAND). */
-  private sandColour(x: number, z: number, out: THREE.Color): THREE.Color {
+  sandColour(x: number, z: number, out: THREE.Color): THREE.Color {
     const t = 0.5 + 0.5 * this.sandTone(x / SAND.toneScale, z / SAND.toneScale);
     return out.copy(GROUND.sandPale).lerp(GROUND.sandRed, t);
   }
@@ -918,8 +919,9 @@ export class Biome {
 
   /** What the ground is made of at (x, z), for a surface with this normal (see GroundMix). */
   mix(x: number, z: number, normal: THREE.Vector3, env: EnvSample, out: GroundMix = emptyMix()): GroundMix {
-    // Asphalt drives, sounds and sparks as stone does.
-    if (this.paved(x, z)) return Object.assign(out, { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 1 });
+    // Asphalt drives, sounds and sparks as stone does; a desert road is sand, packed firm (see TerrainField.sandSoftness).
+    const road = this.road(x, z);
+    if (road) return Object.assign(out, { snow: 0, grass: 0, dirt: 0, sand: road === 'sand' ? 1 : 0, stone: road === 'asphalt' ? 1 : 0 });
     const snow = this.snowCover(x, z, normal, env);
     const bare = 1 - snow;
     const rock = bare > 0 && this.isRock(x, z, env);

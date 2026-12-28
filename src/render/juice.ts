@@ -9,6 +9,7 @@ import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
 import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
+import { roadColour } from '../world/roadMesh';
 import type { TerrainField } from '../world/terrainField';
 import { BODY_MARKS, GroundScars, RUBBER_MARKS, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
@@ -623,8 +624,6 @@ function between([lo, hi]: readonly [number, number]): number {
 }
 const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
 const _env = emptySample();
-const _grassNormal = new THREE.Vector3();
-const _grassEnv = emptySample();
 type Ground = keyof GroundMix;
 
 /** How fast the ice crystals' sunshine comes and goes (s). */
@@ -715,37 +714,37 @@ export class Juice implements CarEvents {
     /** Lasting clods and sods, for the turf the car tears up. */
     private readonly groundBits: Clods,
   ) {
-    this.scars = new GroundScars(scene, surfaceHeight, (x, z, out) =>
-      field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
-    );
+    /** The colour of what's drawn at (x, z): a road's strip where there is one, else the ground. */
+    const drawnColour = (x: number, z: number, out: THREE.Color) => roadColour(field, x, z, out) ?? field.groundColour(x, z, out);
+    this.scars = new GroundScars(scene, surfaceHeight, drawnColour);
     this.tracks = new GroundScars(
       scene,
       surfaceHeight,
-      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      drawnColour,
       SAND_TRACKS,
     );
     this.splats = new GroundScars(
       scene,
       surfaceHeight,
-      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      drawnColour,
       SAND_SPLATS,
     );
     this.snowTracks = new GroundScars(
       scene,
       surfaceHeight,
-      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      drawnColour,
       SNOW_TRACKS,
     );
     this.marks = new GroundScars(
       scene,
       surfaceHeight,
-      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      drawnColour,
       BODY_MARKS,
     );
     this.rubber = new GroundScars(
       scene,
       surfaceHeight,
-      (x, z, out) => field.biome.colour(x, z, field.normal(x, z, _grassNormal), field.environment.at(x, z, _grassEnv), out),
+      drawnColour,
       RUBBER_MARKS,
     );
     this.snow = new Particles(scene, field, { capacity: 2500, blending: THREE.NormalBlending, gravity: 0.25, drag: 2.5, glide: JUICE.dustGlide.small, body: true });
@@ -1683,7 +1682,7 @@ export class Juice implements CarEvents {
     // level ground, unshaded (dust up in the air), dimmed only by a sandstorm.
     let sun = this.sunAt(at);
     if (inSun) sun = (1 - this.stormDust) * (1 - this.stormShade);
-    f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
+    if (!roadColour(f, at.x, at.z, _sandTint)) f.biome.colour(at.x, at.z, _n, f.environment.at(at.x, at.z, _env), _sandTint);
     // How it's lit, brightened, paled and warmed follows the desert's look (see DESERT_LOOKS' plume).
     const P = activeDesertLook().plume;
     this.lightAt(sun);

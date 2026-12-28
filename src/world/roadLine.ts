@@ -7,12 +7,12 @@ import { hash2, makeNoise, smoothstep } from './noise';
  * the land that keeps to about `grade`, so it swings back and forth across the slope and bends
  * round what's in its way, and is cut into the ground: dug into the uphill side, filled up on the
  * downhill side. Gentler and smoother than the ground beside it, but far longer than straight
- * down. They run through the whole grassland. Laid out by fixed distance down the slope, not by
- * the biome jumps B makes (the ground's shape mustn't move under built chunks). Feel values, to be
- * tuned.
+ * down. They run through the whole grassland, and on through the desert as far as it goes, in wider
+ * bends (see ROAD.desert). Laid out by fixed distance down the slope, not by the biome jumps B makes
+ * (the ground's shape mustn't move under built chunks). Feel values, to be tuned.
  */
 export const ROAD = {
-  /** Where they start and end (m downhill). */
+  /** Where they start, and where the grassland's part of them ends and the desert's begins (m downhill). */
   from: GRASSLAND.from,
   to: GRASSLAND.to,
   /**
@@ -23,7 +23,7 @@ export const ROAD = {
    */
   apart: 1400,
   shift: 150,
-  across: [150, 380] as const,
+  across: [150, 380] as readonly [number, number],
   acrossScale: 700,
   drift: 100,
   driftScale: 1500,
@@ -78,8 +78,23 @@ export const ROAD = {
   steepen: 0.08,
   blend: 18,
   reach: 34,
-  /** At its ends it runs out into the ground beside it over this far (m). */
+  /** Where it starts it runs out into the ground beside it over this far (m). */
   runOut: 40,
+  /**
+   * The desert's part, instead of the above: straighter and steeper, in long easy bends, over the
+   * dunes' passes rather than round every dune, with no bridges or rises of its own. Its banks lie
+   * no steeper than sand does. The one goes over into the other from `blendIn[0]` to `blendIn[1]` m
+   * before it begins.
+   */
+  desert: { across: [260, 380] as readonly [number, number], cell: 40, grade: 0.34, over: 8, overSquared: 40, side: 0.5, sideCost: 1, turn: 160, sharpest: 1, stray: 0.6, round: 30, level: 24, bank: 0.35, steepen: 0, blend: 14 },
+  blendIn: [500, 200] as const,
+  /**
+   * The desert goes on for ever, so its roads are laid in parts about `part` m long, each worked out
+   * on its own. Two parts meet where the road runs straight down for `straight` m either side, the
+   * best such place within `shift` m up or down of the even spacing and `aside` m to the sides; each
+   * part's line goes on `past` m into the next, further than ROAD.reach, so there's no seam.
+   */
+  parts: { part: 2400, straight: 160, shift: 400, aside: 200, past: 50 },
   /** Its own unevenness: how high (m) and how long (m) the slow heaves and the small bumps are. */
   heave: [0.12, 26] as const,
   bumps: [0.04, 7] as const,
@@ -98,6 +113,21 @@ export interface RoadLine {
   /** How far the road has left the ground at each point: 0 on it .. 1 on a bridge. */
   over: Float64Array;
   bridges: Bridge[];
+  /** The points this part of the road begins and ends at: past them the line goes on into the parts beside it. */
+  from: number;
+  to: number;
+}
+
+/** Where a part of a road begins, and the one before it ends. */
+export interface Joint {
+  x: number;
+  /** m downhill. */
+  down: number;
+}
+
+/** How far into the desert's way of doing things a road is at `down` m downhill (see ROAD.desert): 0 .. 1. */
+export function desertRoad(down: number): number {
+  return smoothstep(ROAD.to - ROAD.blendIn[0], ROAD.to - ROAD.blendIn[1], down);
 }
 
 /** A bridge: the structure reaches from one of the line's points to another. */
@@ -132,32 +162,76 @@ const WAYS: readonly { i: number; j: number; length: number; angle: number }[] =
 export type Steps<T> = Generator<void, T, void>;
 
 /** Where road `index` may swing at `down` m downhill: its band's middle (x) and half width (m). */
-function band(index: number, down: number, seed: number, wander: NoiseFunction2D): { middle: number; half: number } {
+function band(index: number, down: number, seed: number, wander: NoiseFunction2D, across = ROAD.across): { middle: number; half: number } {
   const R = ROAD;
   const shift = index === 0 ? 0 : R.shift * (2 * hash2(index, 0, seed + 461) - 1);
   const drift = R.drift * wander(down / R.driftScale, index * 13.7);
-  const half = R.across[0] + (R.across[1] - R.across[0]) * smoothstep(-0.6, 0.6, wander(down / R.acrossScale, index * 13.7 + 500));
+  const half = across[0] + (across[1] - across[0]) * smoothstep(-0.6, 0.6, wander(down / R.acrossScale, index * 13.7 + 500));
   return { middle: index * R.apart + shift + drift, half };
 }
 
 /**
- * The cheapest way down over the ground from ROAD.from to ROAD.to for road `index` (see ROAD.cell),
- * as corner points [x, z]: Dijkstra's search over the grid's points and the way each was reached, so
- * bends can cost.
+ * Where part `part` of road `index` begins (see ROAD.parts): the first at the top of the grassland,
+ * the second where the grassland ends, the others where the way straight down is easiest.
  */
-function* findRoute(index: number, seed: number, ground: (x: number, z: number) => number): Steps<Route> {
+export function findJoint(index: number, part: number, seed: number, ground: (x: number, z: number) => number): Joint {
   const R = ROAD;
+  const P = R.parts;
+  const wander = makeNoise(seed + 462);
+  const middle = (down: number, C: number) => Math.round(band(index, down, seed, wander).middle / C) * C;
+  if (part === 0) return { x: middle(R.from, R.cell), down: R.from };
+  const C = R.desert.cell;
+  const nominal = R.to + (part - 1) * P.part;
+  const shift = part === 1 ? 0 : P.shift;
+  const best: Joint = { x: 0, down: nominal };
+  let least = Infinity;
+  for (let down = nominal - shift; down <= nominal + shift; down += 2 * C) {
+    const x0 = middle(down, C);
+    // The grassland's band may be narrower.
+    const aside = part === 1 ? Math.floor(R.across[0] / C) * C : P.aside;
+    for (let x = x0 - aside; x <= x0 + aside; x += C) {
+      let cost = 0;
+      let last = NaN;
+      for (let d = -P.straight; d <= P.straight; d += C) {
+        const h = ground(x, -(down + d));
+        // Falling as the mountain does is best: neither steep nor climbing.
+        if (d > -P.straight) cost += ((last - h) / C - MOUNTAIN_FALL) ** 2;
+        last = h;
+      }
+      if (cost < least) {
+        least = cost;
+        best.x = x;
+        best.down = down;
+      }
+    }
+  }
+  return best;
+}
+
+/** What the mountain falls on the whole (rise over run), dunes and descents aside. */
+const MOUNTAIN_FALL = 0.32;
+
+/**
+ * The cheapest way down over the ground from joint `top` to joint `foot` for a part of road `index`
+ * (see ROAD.cell), as corner points [x, z]: Dijkstra's search over the grid's points and the way
+ * each was reached, so bends can cost. Straight down to and from a joint with another part.
+ */
+function* findRoute(index: number, part: number, top: Joint, foot: Joint, seed: number, ground: (x: number, z: number) => number): Steps<Route> {
+  const desert = part > 0;
+  const R = desert ? { ...ROAD, ...ROAD.desert } : ROAD;
   const C = R.cell;
+  const downFrom = top.down + (desert ? R.parts.straight : 0);
+  const downTo = foot.down - R.parts.straight;
   const half = Math.ceil((R.shift + R.drift + R.across[1]) / C);
   const w = 2 * half + 1;
-  const rows = Math.round((R.to - R.from) / C) + 1;
+  const rows = Math.round((downTo - downFrom) / C) + 1;
   const x0 = Math.round((index * R.apart) / C - half) * C;
   const wander = makeNoise(seed + 462);
-  const bands = Array.from({ length: rows }, (_, j) => band(index, R.from + j * C, seed, wander));
+  const bands = Array.from({ length: rows }, (_, j) => band(index, downFrom + j * C, seed, wander, R.across));
   /** The ground's height at a grid point, worked out when first asked. */
   const h = new Float64Array(w * rows).fill(NaN);
   const height = (o: number) => {
-    if (Number.isNaN(h[o])) h[o] = ground(x0 + (o % w) * C, -(R.from + Math.floor(o / w) * C));
+    if (Number.isNaN(h[o])) h[o] = ground(x0 + (o % w) * C, -(downFrom + Math.floor(o / w) * C));
     return h[o];
   };
   /** The ground's height between grid points (cells). */
@@ -240,10 +314,12 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
   const best = new Float64Array(w * rows * K).fill(Infinity);
   const from = new Int32Array(w * rows * K).fill(-1);
   const queue = new Queue();
-  // From the middle of its band, any way downhill.
-  const start = Math.round((bands[0].middle - x0) / C);
+  // From the top any way downhill, from another part straight down, as it came.
+  const start = Math.round((top.x - x0) / C);
+  const straight = WAYS.findIndex((way) => way.i === 0 && way.j === 1);
+  const goal = ((rows - 1) * w + Math.round((foot.x - x0) / C)) * K + straight;
   for (let k = 0; k < K; k++) {
-    if (WAYS[k].j <= 0) continue;
+    if (desert ? k !== straight : WAYS[k].j <= 0) continue;
     best[start * K + k] = 0;
     queue.push(0, start * K + k);
   }
@@ -255,7 +331,7 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
       if (so > best[state]) continue;
       const k = state % K;
       const n = (state - k) / K;
-      if (n >= (rows - 1) * w) return state;
+      if (state === goal) return state;
       for (let q = 0; q < K; q++) {
         const bend = bends[k * K + q];
         if (bend === Infinity) continue;
@@ -267,6 +343,7 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
           queue.push(total, to);
         }
       }
+      if (desert) continue;
       // Straight on over a hollow.
       const way = WAYS[k];
       for (let times = 2; way.length * times * C <= B.length[1]; times++) {
@@ -295,21 +372,33 @@ function* findRoute(index: number, seed: number, ground: (x: number, z: number) 
         // Longer than any way goes in one: a bridge from here (the route is read backwards).
         if (before && Math.hypot(before[0] - i, before[1] - j) > 0 && commonFactor(before[0] - i, before[1] - j) > 1) bridges.push(corners.length);
         before = [i, j];
-        corners.push([x0 + i * C, -(R.from + j * C)]);
+        corners.push([x0 + i * C, -(downFrom + j * C)]);
       }
       return { corners: corners.reverse(), bridges: bridges.map((c) => corners.length - 1 - c) };
     }
     yield;
   }
-  throw new Error(`No way down for road ${index}`);
+  throw new Error(`No way down for road ${index}, part ${part}`);
 }
 
-/** Turns a route's corners into the road's line: evenly spaced points, bends and heights rounded off (see ROAD.round, ROAD.level). */
-function* layLine({ corners: route, bridges }: Route, index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
+/**
+ * Turns a route's corners into the road's line: evenly spaced points, bends and heights rounded off
+ * (see ROAD.round, ROAD.level). It's laid on past the joints with other parts, far enough that both
+ * parts round it off alike there, and then cut down to ROAD.parts.past.
+ */
+function* layLine({ corners: between, bridges: over }: Route, index: number, part: number, top: Joint, foot: Joint, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
   const R = ROAD;
-  const x = blur(resample(route.map((p) => p[0]), route, R.spacing), R.round / R.spacing);
+  const before = part > 0 ? 1 : 0;
+  const lead = R.parts.past + LEAD_MORE;
+  const route: [number, number][] = [...between, [foot.x, -(foot.down + lead)]];
+  if (before) route.unshift([top.x, -(top.down - lead)]);
+  const bridges = over.map((c) => c + before);
+  const rough = resample(route.map((p) => p[1]), route, R.spacing);
+  /** How far (in points) the bends are rounded, by how far down each point lies. */
+  const round = rough.map((v) => mix(R.round, R.desert.round, desertRoad(-v)) / R.spacing);
+  const x = blur(resample(route.map((p) => p[0]), route, R.spacing), round);
   yield;
-  const z = blur(resample(route.map((p) => p[1]), route, R.spacing), R.round / R.spacing);
+  const z = blur(rough, round);
   yield;
   // Rounding shortens the bends: space the points evenly again.
   const smooth = Array.from(x, (v, i): [number, number] => [v, z[i]]);
@@ -328,7 +417,7 @@ function* layLine({ corners: route, bridges }: Route, index: number, seed: numbe
   const spans = bridges.map((c) => ({ from: point(c), to: point(c + 1) })).sort((a, b) => a.from - b.from);
   // Over a hollow it goes straight from side to side.
   for (const { from, to } of spans) for (let i = from + 1; i < to; i++) heights[i] = heights[from] + ((heights[to] - heights[from]) * (i - from)) / (to - from);
-  const y = blur(heights, R.level / R.spacing);
+  const y = blur(heights, lz.map((v) => mix(R.level, R.desert.level, desertRoad(-v)) / R.spacing));
   yield;
   const dx = new Float64Array(count);
   const dz = new Float64Array(count);
@@ -339,11 +428,20 @@ function* layLine({ corners: route, bridges }: Route, index: number, seed: numbe
     dx[i] = (lx[b] - lx[a]) / length;
     dz[i] = (lz[b] - lz[a]) / length;
   }
-  const line: RoadLine = { count, x: lx, z: lz, y, dx, dz, over: new Float64Array(count), bridges: [] };
+  // Cut the extra off.
+  const extra = Math.round(LEAD_MORE / R.spacing);
+  const past = Math.round(R.parts.past / R.spacing);
+  const cut = (values: Float64Array) => values.slice(before * extra, count - extra);
+  const left = count - (1 + before) * extra;
+  const line: RoadLine = { count: left, x: cut(lx), z: cut(lz), y: cut(y), dx: cut(dx), dz: cut(dz), over: new Float64Array(left), bridges: [], from: before * past, to: left - 1 - past };
+  if (part > 0) return line;
   addRises(line, spans, index, seed);
   for (const span of spans) addBridge(line, span, ground);
   return line;
 }
+
+/** How much further (m) than ROAD.parts.past a line is laid before it's cut: the rounding's reach (see blur). */
+const LEAD_MORE = 80;
 
 /** Puts the bridge up over a span of the line, where the road is well over the ground (see ROAD.bridge). */
 function addBridge(line: RoadLine, span: Bridge, ground: (x: number, z: number) => number): void {
@@ -373,7 +471,9 @@ function addRises(line: RoadLine, spans: readonly Bridge[], index: number, seed:
     for (let j = i - near; j < i + near; j++) if (y[j + 1] > y[j] || y[j] - y[j + 1] > R.falls * step) return false;
     return true;
   };
-  for (let s = 0; (s + 1) * span < line.count; s++) {
+  // Not by the joint with the next part, which doesn't have them.
+  const last = line.to - Math.round(ROAD.parts.straight / step);
+  for (let s = 0; (s + 1) * span < last; s++) {
     const draw = (n: number) => hash2(index * 4001 + s, n, seed + 463);
     if (draw(0) >= R.chance) continue;
     const long = R.long[0] + (R.long[1] - R.long[0]) * draw(1);
@@ -382,7 +482,7 @@ function addRises(line: RoadLine, spans: readonly Bridge[], index: number, seed:
     let middle = -1;
     let fall = 0;
     let least = Infinity;
-    for (let i = Math.max(s * span, reach); i < Math.min((s + 1) * span, line.count - reach); i++) {
+    for (let i = Math.max(s * span, reach); i < Math.min((s + 1) * span, last - reach); i++) {
       const down = (y[i - near] - y[i + near]) / (2 * near * step);
       const bend = Math.acos(Math.min(1, dx[i - near] * dx[i + near] + dz[i - near] * dz[i + near]));
       const score = down / R.falls + bend / R.bend;
@@ -409,25 +509,27 @@ function alongTo(path: readonly (readonly [number, number])[]): number[] {
   return at;
 }
 
-/** `values` at the corners of `path`, read off every `spacing` m along it. */
+/** `values` at the corners of `path`, read off about every `spacing` m along it, from its one end to the other. */
 function resample(values: readonly number[], path: readonly (readonly [number, number])[], spacing: number): Float64Array {
   const at = alongTo(path);
-  const count = Math.floor(at[at.length - 1] / spacing) + 1;
+  const count = Math.round(at[at.length - 1] / spacing) + 1;
+  const step = at[at.length - 1] / (count - 1);
   const out = new Float64Array(count);
   for (let k = 0, i = 1; k < count; k++) {
-    while (i < path.length - 1 && at[i] < k * spacing) i++;
-    const t = (k * spacing - at[i - 1]) / (at[i] - at[i - 1]);
+    while (i < path.length - 1 && at[i] < k * step) i++;
+    const t = (k * step - at[i - 1]) / (at[i] - at[i - 1]);
     out[k] = values[i - 1] + (values[i] - values[i - 1]) * t;
   }
   return out;
 }
 
-/** `values` blurred along (Gaussian, `sigma` in points), its ends kept in place: past them it goes on mirrored through them. */
-function blur(values: Float64Array, sigma: number): Float64Array {
-  const reach = Math.ceil(3 * sigma);
+/** `values` blurred along (Gaussian, each by its own `sigmas`, in points), its ends kept in place: past them it goes on mirrored through them. */
+function blur(values: Float64Array, sigmas: Float64Array): Float64Array {
   const last = values.length - 1;
   const read = (i: number) => (i < 0 ? 2 * values[0] - values[Math.min(last, -i)] : i > last ? 2 * values[last] - values[Math.max(0, 2 * last - i)] : values[i]);
   return values.map((_, i) => {
+    const sigma = sigmas[i];
+    const reach = Math.ceil(3 * sigma);
     let sum = 0;
     let weights = 0;
     for (let k = -reach; k <= reach; k++) {
@@ -489,7 +591,11 @@ class Queue {
   }
 }
 
-/** Finds road `index`'s way down the ground (without its small bumps) and lays its line. */
-export function* layRoad(index: number, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
-  return yield* layLine(yield* findRoute(index, seed, ground), index, seed, ground);
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** Finds the way down the ground (without its small bumps) for part `part` of road `index`, from joint `top` to joint `foot`, and lays its line. */
+export function* layRoad(index: number, part: number, top: Joint, foot: Joint, seed: number, ground: (x: number, z: number) => number): Steps<RoadLine> {
+  return yield* layLine(yield* findRoute(index, part, top, foot, seed, ground), index, part, top, foot, seed, ground);
 }

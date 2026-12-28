@@ -71,7 +71,7 @@ export class Terrain {
   readonly props: PropScatter;
   /** The marker poles at the cliff bands' gaps (see MarkerPoles). */
   readonly poles: MarkerPoles;
-  /** The roads' asphalt (see RoadStrips). */
+  /** The roads' asphalt and packed sand (see RoadStrips). */
   private readonly road: RoadStrips;
   /** Boulders, shrubs and grass on the chunks (and the bedded boulders' colliders). */
   readonly details: DetailScatter;
@@ -336,11 +336,12 @@ export class Terrain {
     this.stale.delete(k);
   }
 
-  /** The drawn ground's height at (x, z), imprints included (see meshHeight), or a bridge's deck over it, for things laid on it. */
+  /** The drawn ground's height at (x, z), imprints and a road's surface included (see meshHeight), or a bridge's deck over it, for things laid on it. */
   surfaceHeight(x: number, z: number): number {
     const deck = this.field.roads.deck(x, z);
-    if (!Number.isNaN(deck)) return deck;
-    let h = meshHeight(this.field, x, z);
+    const lift = this.road.lift(x, z);
+    if (!Number.isNaN(deck)) return deck + lift;
+    let h = meshHeight(this.field, x, z) + lift;
     for (const m of this.imprints.within(x, z, 0)) h += m.offset(x, z);
     return h;
   }
