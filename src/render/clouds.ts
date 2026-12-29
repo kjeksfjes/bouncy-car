@@ -28,10 +28,14 @@ interface Layer {
  * `cover` is how much of the sky they take ([heavy, thaw, grassland], 0..1), wandering by ± `patchy`
  * over `patches` m. While it still snows they close the sky, the sun with it (`closed`: over 1, as
  * they're thinner and thicker here and there). Where they are comes from two noises seen from above,
- * `groups` of them (repeating every so many m) and single ones (`size`, `apart` of the say), so
- * they're of all sizes, with open sky between; each is flat below and heaped higher the further in
- * from its side, all the way up from `heaped` in (as a share of the cover). Out of their sides and
- * tops bulge billows (every `billows` m) with finer ones on them (`fine`), eating into them by up to
+ * `groups` of them (repeating every so many m) and single ones (`size`, `apart` of the say, [fair,
+ * heavy]), so they're of all sizes, with open sky between, both without their finest detail (their
+ * `smooth`th level, [fair, heavy], each half as fine as the last), which would only eat small holes in them
+ * (nor have heavy weather's billows); each is flat below and heaped higher the further in
+ * from its side, all the way up from `heaped` in (as a share of the cover; [fair, heavy]: so heavy
+ * weather is thick right in from its edges, and no sun gets through but there). Out of their sides and
+ * tops bulge billows (every `billows` m) with finer ones on them (`fine`, `small` of
+ * the say; each of them of three sizes, `octaves`), eating into them by up to
  * `eaten` of the layer's height; in heavy weather their undersides hang down in lumps (by up to
  * `hang` of it). They're as thick as they get (`dense` per m) within 1 / `crisp` of the fair layer's
  * height. They blow at `wind` m/s (x, z), `heavyWind` × in heavy weather, and change shape as they
@@ -59,10 +63,13 @@ const CLOUDS = {
   patches: 17_000,
   groups: 11_000,
   size: 4300,
-  apart: 0.4,
-  heaped: 0.45,
-  billows: 1500,
-  fine: 520,
+  apart: [0.4, 0.2] as const,
+  smooth: [1, 2] as const,
+  heaped: [0.45, 0.15] as const,
+  billows: 1900,
+  fine: 650,
+  small: 0.3,
+  octaves: [0.7, 0.22, 0.08] as const,
   eaten: 0.42,
   hang: 0.3,
   dense: 0.014,
@@ -94,7 +101,42 @@ const LIGHT = {
   through: 0.45,
 };
 
+/**
+ * They're drawn as if painted, simpler than real ones, to go with the low-poly land. Settings in
+ * twos are for [fair, heavy] weather. A cloud's outline is where it covers `outline` of what's
+ * behind it, blurred by `edge` either way. Inside it are three tones, darkest first: `tones` is how
+ * much of the sun and of the sky's light each sends this way, `steps` the shares of sunlight where
+ * one goes over into the next (past 1 there's never so much: heavy weather has only two), blurred by
+ * `soft` either way. Fair-weather ones are lit from above: `under` of the light is left on their
+ * undersides. Heavy weather lies in banks one behind the other, each one tone, paler the further
+ * off: they go over into the next at the distances `banks` (m), where the lumps hanging down make
+ * their edges.
+ *
+ * The shapes are evened out over `round` texels of the map (near the horizon more: the wide ones
+ * too, up to `high` rad), so they have no crumbs along their edges; each of `round` a half and a
+ * whole number, which cancels the march's uneven starts, differing from one texel to the next. Feel
+ * values.
+ */
+const PAINT = {
+  outline: 0.5,
+  edge: [0.22, 0] as const,
+  tones: {
+    fair: [[0.3, 0.84], [0.6, 0.92], [0.92, 1]] as const,
+    heavy: [[0.2, 0.8], [0.52, 0.86], [0.92, 1]] as const,
+  },
+  steps: { fair: [0.22, 0.5] as const, heavy: [0.68, 1.1] as const },
+  soft: [0.26, 0.06] as const,
+  under: 0.4,
+  banks: [1300, 2100, 3300, 5200, 8000] as const,
+  round: [1.5, 3.5] as const,
+  high: 0.4,
+};
+
 const f = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+const vec = (v: readonly number[]) => `vec${v.length}(${v.map(f)})`;
+/** GLSL: a setting of [fair, heavy] weather, and one of PAINT's tones, by how heavy it is in the sky's shader. */
+const byWeather = (v: readonly [number, number]) => `mix(${f(v[0])}, ${f(v[1])}, cloudHeavy)`;
+const tone = (i: 0 | 1 | 2) => `mix(${vec(PAINT.tones.fair[i])}, ${vec(PAINT.tones.heavy[i])}, cloudHeavy)`;
 
 /** Shared uniforms the sky shader draws the clouds from (see CLOUD_SKY_GLSL): this module sets them. */
 export const cloudSky = {
@@ -109,6 +151,8 @@ export const cloudSky = {
   cloudUnder: { value: 0 },
   cloudMovedFrom: { value: new THREE.Vector3() },
   cloudMovedTo: { value: new THREE.Vector3() },
+  /** How heavy the weather is (0..1). */
+  cloudHeavy: { value: 0 },
   cloudSun: { value: new THREE.Color() },
   cloudAmbient: { value: new THREE.Color() },
 };
@@ -132,7 +176,7 @@ const BENT_GLSL = /* glsl */ `
 
 /**
  * GLSL for the sky: `vec3 cloudsAt( vec3 d )`, the clouds looking along `d` (world, unit): the
- * sunlight and the sky's light they send this way (0..1), and how much of the sky they cover; and
+ * sunlight and the sky's light they send this way (0..1), and how much they cover the sky (see PAINT); and
  * `vec3 withClouds( vec3 sky, vec3 d, vec3 sunDir )`, the sky's colour there with them over it.
  */
 export const CLOUD_SKY_GLSL = /* glsl */ `
@@ -142,20 +186,28 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
   uniform float cloudShown;
   uniform float cloudOver;
   uniform float cloudUnder;
+  uniform float cloudHeavy;
   uniform vec3 cloudMovedFrom;
   uniform vec3 cloudMovedTo;
   ${BENT_GLSL}
   uniform vec3 cloudSun;
   uniform vec3 cloudAmbient;
-  // A map looking along p (any length). Four spots half a texel round it: that evens out the
-  // specks the march starts off with, which go up and down every other texel across.
+  vec4 cloudRound(sampler2D map, vec2 uv, vec2 o) {
+    return 0.25 * (textureLod(map, uv + o, 0.0) + textureLod(map, uv - o, 0.0)
+      + textureLod(map, uv + vec2(o.x, -o.y), 0.0) + textureLod(map, uv + vec2(-o.x, o.y), 0.0));
+  }
+  // A map looking along p (any length), evened out (see PAINT).
   // Level 0: across the seam behind, where u jumps, the slopes would ask for a small one.
-  vec3 cloudMap(sampler2D map, vec3 p) {
+  vec4 cloudMap(sampler2D map, vec3 p) {
     float up = max(asin(clamp(normalize(p).y, -1.0, 1.0)), ${f(LOW)});
     vec2 uv = vec2(atan(p.x, -p.z) / 6.2831853 + 0.5, log((up + ${f(BEND)}) / ${f(LOW + BEND)}) / ${f(SPAN)});
-    vec2 o = 0.5 / vec2(${f(CLOUDS.map[0])}, ${f(CLOUDS.map[1])});
-    return 0.25 * (textureLod(map, uv + o, 0.0).rgb + textureLod(map, uv - o, 0.0).rgb
-      + textureLod(map, uv + vec2(o.x, -o.y), 0.0).rgb + textureLod(map, uv + vec2(-o.x, o.y), 0.0).rgb);
+    vec2 texel = 1.0 / vec2(${f(CLOUDS.map[0])}, ${f(CLOUDS.map[1])});
+    return mix(cloudRound(map, uv, texel * ${f(PAINT.round[1])}), cloudRound(map, uv, texel * ${f(PAINT.round[0])}), 0.4 + 0.6 * smoothstep(0.0, ${f(PAINT.high)}, up));
+  }
+  // 0 below the line, 1 above it, a pixel wide.
+  float cut(float v, float line) {
+    float w = clamp(fwidth(v), 0.004, 0.2);
+    return smoothstep(line - w, line + w, v);
   }
   vec3 cloudsAt(vec3 d) {
     float up = asin(clamp(d.y, -1.0, 1.0));
@@ -163,10 +215,27 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
     // About how far off the clouds are there: seen from where each map was begun, they lie in a slightly other direction.
     float off = cloudUnder > 0.0 ? crossing(-cloudUnder, d.y, 0.0, 1.0, bent(d)) : ${f(CLOUDS.far)};
     off = max(off, 600.0);
-    vec3 c = mix(cloudMap(cloudMapFrom, d * off + cloudMovedFrom), cloudMap(cloudMapTo, d * off + cloudMovedTo), cloudFade);
+    vec4 c = mix(cloudMap(cloudMapFrom, d * off + cloudMovedFrom), cloudMap(cloudMapTo, d * off + cloudMovedTo), cloudFade);
     // Before the mountainside: how far over it the view's line still is where the land ends (rise over run).
     float clear = smoothstep(0.02, 0.14, d.y - ${f(CLOUDS.slope)} * d.z + cloudOver / ${f(CLOUDS.edge)});
-    return c * cloudShown * clear * smoothstep(${f(LOW)}, ${f(LOW + 0.08)}, up);
+    float haze = clamp(c.b / max(c.a, 0.02), 0.001, 1.0);
+    // Heavy weather in banks: how far off it is, by the haze, in steps, each as hazy as its middle.
+    float reach = mix(${f(CLOUDS.haze)}, ${f(CLOUDS.heavyHaze)}, cloudHeavy);
+    float away = reach * sqrt(-log(haze));
+    float bank = ${f(PAINT.banks[0])} * 0.6;
+    ${PAINT.banks.map((to, i) => `bank = mix(bank, ${f(i + 1 < PAINT.banks.length ? (to + PAINT.banks[i + 1]) / 2 : to * 1.3)}, cut(away / 1000.0, ${f(to / 1000)}));`).join('\n    ')}
+    haze = mix(haze, exp(-pow(bank / reach, 2.0)), cloudHeavy);
+    float edge = max(${byWeather(PAINT.edge)}, clamp(fwidth(c.a), 0.004, 0.2));
+    float shows = smoothstep(${f(PAINT.outline)} - edge, ${f(PAINT.outline)} + edge, c.a) * haze;
+    // Lit from above in fair weather: how high up in the cloud it is, by the sky's light.
+    float high = smoothstep(0.52, 0.85, c.g / max(c.b, 0.02));
+    float sunlit = c.r / max(c.b, 0.02) * mix(mix(${f(PAINT.under)}, 1.0, high), 1.0, cloudHeavy);
+    float w = max(${byWeather(PAINT.soft)}, clamp(fwidth(sunlit), 0.004, 0.2));
+    vec2 steps = mix(${vec(PAINT.steps.fair)}, ${vec(PAINT.steps.heavy)}, cloudHeavy);
+    vec2 tone = ${tone(0)};
+    tone = mix(tone, ${tone(1)}, smoothstep(steps.x - w, steps.x + w, sunlit));
+    tone = mix(tone, ${tone(2)}, smoothstep(steps.y - w, steps.y + w, sunlit));
+    return vec3(tone, 1.0) * shows * cloudShown * clear * smoothstep(${f(LOW)}, ${f(LOW + 0.08)}, up);
   }
   vec3 withClouds(vec3 sky, vec3 d, vec3 toSun) {
     vec3 c = cloudsAt(d);
@@ -230,7 +299,7 @@ const NOISE = /* glsl */ `
     gl_FragColor = vec4(clamp(w.x + soft * (1.0 - w.x), 0.0, 1.0), clamp(w, 0.0, 1.0));
   }`;
 
-/** What's seen of the clouds in every direction of the map: r the sunlight, g the sky's light, b how much they cover. */
+/** What's seen of the clouds in every direction of the map: r the sunlight, g the sky's light, b how much they cover through the haze, a without it. */
 const MARCH = /* glsl */ `
   precision highp sampler3D;
   varying vec2 vUv;
@@ -262,12 +331,12 @@ const MARCH = /* glsl */ `
     if (much <= 0.0) return 0.0;
     // Where they are, seen from above: the same all the way up.
     float place = mix(
-      textureLod(noise, vec3(turned(xz, 1.13) / ${f(CLOUDS.groups)}, 0.17 + clock * ${f(CLOUDS.churn / CLOUDS.groups)}).xzy, 0.0).r,
-      textureLod(noise, vec3(turned(xz, 2.47) / ${f(CLOUDS.size)}, 0.63 + clock * ${f(CLOUDS.churn / CLOUDS.size)}).xzy, 0.0).r, ${f(CLOUDS.apart)});
+      textureLod(noise, vec3(turned(xz, 1.13) / ${f(CLOUDS.groups)}, 0.17 + clock * ${f(CLOUDS.churn / CLOUDS.groups)}).xzy, mix(${f(CLOUDS.smooth[0])}, ${f(CLOUDS.smooth[1])}, heavy)).r,
+      textureLod(noise, vec3(turned(xz, 2.47) / ${f(CLOUDS.size)}, 0.63 + clock * ${f(CLOUDS.churn / CLOUDS.size)}).xzy, mix(${f(CLOUDS.smooth[0])}, ${f(CLOUDS.smooth[1])}, heavy)).r, mix(${f(CLOUDS.apart[0])}, ${f(CLOUDS.apart[1])}, heavy));
     // Spread out evenly over 0 .. 1 (measured: nineteen twentieths of it lie between these), so the cover is about the share of the sky.
-    place = remap(place, 0.62, 0.89);
+    place = remap(place, 0.66, 0.85);
     // How far inside a cloud: 0 at its side .. 1. The further in, the higher it's heaped.
-    float inside = remap(place, 1.0 - much, 1.0 - much + ${f(CLOUDS.heaped)});
+    float inside = remap(place, 1.0 - much, 1.0 - much + mix(${f(CLOUDS.heaped[0])}, ${f(CLOUDS.heaped[1])}, heavy));
     if (inside <= 0.0) return 0.0;
     // Steep sides in fair weather; in heavy, so much deeper, they'd stand like walls: sloping ones the billows can break up.
     float d = pow(inside, mix(0.5, 0.9, heavy)) - h;
@@ -279,17 +348,17 @@ const MARCH = /* glsl */ `
     if (!fine) return min(1.0, max(0.0, d - 0.5 * ${f(CLOUDS.eaten)}) * crisp) * base;
     // Billows bulging out of its sides and top, big ones with finer ones on them; drawn out along the wind as they go.
     vec3 q = vec3(xz.x * mix(1.0, 0.4, wisps), p.y - clock * ${f(CLOUDS.churn)}, xz.y);
-    float bulge = dot(textureLod(noise, q / ${f(CLOUDS.billows)}, 0.0).gba, vec3(0.625, 0.25, 0.125));
+    float bulge = dot(textureLod(noise, q / ${f(CLOUDS.billows)}, ${f(CLOUDS.smooth[1])} * heavy).gba, ${vec(CLOUDS.octaves)});
     vec3 q2 = vec3(turned(q.xz, 0.9), q.y - clock * ${f(CLOUDS.churn * CLOUDS.boil)}).xzy;
-    float small = dot(textureLod(noise, q2 / ${f(CLOUDS.fine)}, 0.0).gba, vec3(0.625, 0.25, 0.125));
-    float edge = remap(1.0 - mix(bulge, small, 0.35), 0.13, 0.5);
+    float small = dot(textureLod(noise, q2 / ${f(CLOUDS.fine)}, ${f(CLOUDS.smooth[1])} * heavy).gba, ${vec(CLOUDS.octaves)});
+    float edge = remap(1.0 - mix(bulge, small, ${f(CLOUDS.small)}), 0.13, 0.5);
     // In heavy weather it hangs down in lumps.
     base *= smoothstep(0.0, 0.08, h - ${f(CLOUDS.hang)} * edge * heavy);
     return min(1.0, max(0.0, d - edge * mix(${f(CLOUDS.eaten)}, 0.8, wisps)) * crisp) * base;
   }
 
-  // The clouds along d: the sunlight and the sky's light they send this way, and how much they cover.
-  vec3 march(vec3 d) {
+  // The clouds along d: the sunlight and the sky's light they send this way, and how much they cover, through the haze and without it.
+  vec4 march(vec3 d) {
     vec2 l = layer;
     vec3 seen = vec3(0.0);
     float left = 1.0;
@@ -303,14 +372,16 @@ const MARCH = /* glsl */ `
     } else {
       if (eye.y > l.y) {
         s0 = crossing(eye.y, d.y, l.y, -1.0, k);
-        if (s0 < 0.0) return seen;
+        if (s0 < 0.0) return vec4(0.0);
       }
       s1 = under > 0.0 ? under : crossing(eye.y, d.y, l.y, 1.0, k);
     }
     s1 = min(s1, ${f(CLOUDS.far)});
-    if (s1 <= s0) return seen;
-    // Ever longer steps, as what's far is seen smaller; started off unevenly, so they don't show as bands.
-    float speck = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    if (s1 <= s0) return vec4(0.0);
+    // Ever longer steps, as what's far is seen smaller; started off at one of four places in turn, which even out as the map is
+    // looked up (see PAINT.round), so they don't show as bands.
+    vec2 odd = mod(floor(gl_FragCoord.xy), 2.0);
+    float speck = 0.125 + 0.5 * abs(odd.x - odd.y) + 0.25 * odd.y;
     float step = max((s1 - s0) / ${f(CLOUDS.steps)}, 18.0);
     float grow = 1.0;
     if (s1 - s0 > 3000.0) {
@@ -347,14 +418,14 @@ const MARCH = /* glsl */ `
       s += step;
       step *= grow;
     }
-    return seen;
+    return vec4(seen, 1.0 - left);
   }
 
   void main() {
     float up = ${f(LOW + BEND)} * exp(vUv.y * ${f(SPAN)}) - ${f(BEND)};
     float turn = (vUv.x - 0.5) * 6.2831853;
     vec3 d = vec3(sin(turn) * cos(up), sin(up), -cos(turn) * cos(up));
-    gl_FragColor = vec4(march(d), 1.0);
+    gl_FragColor = march(d);
   }`;
 
 /** What's seen of the clouds from below lies about this far up in the layer (m). */
@@ -393,7 +464,10 @@ export class Clouds {
     this.noise = new THREE.WebGL3DRenderTarget(n, n, n, { depthBuffer: false });
     const t = this.noise.texture;
     t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    // Its smaller levels are the same noise without the fine detail (see CLOUDS.smooth).
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
     this.maps = [0, 1, 2].map(() => new THREE.WebGLRenderTarget(CLOUDS.map[0], CLOUDS.map[1], { depthBuffer: false, wrapS: THREE.RepeatWrapping, scissorTest: true } as THREE.RenderTargetOptions));
     const plain = { vertexShader: FULLSCREEN, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending };
     const making = new THREE.ShaderMaterial({ ...plain, fragmentShader: NOISE, uniforms: { slice: { value: 0 }, seed: { value: seed % 1000 } } });
@@ -463,6 +537,7 @@ export class Clouds {
     }
     cloudSky.cloudOver.value = Math.max(0, eye.y - this.level - C.slope * (eye.z - car.z));
     this.at.set(eye.x - this.drift.x, eye.y - this.level, eye.z - this.drift.y);
+    cloudSky.cloudHeavy.value = this.heavy;
     cloudSky.cloudSun.value.copy(LIGHT.sun).lerp(LIGHT.heavySun, this.heavy);
     cloudSky.cloudAmbient.value.copy(LIGHT.sky).lerp(LIGHT.heavySky, this.heavy);
     if (fresh) {
@@ -474,16 +549,17 @@ export class Clouds {
       this.whole = 2;
     }
     this.draw(car, eye);
-    cloudSky.cloudUnder.value = lerp(C.fair.base, C.heavy.base, this.heavy) + BASE_SEEN - this.at.y;
-    cloudSky.cloudMovedFrom.value.subVectors(this.at, this.from[0]);
-    cloudSky.cloudMovedTo.value.subVectors(this.at, this.from[1]);
-    cloudSky.cloudFade.value = this.strip / C.strips;
-    // Coming out as the car drives on, they start out hardly there: the second or so till the maps are drawn doesn't show.
-    cloudSky.cloudShown.value = this.whole < 2 ? 0 : shown;
     if (this.strip === C.strips) {
       this.next();
       this.whole = Math.min(2, this.whole + 1);
     }
+    // Coming out as the car drives on, they start out hardly there: the second or so till the maps are drawn doesn't show.
+    cloudSky.cloudShown.value = this.whole < 2 ? 0 : shown;
+    cloudSky.cloudFade.value = this.strip / C.strips;
+    // After the maps have moved on: each goes by where the camera was as that very one was begun.
+    cloudSky.cloudUnder.value = lerp(C.fair.base, C.heavy.base, this.heavy) + BASE_SEEN - this.at.y;
+    cloudSky.cloudMovedFrom.value.subVectors(this.at, this.from[0]);
+    cloudSky.cloudMovedTo.value.subVectors(this.at, this.from[1]);
   }
 
   /** The map just drawn is the latest whole one, to fade into from the one before. */
