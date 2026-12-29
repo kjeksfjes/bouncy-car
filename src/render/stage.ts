@@ -223,6 +223,7 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
       curve: { value: COOL_CURVE },
       tilt: live ? fogSky.tilt : { value: 0 },
       overcast: { value: 0 },
+      sunBehind: { value: 0 },
       stormCentre: stormFront.centre,
       stormRadius: stormFront.radius,
       stormAmount: live ? stormFront.strength : { value: 0 },
@@ -246,6 +247,7 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
       uniform float curve;
       uniform float tilt;
       uniform float overcast;
+      uniform float sunBehind;
       uniform vec2 stormCentre;
       uniform float stormRadius;
       uniform float stormAmount;
@@ -260,8 +262,8 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
         // The sun's disc; through thin cloud a pale, soft-edged disc in a halo instead; behind thick cloud nothing.
         float clear = 1.0 - overcast;
         float hazy = overcast * clear * 4.0;
-        col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear;
-        col += sunColor * (smoothstep(0.99955, 0.9999, s) * ${OVERCAST.hazyDisc.toFixed(3)} + pow(s, 60.0) * 0.12) * hazy;
+        col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear * (1.0 - sunBehind);
+        col += sunColor * (1.0 - sunBehind) * (smoothstep(0.99955, 0.9999, s) * ${OVERCAST.hazyDisc.toFixed(3)} + pow(s, 60.0) * 0.12) * hazy;
         col = withClouds(col, d, sunDir);
         // A sandstorm darkening it toward the storm, the sun and its glow with it (see stormSky).
         float dark = stormSkyDark(d, stormCentre, stormRadius, stormAmount);
@@ -319,6 +321,8 @@ export class Stage {
   private look: DesertLook = DESERT_LOOKS.reference;
   /** How overcast it is (0 clear .. 1 thick cloud: see setOvercast). */
   private overcast = 0;
+  /** How far the sun is hidden behind clouds (0..1: see setSunBehind). */
+  private sunBehind = 0;
   /** The haze's build-up and reach in clear air (see fogThick), read once it's installed. */
   private readonly clearHaze: { scale: number; reach: number };
   private readonly raycaster = new THREE.Raycaster();
@@ -480,6 +484,23 @@ export class Stage {
   }
 
   /**
+   * How far the sun is hidden behind clouds, 0 (shining) .. 1 (see Clouds.sunBehind): its light,
+   * glow, flare and shadows, and the light all round, go as when it's overcast (see OVERCAST); the
+   * sky and the haze stay as they are.
+   */
+  setSunBehind(behind: number): void {
+    if (behind === this.sunBehind) return;
+    this.sunBehind = behind;
+    (this.sky.material as THREE.ShaderMaterial).uniforms.sunBehind.value = behind;
+    this.setStrengths();
+  }
+
+  /** How much of the sun cloud leaves, 0 .. 1: falling snow's (see setOvercast) or clouds' (see setSunBehind). */
+  private get sunClear(): number {
+    return 1 - Math.max(this.overcast, this.sunBehind);
+  }
+
+  /**
    * How thick a sandstorm's dust is, 0 (none) .. 1 (at its worst): see DUST. Takes effect in the
    * sky's colours at the next setWarmth.
    * @param tint how far its colour and gloom reach (the sky, the light), at least `dust`: more as its
@@ -509,13 +530,14 @@ export class Stage {
   private setStrengths(): void {
     const O = OVERCAST;
     const k = this.overcast;
-    const clear = 1 - k;
+    const clear = this.sunClear;
+    const hidden = 1 - clear;
     const d = this.dryness;
     const lerp = THREE.MathUtils.lerp;
-    this.sun.intensity = SUN_LIGHT * lerp(1, this.look.sunLight, d) * lerp(1, O.sunLight, k);
+    this.sun.intensity = SUN_LIGHT * lerp(1, this.look.sunLight, d) * lerp(1, O.sunLight, hidden);
     this.sun.color.set(PALETTE.sun).lerp(_warm.set(DESERT.sunWarm), this.look.sunWarmth * d);
-    this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, k);
-    this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, k);
+    this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, hidden);
+    this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, hidden);
     this.flareStrength = clear * clear * clear;
     // The glow round the sun, in the sky and in the haze.
     (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
@@ -645,7 +667,7 @@ export class Stage {
     const above = this.sunAbove(groundAt);
     const into = toward > 0 && above ? toward : 0;
     // Behind cloud there's no sun to glare.
-    const clear = (1 - this.overcast) * (1 - this.dustTint) * (1 - this.sunHidden);
+    const clear = this.sunClear * (1 - this.dustTint) * (1 - this.sunHidden);
     this.sunShining = above ? clear : 0;
     updateSnowGlitter(dt, this.camera.position, SUN_DIR, this.sunShining, this.renderer.domElement.height);
     const goal = EXPOSURE * (1 - G.depth * into * clear);

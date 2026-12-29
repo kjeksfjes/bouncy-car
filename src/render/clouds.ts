@@ -26,7 +26,7 @@ interface Layer {
  * by land that has itself melted into the sky (out at `edge` m: see Stage.viewDistance).
  *
  * `cover` is how much of the sky they take ([heavy, thaw, grassland], 0..1), wandering by ± `patchy`
- * over `patches` m. While it still snows they close the sky, the sun with it (`closed`: over 1, as
+ * over `patches` m. While it still snows they close the sky (`closed`: over 1, as
  * they're thinner and thicker here and there); toward the desert it goes down to `last`, where the
  * last of them is gone (measured). Where they are comes from two noises seen from above,
  * `groups` of them (repeating every so many m) and single ones (`size`, `apart` of the say, [fair,
@@ -42,8 +42,10 @@ interface Layer {
  * height. They blow at `wind` m/s (x, z), `heavyWind` × in heavy weather, and change shape as they
  * go, through the noise at `churn` m/s, the finer billows `boil` × faster. They fade into the haze
  * over about `haze` m, in heavy weather `heavyHaze` (or the dark ones far off seem to stand in front
- * of those overhead), and leave the sky clear for `sunHole` m round the line to the sun (none ..
- * whole), which shines as if there were none.
+ * of those overhead). For `sunHole` m round the line to the sun (wholly .. not at all) they go by the
+ * sun instead: closed while it's behind them, then thinning out to a hole it shines through, as if
+ * there were none. Its light goes from hidden to clear as that hole opens (`sunOut`, by how far it's
+ * still behind them: see sunBehind).
  *
  * What the camera sees of them is kept in a map of the whole sky round it, drawn anew a strip at a
  * time over `strips` frames, the last whole map fading into the next meanwhile: far off as they are,
@@ -84,6 +86,7 @@ const CLOUDS = {
   heavyHaze: 5000,
   far: 26_000,
   sunHole: [100, 1300] as const,
+  sunOut: [0.68, 0.06] as const,
   steps: 72,
   strips: 40,
   map: [4096, 1024] as const,
@@ -297,7 +300,7 @@ const MARCH = /* glsl */ `
   uniform float clock;
   uniform float cover;
   uniform float heavy;    // how heavy the weather is, 0 .. 1
-  uniform float closed;   // how far they close the sky, 0 .. 1
+  uniform float behind;   // how far the sun is behind them, 0 .. 1
   uniform vec2 layer;     // its base and top
   uniform vec3 sunDir;
   ${BENT_GLSL}
@@ -313,9 +316,9 @@ const MARCH = /* glsl */ `
     vec2 xz = p.xz - drift;
     float patches = textureLod(noise, vec3(turned(xz, 0.61) / ${f(CLOUDS.patches)}, 0.31 + clock * 0.0004).xzy, 0.0).r;
     float much = cover + ${f(CLOUDS.patchy)} * (patches - 0.77) * 4.0 * min(1.0, cover * 4.0);
-    // Clear round the line to the sun.
+    // Round the line to the sun: closed with it behind them, clear with it out.
     vec2 off = p.xz - eye.xz - sunDir.xz * (p.y - eye.y) / sunDir.y;
-    much *= mix(smoothstep(${f(CLOUDS.sunHole[0])}, ${f(CLOUDS.sunHole[1])}, length(off)), 1.0, closed);
+    much = mix(${f(CLOUDS.closed)} * behind, much, smoothstep(${f(CLOUDS.sunHole[0])}, ${f(CLOUDS.sunHole[1])}, length(off)));
     if (much <= 0.0) return 0.0;
     // Where they are, seen from above: the same all the way up.
     float place = mix(
@@ -450,10 +453,10 @@ export class Clouds {
   private clock = 0;
   /** Where the camera is among the clouds (from where they've blown, its height over the car's). */
   private readonly at = new THREE.Vector3();
-  /** The weather, eased: how much cover, how heavy, how closed; and the height the layer goes by. Null before the first look. */
+  /** The weather, eased: how much cover, how heavy, how far the sun is behind them; and the height the layer goes by. Null before the first look. */
   private cover = 0;
   private heavy = 0;
-  private closed = 0;
+  private behind = 1;
   private level: number | null = null;
   /** Whole maps drawn since there was last nothing to see, up to the two it takes to show them. */
   private whole = 0;
@@ -493,7 +496,7 @@ export class Clouds {
         clock: { value: 0 },
         cover: { value: 0 },
         heavy: { value: 0 },
-        closed: { value: 0 },
+        behind: { value: 1 },
         layer: { value: new THREE.Vector2() },
         sunDir: { value: SUN_DIR },
       },
@@ -517,16 +520,17 @@ export class Clouds {
     const smooth = THREE.MathUtils.smoothstep;
     const lerp = THREE.MathUtils.lerp;
     const at = this.biome.distance(car.z);
-    const { closed: S, heavy: H, thaw: T, gone: G } = BIOME_CLOUDS;
+    const { closed: S, sun: O, heavy: H, thaw: T, gone: G } = BIOME_CLOUDS;
     const closed = 1 - smooth(at, S[0], S[1]);
     const heavy = 1 - smooth(at, H[0], H[1]);
+    const behind = 1 - smooth(at, O[0], O[1]);
     const cover = lerp(lerp(lerp(C.cover[1], C.cover[2], smooth(at, T[0], T[1])), lerp(C.cover[0], C.closed, closed), heavy), C.last, smooth(at, G[0], G[1]));
     const fresh = this.level === null;
     const share = fresh ? 1 : 1 - Math.exp(-C.ease * dt);
     this.level = this.level === null ? car.y : lerp(this.level, car.y, share);
     this.cover += (cover - this.cover) * share;
     this.heavy += (heavy - this.heavy) * share;
-    this.closed += (closed - this.closed) * share;
+    this.behind += (behind - this.behind) * share;
     this.clock += dt;
     const blown = lerp(1, C.heavyWind, this.heavy) * dt;
     this.drift.x += C.wind[0] * blown;
@@ -565,6 +569,11 @@ export class Clouds {
     cloudSky.cloudMovedTo.value.subVectors(this.at, this.from[1]);
   }
 
+  /** How far the sun is hidden behind them, 0 (shining) .. 1: for its light (see Stage.setSunBehind). */
+  get sunBehind(): number {
+    return THREE.MathUtils.smoothstep(this.behind, CLOUDS.sunOut[1], CLOUDS.sunOut[0]);
+  }
+
   /** The map just drawn is the latest whole one, to fade into from the one before. */
   private next(): void {
     this.maps = [this.maps[1], this.maps[2], this.maps[0]];
@@ -586,7 +595,7 @@ export class Clouds {
       u.clock.value = this.clock;
       u.cover.value = this.cover;
       u.heavy.value = this.heavy;
-      u.closed.value = this.closed;
+      u.behind.value = this.behind;
       u.layer.value.set(THREE.MathUtils.lerp(C.fair.base, C.heavy.base, this.heavy), THREE.MathUtils.lerp(C.fair.top, C.heavy.top, this.heavy));
     }
     const target = this.maps[2];
