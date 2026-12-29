@@ -19,6 +19,7 @@ import { HeliCamera } from './render/heliCamera';
 import { MapCamera } from './render/mapCamera';
 import { Bridges } from './world/bridges';
 import { RoadMarks } from './render/roadMarks';
+import { Clouds } from './render/clouds';
 import { PhotoCamera } from './render/photoCamera';
 import { GroundSection } from './render/groundSection';
 import { PointerOrbit } from './render/pointerOrbit';
@@ -457,6 +458,8 @@ export class Game {
   private readonly grit: Snowfall;
   /** Dust devils over the desert in clear weather (see DustDevils). */
   private readonly devils: DustDevils;
+  /** The clouds between the snow and the desert (see Clouds). */
+  private readonly clouds: Clouds;
   private readonly stormWall: StormWall;
   private readonly wind = new THREE.Vector3();
   /** Game time for the wind's turning (s). */
@@ -547,6 +550,7 @@ export class Game {
     );
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
+    this.clouds = new Clouds(this.stage.renderer, this.field.biome, this.field.seed);
     this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
@@ -996,6 +1000,8 @@ export class Game {
       if (this.pauseStill(dt)) return;
       this.view.update(this.stage.camera, this.stage.viewDistance);
       this.stage.follow(this.car.position);
+      // The clouds stand still, seen from where the camera is.
+      this.clouds.update(0, this.car.position, this.stage.camera.position, this.snowAmount());
       // The camera moves round the frozen smoke: the snow in front of it changes.
       this.snowfall.smokeAt(this.nearestSmoke());
       // And round the cars: a car or dune comes between it and a headlamp (on real time, as the camera).
@@ -1122,6 +1128,7 @@ export class Game {
     this.treeSway.update(gt, this.allCars, this.stage.camera.position);
     this.snowClock += gt;
     this.sandstorm.update(gt, -this.car.position.z, this.drynessAt);
+    this.clouds.update(gt, pos, this.stage.camera.position, this.snowAmount());
     const wind = this.windNow();
     this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());
@@ -2068,6 +2075,7 @@ export class Game {
     this.car.resetUpright(this.field, { x: to.x, z: to.z, yaw: 0 });
     this.splits.setStart(start);
     this.lastSafe.copy(to);
+    this.clouds.settle();
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();
   }
 
@@ -2221,6 +2229,7 @@ export class Game {
     // The sky at once as it is there: a new start, not a drive into it.
     this.warmth = this.field.biome.warmth(at.z);
     this.dryness = this.field.biome.dryness(at.z);
+    this.clouds.settle();
     this.lensDirt.clear();
     this.splits.setStart(run.start);
     (this.cameraMode === 'orbit' ? this.orbit : this.heli).reset();

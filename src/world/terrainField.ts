@@ -14,14 +14,12 @@ import { LandmarkLayout } from './landmarks';
 import { Mountain } from './mountain';
 import { makeNoise, smoothstep } from './noise';
 import { Roads } from './road';
+import { MOUNTAIN_SLOPE } from './slope';
 
 /**
  * Shape of the mountain. These are hand-tuned feel values, not physical
  * constants: tweak them to change how the slope rides.
  */
-/** The mountain's plain downhill slope (rise over run, downhill along −Z): see SHAPE.slope. */
-export const MOUNTAIN_SLOPE = 0.32;
-
 const SHAPE = {
   /** Downhill gradient along −Z (rise over run). 0.32 ≈ 18°. */
   slope: MOUNTAIN_SLOPE,

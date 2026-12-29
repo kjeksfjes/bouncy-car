@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BILLOWS_GLSL } from './stormBillows';
+import { MOUNTAIN_SLOPE } from '../world/slope';
 import { STORM_SKY_GLSL, stormSkyUniforms } from './stormSky';
 
 /**
@@ -10,17 +11,42 @@ export const fogFade = { value: 0 };
 /** Direction toward the sun (world space) and its colour, for the haze's glow on the sun's side. */
 export const fogSun = { dir: { value: new THREE.Vector3(0, 1, 0) }, color: { value: new THREE.Color(1, 1, 1) } };
 /**
- * The sky's colours (top, below the horizon, and its curve; kept in step with the sky by Stage):
- * the fog's last stretch blends into the sky's own colour in each direction, so far hills melt into
- * the sky behind them, a little above or below the horizon line, instead of standing out as a
- * band of plain horizon colour.
- */
-/**
  * How thick the haze is (Stage sets it, thicker as it snows): the distance it builds over (m, see
  * HAZE.scale) and how far toward full it gets (see HAZE.reach).
  */
 export const fogThick = { scale: { value: 0 }, reach: { value: 0 } };
-export const fogSky = { top: { value: new THREE.Color(1, 1, 1) }, below: { value: new THREE.Color(1, 1, 1) }, curve: { value: 1 } };
+/**
+ * The sky's colours (linear: top, horizon, below it, and its curve; kept in step with the sky by
+ * Stage): the fog's last stretch blends into the sky's own colour in each direction (see SKY_GLSL),
+ * so far hills melt into the sky behind them instead of standing out as a band of plain horizon
+ * colour. `tilt`: how far the sky's horizon follows the mountain (0 level .. 1).
+ */
+export const fogSky = {
+  top: { value: new THREE.Color(1, 1, 1) },
+  horizon: { value: new THREE.Color(1, 1, 1) },
+  below: { value: new THREE.Color(1, 1, 1) },
+  curve: { value: 1 },
+  tilt: { value: 0 },
+};
+
+/**
+ * The sky's gradient. Its horizon lies along the mountainside (`tilt` 1), where the land ends: far
+ * under eye level looking downhill, so the sky goes on down to the land rather than leaving an empty
+ * band of haze over it. The horizon's colour eases out over the first `soft` (sine of the angle up
+ * from it: [level, tilted]). Feel values.
+ */
+const SKY = { soft: [0.06, 0.34] as const };
+/** GLSL: `vec3 skyGradient( vec3 d, … )`, the sky's colour (linear) looking along `d` (world, unit). Shared by the sky and the haze, so they match. */
+export const SKY_GLSL = /* glsl */ `
+  vec3 skyGradient( vec3 d, vec3 top, vec3 horizon, vec3 below, float curve, float tilt ) {
+    float slope = tilt * ${MOUNTAIN_SLOPE.toFixed(4)};
+    float h = ( d.y - slope * d.z ) / sqrt( 1.0 + slope * slope );
+    float up = max( h, 0.0 );
+    // A curve under 1 rises steeply right above the horizon, which reads as a hard line; the smoothstep eases it out.
+    vec3 col = mix( horizon, top, pow( up, curve ) * smoothstep( 0.0, mix( ${SKY.soft[0].toFixed(3)}, ${SKY.soft[1].toFixed(3)}, tilt ), up ) );
+    return mix( col, below, smoothstep( 0.0, -0.2, h ) );
+  }
+`;
 /**
  * A sandstorm's wall out there (StormWall sets it: see its WALL for the meaning of each): the haze
  * in front of it takes on the colour the wall shows behind each spot (where the view's line, seen
@@ -104,7 +130,7 @@ export function installFogFade(): void {
   replace(
     'fog_pars_fragment',
     'uniform vec3 fogColor;',
-    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL + STORM_SKY_GLSL,
+    'uniform vec3 fogColor;\n\tuniform float fogScale;\n\tuniform float fogReach;\n\tuniform float fogFade;\n\tuniform vec3 fogSunDir;\n\tuniform vec3 fogSunColor;\n\tuniform vec3 fogSkyTop;\n\tuniform vec3 fogSkyHorizon;\n\tuniform vec3 fogSkyBelow;\n\tuniform float fogSkyCurve;\n\tuniform float fogSkyTilt;\n\tuniform vec2 fogStormCentre;\n\tuniform float fogStormRadius;\n\tuniform float fogStormTop;\n\tuniform vec3 fogStormLow;\n\tuniform vec3 fogStormHigh;\n\tuniform vec2 fogStormEdgeOn;\n\tuniform vec2 fogStormHazeFar;\n\tuniform float fogStormHazeMax;\n\tuniform float fogStormAmount;\n\tuniform float fogStormTime;\n\tuniform float fogStormAlong;\n\tuniform vec2 fogStormTurn;\n\tvarying vec3 vFogPosition;\n' + BILLOWS_GLSL + STORM_SKY_GLSL + SKY_GLSL,
   );
   replace(
     'fog_fragment',
@@ -121,15 +147,17 @@ export function installFogFade(): void {
     'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
     /* glsl */ `vec3 fogWorldDir = normalize( vFogPosition * mat3( viewMatrix ) );
 	float fogSun = max( dot( fogWorldDir, fogSunDir ), 0.0 );
-	// Toward the fog's end, the sky's own colour in this direction (as Stage's sky shader mixes it).
-	float fogUp = max( fogWorldDir.y, 0.0 );
-	vec3 fogSkyColor = mix( fogColor, fogSkyTop, pow( fogUp, fogSkyCurve ) * smoothstep( 0.0, 0.06, fogUp ) );
-	fogSkyColor = mix( fogSkyColor, fogSkyBelow, smoothstep( 0.0, -0.2, fogWorldDir.y ) );
-	// Toward a sandstorm, darkened as the sky is (see stormSky: worked out in linear, as the sky's own
-	// colours are, the haze's being in output space).
-	float fogSkyDark = stormSkyDark( fogWorldDir, fogStormCentre, fogStormRadius, fogStormAmount );
-	if ( fogSkyDark > 0.0 ) fogSkyColor = sRGBTransferOETF( vec4( stormSkyTint( sRGBTransferEOTF( vec4( fogSkyColor, 1.0 ) ).rgb, fogSkyDark ), 1.0 ) ).rgb;
-	vec3 fogHaze = mix( fogColor, fogSkyColor, fogEdge ) + fogSunColor * pow( fogSun, ${SUN_GLOW.power.toFixed(1)} ) * ${SUN_GLOW.amount.toFixed(3)};
+	vec3 fogHaze = fogColor;
+	// Toward the fog's end, the sky's own colour in this direction (as Stage's sky shader mixes it),
+	// toward a sandstorm darkened as the sky is (see stormSky). Worked out in linear, as the sky's
+	// is; the haze is in output space.
+	if ( fogEdge > 0.0 ) {
+		vec3 fogSkyColor = skyGradient( fogWorldDir, fogSkyTop, fogSkyHorizon, fogSkyBelow, fogSkyCurve, fogSkyTilt );
+		float fogSkyDark = stormSkyDark( fogWorldDir, fogStormCentre, fogStormRadius, fogStormAmount );
+		if ( fogSkyDark > 0.0 ) fogSkyColor = stormSkyTint( fogSkyColor, fogSkyDark );
+		fogHaze = mix( fogHaze, sRGBTransferOETF( vec4( fogSkyColor, 1.0 ) ).rgb, fogEdge );
+	}
+	fogHaze += fogSunColor * pow( fogSun, ${SUN_GLOW.power.toFixed(1)} ) * ${SUN_GLOW.amount.toFixed(3)};
 	// In front of a sandstorm's wall, the colour it shows behind (see fogStorm; as StormWall's shader
 	// colours it). Where the view's line meets its circle from outside, seen from above (relative to
 	// the circle's middle: its radius is km, so squares would lose the metres). Not where there's no
@@ -171,7 +199,9 @@ export function installFogFade(): void {
     shader.uniforms.fogSunDir = fogSun.dir;
     shader.uniforms.fogSunColor = fogSun.color;
     shader.uniforms.fogSkyTop = fogSky.top;
+    shader.uniforms.fogSkyHorizon = fogSky.horizon;
     shader.uniforms.fogSkyBelow = fogSky.below;
+    shader.uniforms.fogSkyTilt = fogSky.tilt;
     shader.uniforms.fogSkyCurve = fogSky.curve;
     shader.uniforms.fogStormCentre = fogStorm.centre;
     shader.uniforms.fogStormRadius = fogStorm.radius;

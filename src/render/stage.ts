@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { frameTimes } from '../frameTimes';
 import type { LensDirt } from './lensDirt';
-import { fogFade, fogSky, fogSun, fogThick, installFogFade, SUN_GLOW } from './fogFade';
+import { CLOUD_SKY_GLSL, cloudSky } from './clouds';
+import { fogFade, fogSky, fogSun, fogThick, installFogFade, SKY_GLSL, SUN_GLOW } from './fogFade';
 import { groundDust } from './sandRipples';
 import { updateSnowGlitter } from './snowGlitter';
 import { smokeBody } from './smokeBody';
@@ -201,8 +202,9 @@ const _view = new THREE.Vector3();
 const FLARE_DISTANCE = 800;
 
 /**
- * The sky dome: its gradient and the sun, and (`live`) a sandstorm's darkening (see stormSky: not
- * on the sky the ambient light is baked from, whose light the dust dims already, see DUST).
+ * The sky dome: its gradient and the sun, and (`live`) its horizon following the mountain (see
+ * SKY_GLSL), the clouds (see Clouds) and a sandstorm's darkening (see stormSky). Not on the sky the
+ * ambient light is baked from: the dust dims its light already, see DUST.
  */
 function makeSky(radius: number, live: boolean): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
@@ -219,11 +221,14 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
       glowColor: { value: SUN_GLOW_COLOR.clone() },
       sunDir: { value: SUN_DIR },
       curve: { value: COOL_CURVE },
+      tilt: live ? fogSky.tilt : { value: 0 },
       overcast: { value: 0 },
       stormCentre: stormFront.centre,
       stormRadius: stormFront.radius,
       stormAmount: live ? stormFront.strength : { value: 0 },
       ...stormSkyUniforms(),
+      ...cloudSky,
+      ...(live ? {} : { cloudShown: { value: 0 } }),
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -239,25 +244,25 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
       uniform vec3 glowColor;
       uniform vec3 sunDir;
       uniform float curve;
+      uniform float tilt;
       uniform float overcast;
       uniform vec2 stormCentre;
       uniform float stormRadius;
       uniform float stormAmount;
       ${STORM_SKY_GLSL}
+      ${SKY_GLSL}
+      ${CLOUD_SKY_GLSL}
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
-        // A curve under 1 rises steeply right above the horizon, which reads as a hard line;
-        // the smoothstep eases it out of the horizon colour over the first ≈3.5°.
-        float h = max(d.y, 0.0);
-        vec3 col = mix(horizon, top, pow(h, curve) * smoothstep(0.0, 0.06, h));
-        col = mix(col, below, smoothstep(0.0, -0.2, d.y));
+        vec3 col = skyGradient(d, top, horizon, below, curve, tilt);
         float s = max(dot(d, sunDir), 0.0);
         // The sun's disc; through thin cloud a pale, soft-edged disc in a halo instead; behind thick cloud nothing.
         float clear = 1.0 - overcast;
         float hazy = overcast * clear * 4.0;
         col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear;
         col += sunColor * (smoothstep(0.99955, 0.9999, s) * ${OVERCAST.hazyDisc.toFixed(3)} + pow(s, 60.0) * 0.12) * hazy;
+        col = withClouds(col, d, sunDir);
         // A sandstorm darkening it toward the storm, the sun and its glow with it (see stormSky).
         float dark = stormSkyDark(d, stormCentre, stormRadius, stormAmount);
         col = stormSkyTint(col, dark);
@@ -340,8 +345,9 @@ export class Stage {
     this.scene.fog = new THREE.Fog(PALETTE.horizon, HAZE_NEAR, this.viewDistance);
     fogSun.dir.value.copy(SUN_DIR);
     fogSun.color.value.copy(SUN_GLOW_COLOR);
-    _warm.set(PALETTE.skyTop).getRGB(fogSky.top.value, THREE.SRGBColorSpace);
-    _warm.set(PALETTE.belowHorizon).getRGB(fogSky.below.value, THREE.SRGBColorSpace);
+    fogSky.top.value.set(PALETTE.skyTop);
+    fogSky.horizon.value.set(PALETTE.horizon);
+    fogSky.below.value.set(PALETTE.belowHorizon);
     fogSky.curve.value = COOL_CURVE;
     this.sky = makeSky(900, true);
     this.scene.add(this.sky);
@@ -429,10 +435,12 @@ export class Stage {
     const sky = (this.sky.material as THREE.ShaderMaterial).uniforms;
     // Distant dunes fade toward a pink-lavender in the desert (the sky's own horizon stays as it is).
     fog.color.copy(sky.horizon.value).lerp(_warm.set(DESERT.hazeTint), this.look.hazePink * this.dryness * (1 - this.overcast) * (1 - this.dustTint));
-    // In output colour space, as three hands the fog its own colour (the haze mixes after it).
-    sky.top.value.getRGB(fogSky.top.value, THREE.SRGBColorSpace);
-    sky.below.value.getRGB(fogSky.below.value, THREE.SRGBColorSpace);
+    fogSky.top.value.copy(sky.top.value);
+    fogSky.horizon.value.copy(sky.horizon.value);
+    fogSky.below.value.copy(sky.below.value);
     fogSky.curve.value = sky.curve.value;
+    // Level as a sandstorm comes in: its wall stands up out of the pale haze at eye level.
+    fogSky.tilt.value = 1 - Math.max(stormFront.strength.value, this.dustTint);
     fogFade.value = t * THREE.MathUtils.lerp(1, DESERT.drain, this.dryness);
     const k = this.overcast;
     const settled = (now: number, baked: number) => Math.abs(now - baked) < REBAKE_STEP && (now === baked || (now !== 0 && now !== 1));

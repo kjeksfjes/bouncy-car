@@ -5,7 +5,7 @@ import { addSandStreamers } from './sandStreamers';
 import { addSastrugi } from './sastrugi';
 import { addSnowGlitter } from './snowGlitter';
 import { addStormFront } from './stormFront';
-import { MOUNTAIN_SLOPE } from '../world/terrainField';
+import { MOUNTAIN_SLOPE } from '../world/slope';
 
 /**
  * Wind ripples on sand, drawn by the terrain's shader as tiny ridges for the light (the ground
