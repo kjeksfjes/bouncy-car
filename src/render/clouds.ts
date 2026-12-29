@@ -46,7 +46,7 @@ interface Layer {
  *
  * What the camera sees of them is kept in a map of the whole sky round it, drawn anew a strip at a
  * time over `strips` frames, the last whole map fading into the next meanwhile: far off as they are,
- * they look the same from one frame to the next. `steps` through the layer. Feel values.
+ * they look the same from one frame to the next. At most `steps` through the layer. Feel values.
  */
 const CLOUDS = {
   emerge: [0.95, 0.5] as const,
@@ -82,7 +82,7 @@ const CLOUDS = {
   heavyHaze: 5000,
   far: 26_000,
   sunHole: [100, 1300] as const,
-  steps: 56,
+  steps: 72,
   strips: 40,
   map: [4096, 1024] as const,
   /** The map's rows go from `down`° below the horizon to straight up, closest together low down. */
@@ -102,15 +102,12 @@ const LIGHT = {
 };
 
 /**
- * They're drawn as if painted, simpler than real ones, to go with the low-poly land. Settings in
- * twos are for [fair, heavy] weather. A cloud's outline is where it covers `outline` of what's
+ * They're drawn as if painted, simpler than real ones, to go with the low-poly land. A cloud's outline is where it covers `outline` of what's
  * behind it, blurred by `edge` either way. Inside it are three tones, darkest first: `tones` is how
  * much of the sun and of the sky's light each sends this way, `steps` the shares of sunlight where
- * one goes over into the next (past 1 there's never so much: heavy weather has only two), blurred by
- * `soft` either way. Fair-weather ones are lit from above: `under` of the light is left on their
- * undersides. Heavy weather lies in banks one behind the other, each one tone, paler the further
- * off: they go over into the next at the distances `banks` (m), where the lumps hanging down make
- * their edges.
+ * one goes over into the next, blurred by `soft` either way. Fair-weather ones are lit from above:
+ * `under` of the light is left on their undersides. Hardly any sun gets through heavy weather: the
+ * lumps hanging lowest from it are darker, those highest up lighter (`lumps` × a tone).
  *
  * The shapes are evened out over `round` texels of the map (near the horizon more: the wide ones
  * too, up to `high` rad), so they have no crumbs along their edges; each of `round` a half and a
@@ -119,23 +116,22 @@ const LIGHT = {
  */
 const PAINT = {
   outline: 0.5,
-  edge: [0.22, 0] as const,
+  edge: 0.22,
   tones: {
     fair: [[0.3, 0.84], [0.6, 0.92], [0.92, 1]] as const,
     heavy: [[0.2, 0.8], [0.52, 0.86], [0.92, 1]] as const,
   },
-  steps: { fair: [0.22, 0.5] as const, heavy: [0.68, 1.1] as const },
-  soft: [0.26, 0.06] as const,
+  steps: { fair: [0.22, 0.5] as const, heavy: [0.45, 0.8] as const },
+  soft: 0.26,
   under: 0.4,
-  banks: [1300, 2100, 3300, 5200, 8000] as const,
+  lumps: [0.84, 1.08] as const,
   round: [1.5, 3.5] as const,
   high: 0.4,
 };
 
 const f = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 const vec = (v: readonly number[]) => `vec${v.length}(${v.map(f)})`;
-/** GLSL: a setting of [fair, heavy] weather, and one of PAINT's tones, by how heavy it is in the sky's shader. */
-const byWeather = (v: readonly [number, number]) => `mix(${f(v[0])}, ${f(v[1])}, cloudHeavy)`;
+/** GLSL: one of PAINT's tones, by how heavy the weather is in the sky's shader. */
 const tone = (i: 0 | 1 | 2) => `mix(${vec(PAINT.tones.fair[i])}, ${vec(PAINT.tones.heavy[i])}, cloudHeavy)`;
 
 /** Shared uniforms the sky shader draws the clouds from (see CLOUD_SKY_GLSL): this module sets them. */
@@ -204,11 +200,6 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
     vec2 texel = 1.0 / vec2(${f(CLOUDS.map[0])}, ${f(CLOUDS.map[1])});
     return mix(cloudRound(map, uv, texel * ${f(PAINT.round[1])}), cloudRound(map, uv, texel * ${f(PAINT.round[0])}), 0.4 + 0.6 * smoothstep(0.0, ${f(PAINT.high)}, up));
   }
-  // 0 below the line, 1 above it, a pixel wide.
-  float cut(float v, float line) {
-    float w = clamp(fwidth(v), 0.004, 0.2);
-    return smoothstep(line - w, line + w, v);
-  }
   vec3 cloudsAt(vec3 d) {
     float up = asin(clamp(d.y, -1.0, 1.0));
     if (cloudShown < 0.002 || up < ${f(LOW)}) return vec3(0.0);
@@ -219,22 +210,17 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
     // Before the mountainside: how far over it the view's line still is where the land ends (rise over run).
     float clear = smoothstep(0.02, 0.14, d.y - ${f(CLOUDS.slope)} * d.z + cloudOver / ${f(CLOUDS.edge)});
     float haze = clamp(c.b / max(c.a, 0.02), 0.001, 1.0);
-    // Heavy weather in banks: how far off it is, by the haze, in steps, each as hazy as its middle.
-    float reach = mix(${f(CLOUDS.haze)}, ${f(CLOUDS.heavyHaze)}, cloudHeavy);
-    float away = reach * sqrt(-log(haze));
-    float bank = ${f(PAINT.banks[0])} * 0.6;
-    ${PAINT.banks.map((to, i) => `bank = mix(bank, ${f(i + 1 < PAINT.banks.length ? (to + PAINT.banks[i + 1]) / 2 : to * 1.3)}, cut(away / 1000.0, ${f(to / 1000)}));`).join('\n    ')}
-    haze = mix(haze, exp(-pow(bank / reach, 2.0)), cloudHeavy);
-    float edge = max(${byWeather(PAINT.edge)}, clamp(fwidth(c.a), 0.004, 0.2));
+    float edge = max(${f(PAINT.edge)}, clamp(fwidth(c.a), 0.004, 0.2));
     float shows = smoothstep(${f(PAINT.outline)} - edge, ${f(PAINT.outline)} + edge, c.a) * haze;
-    // Lit from above in fair weather: how high up in the cloud it is, by the sky's light.
+    // How high up in the cloud it is, by the sky's light: fair weather is lit from above, heavy weather's lumps hang down.
     float high = smoothstep(0.52, 0.85, c.g / max(c.b, 0.02));
     float sunlit = c.r / max(c.b, 0.02) * mix(mix(${f(PAINT.under)}, 1.0, high), 1.0, cloudHeavy);
-    float w = max(${byWeather(PAINT.soft)}, clamp(fwidth(sunlit), 0.004, 0.2));
+    float w = max(${f(PAINT.soft)}, clamp(fwidth(sunlit), 0.004, 0.2));
     vec2 steps = mix(${vec(PAINT.steps.fair)}, ${vec(PAINT.steps.heavy)}, cloudHeavy);
     vec2 tone = ${tone(0)};
     tone = mix(tone, ${tone(1)}, smoothstep(steps.x - w, steps.x + w, sunlit));
     tone = mix(tone, ${tone(2)}, smoothstep(steps.y - w, steps.y + w, sunlit));
+    tone *= mix(1.0, ${`mix(${f(PAINT.lumps[0])}, ${f(PAINT.lumps[1])}, high)`}, cloudHeavy);
     return vec3(tone, 1.0) * shows * cloudShown * clear * smoothstep(${f(LOW)}, ${f(LOW + 0.08)}, up);
   }
   vec3 withClouds(vec3 sky, vec3 d, vec3 toSun) {
@@ -382,13 +368,17 @@ const MARCH = /* glsl */ `
     // looked up (see PAINT.round), so they don't show as bands.
     vec2 odd = mod(floor(gl_FragCoord.xy), 2.0);
     float speck = 0.125 + 0.5 * abs(odd.x - odd.y) + 0.25 * odd.y;
-    float step = max((s1 - s0) / ${f(CLOUDS.steps)}, 18.0);
+    float step = max((s1 - s0) / 56.0, 18.0);
     float grow = 1.0;
     if (s1 - s0 > 3000.0) {
       step = max(45.0, s0 * 0.012);
       grow = 1.022;
     }
     float s = s0 + step * speck;
+    // Where the long steps come into a cloud: back over the last one, and on in short ones, or its
+    // edges and shading would show how the steps happen to fall.
+    bool within = false;
+    float met = 0.0;
     for (int i = 0; i < ${CLOUDS.steps}; i++) {
       if (s > s1 || left < 0.02) break;
       vec3 p = eye + d * s;
@@ -396,6 +386,17 @@ const MARCH = /* glsl */ `
       float free = smoothstep(0.0, ${f(CLOUDS.free)}, p.y - ${f(CLOUDS.slope)} * p.z);
       p.y += k * s * s;
       float thick = free > 0.0 ? cloud(p, true) * free : 0.0;
+      if (!within && thick > 0.001 && step > 40.0) {
+        within = true;
+        met = s;
+        s = max(s0, s - step * 0.6667);
+        step /= 3.0;
+        continue;
+      }
+      if (within && thick <= 0.001 && s > met) {
+        within = false;
+        step *= 3.0;
+      }
       if (thick > 0.001) {
         float through = 0.0;
         float reach = 40.0;
