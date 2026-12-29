@@ -455,18 +455,18 @@ const SNOW_SURFACE = {
   sandRock: -0.07,
 };
 
-/** What the ground is made of at a spot: shares of snow and of bare grass, dirt, sand and stone (summing to 1). */
+/** What the ground is made of at a spot: shares of snow and of bare grass, gravel (the asphalt roads' edges), sand and stone (summing to 1). */
 export interface GroundMix {
   snow: number;
   grass: number;
-  dirt: number;
+  gravel: number;
   sand: number;
   stone: number;
 }
 
 /** An empty ground mix, to fill in. */
 export function emptyMix(): GroundMix {
-  return { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
+  return { snow: 0, grass: 0, gravel: 0, sand: 0, stone: 0 };
 }
 
 const _bare = new THREE.Color();
@@ -933,15 +933,14 @@ export class Biome {
   mix(x: number, z: number, normal: THREE.Vector3, env: EnvSample, out: GroundMix = emptyMix()): GroundMix {
     // Asphalt drives, sounds and sparks as stone does; a desert road is sand, packed firm (see TerrainField.sandSoftness).
     const road = this.road(x, z);
-    if (road) return Object.assign(out, { snow: 0, grass: 0, dirt: 0, sand: road === 'sand' ? 1 : 0, stone: road === 'asphalt' ? 1 : 0 });
+    if (road) return Object.assign(out, { snow: 0, grass: 0, gravel: road === 'gravel' ? 1 : 0, sand: road === 'sand' ? 1 : 0, stone: road === 'asphalt' ? 1 : 0 });
     const snow = this.snowCover(x, z, normal, env);
     const bare = 1 - snow;
     const rock = bare > 0 && this.isRock(x, z, env);
     const sand = rock ? 0 : bare * this.sandCover(x, z, normal, env);
     out.snow = snow;
     out.stone = rock ? bare : 0;
-    // `dirt` stays in the mix (always 0 here) so the ground effects keep handling it.
-    out.dirt = 0;
+    out.gravel = 0;
     out.sand = sand;
     out.grass = rock ? 0 : bare - sand;
     return out;

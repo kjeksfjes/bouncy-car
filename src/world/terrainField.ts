@@ -157,7 +157,7 @@ const _snowStand: Stand = { chance: 0, maturity: 0 };
 const _creekSpot: CreekSpot = { sink: 0, bed: 0 };
 const PLAIN_LEAN = new THREE.Vector2(0, -MOUNTAIN_SLOPE / Math.hypot(1, MOUNTAIN_SLOPE));
 const _plainLean = new THREE.Vector2();
-const _hardMix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
+const _hardMix: GroundMix = { snow: 0, grass: 0, gravel: 0, sand: 0, stone: 0 };
 const _stand: Stand = { chance: 0, maturity: 0 };
 
 /** Kicker ridges at full height (m), for scaling them in the dev inspection view. */
@@ -173,7 +173,7 @@ interface Spot {
 /** Something this far (m) below a deck's surface still counts as on it: wheels and scrapes reach a little into it. */
 const DECK_REACH = 1;
 /** What a bridge's deck counts as: as the road's asphalt (see Biome.mix). */
-const ASPHALT: Readonly<GroundMix> = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 1 };
+const ASPHALT: Readonly<GroundMix> = { snow: 0, grass: 0, gravel: 0, sand: 0, stone: 1 };
 
 /**
  * Analytic terrain height h(x, z). Everything (meshes, colliders, props,
@@ -344,16 +344,16 @@ export class TerrainField {
   }
 
   /**
-   * How much of the ground at (x, z) shows grass or dirt (0..1): its cover's grass and dirt share,
+   * How much of the ground at (x, z) shows grass (0..1): its cover's grass share,
    * less any bare rock face showing on steep ground (see Biome.rockFace). Ground the car can tear up.
    */
   softShare(x: number, z: number): number {
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     const mix = this.biome.mix(x, z, n, env, _hardMix);
-    const total = mix.snow + mix.grass + mix.dirt + mix.sand + mix.stone;
+    const total = mix.snow + mix.grass + mix.gravel + mix.sand + mix.stone;
     if (total <= 0) return 0;
-    return ((mix.grass + mix.dirt) / total) * (1 - this.biome.rockFace(n, env, mix.snow, mix.sand));
+    return (mix.grass / total) * (1 - this.biome.rockFace(n, env, mix.snow, mix.sand));
   }
 
   /** True where the terrain shows mostly bare rock face (see Biome.rockFace): steep ground, whatever its cover. */
@@ -397,7 +397,7 @@ export class TerrainField {
 
   /** How soft the sand is at (x, z), 0 firm .. 1 loose (see Biome.sandSoftness); 0 where there's no sand, and on a road, where it's packed. */
   sandSoftness(x: number, z: number): number {
-    if (this.roads.surface(x, z)) return 0;
+    if (this.roads.packed(x, z)) return 0;
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.sandCover(x, z, n, env) <= 0) return 0;
@@ -440,7 +440,7 @@ export class TerrainField {
    * where there's no sand (nor any loose: on a road). Shared result, overwritten on the next call.
    */
   sandLooseness(x: number, z: number): Readonly<SandLooseness> | null {
-    if (this.roads.surface(x, z)) return null;
+    if (this.roads.packed(x, z)) return null;
     const n = this.normal(x, z, _hardNormal, MESH_SLOPE);
     const env = this.environment.at(x, z, _hardEnv);
     if (this.biome.sandCover(x, z, n, env) <= 0) return null;

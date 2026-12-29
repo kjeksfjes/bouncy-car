@@ -81,7 +81,7 @@ export interface CarConfig {
      * Grip on each ground, as a multiple of the grip and mu above (snow is 1); blended by what's
      * under the tyres (see Car.tyreGround).
      */
-    surfaceGrip: { snow: number; grass: number; dirt: number; sand: number; stone: number };
+    surfaceGrip: { snow: number; grass: number; gravel: number; sand: number; stone: number };
     /**
      * Driving in sand (see Car.sandSoft: 0 firm, wind-packed .. 1 loose), on top of the sand's
      * `surfaceGrip` (its grip when firm):
@@ -454,9 +454,9 @@ export const COUPE_70S: CarConfig = {
     rollingResistance: 0.015,
     rollInfluence: 0.45,
     // By feel: snow stays the arcade baseline (real packed snow would be far slipperier), and the
-    // bare grounds bite harder, as their real friction does (roughly grass < dirt < dry rock); sand
+    // bare grounds bite harder, as their real friction does (roughly grass < gravel < dry rock); sand
     // gives way under the tyres, wind-packed sand a little, loose sand most of all (see `sand`).
-    surfaceGrip: { snow: 1, grass: 1.2, dirt: 1.27, sand: 0.95, stone: 1.35 },
+    surfaceGrip: { snow: 1, grass: 1.2, gravel: 1.27, sand: 0.95, stone: 1.35 },
     // By feel, after how cars drive in sand (soft sand's rolling resistance is several times a road's).
     sand: {
       softGrip: 0.75, frontPlough: 0.2, rolling: [0.03, 0.13], plough: 0.35, ploughFrom: [1.5, 5], rebound: 1.8,

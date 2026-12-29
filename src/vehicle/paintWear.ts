@@ -34,7 +34,7 @@ export interface WearTuning {
   scratchHitReach: number;
   /**
    * Chips and scratches from a hit on soft ground, as a share of the same hit on something hard
-   * (rock, stony ground, a tree, a boulder, a car). Grass also stands for dirt.
+   * (rock, stony ground, a tree, a boulder, a car). Grass also stands for gravel.
    */
   softHitChips: { snow: number; grass: number };
   softHitScratches: { snow: number; grass: number };

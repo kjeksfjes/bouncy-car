@@ -17,8 +17,8 @@ interface RoadSpot {
 /** Side (m) of the cells the line's points are looked up by. */
 const LOOKUP = 16;
 
-/** What a road is made of at a spot: old asphalt, or the desert's packed sand. */
-export type RoadSurface = 'asphalt' | 'sand';
+/** What a road is made of at a spot: old asphalt with gravel along its edges, or the desert's sand. */
+export type RoadSurface = 'asphalt' | 'gravel' | 'sand';
 
 /** A part of one of the roads (see ROAD.parts). Pure, deterministic per seed. */
 export class Road {
@@ -296,14 +296,31 @@ export class Roads {
     return this.by(x, z)?.distance(x, z) ?? Infinity;
   }
 
-  /** What the ground at (x, z) is made of where it's road: null off the roads, and beneath a bridge. */
+  /** What the ground at (x, z) is made of where it's road, its edges included: null off the roads, and beneath a bridge. */
   surface(x: number, z: number): RoadSurface | null {
+    if (!this.within(x, z, ROAD.gravel)) return null;
+    const made = this.madeOf(x, z);
+    return made === 'asphalt' && this.distance(x, z) > ROAD.half ? 'gravel' : made;
+  }
+
+  /** Whether (x, z) is on the road between its edges, where a desert road's sand is packed. */
+  packed(x: number, z: number): boolean {
+    return this.within(x, z, ROAD.half);
+  }
+
+  /** Whether something reaching `reach` m from (x, z) could touch a road as it's drawn, its edges included. */
+  touches(x: number, z: number, reach: number): boolean {
+    return this.within(x, z, ROAD.gravel + ROAD.edge + reach);
+  }
+
+  /** Whether (x, z) lies within `out` m of a road's middle, on the ground: false beneath a bridge. */
+  private within(x: number, z: number, out: number): boolean {
     const road = this.by(x, z);
-    return road !== null && road.distance(x, z) <= ROAD.half && road.over(x, z) < 0.1 ? this.madeOf(x, z) : null;
+    return road !== null && road.distance(x, z) <= out && road.over(x, z) < 0.1;
   }
 
   /** What a road is made of by (x, z): asphalt down to the steppe, then ever more packed sand (see ASPHALT). */
-  madeOf(x: number, z: number): RoadSurface {
+  madeOf(x: number, z: number): 'asphalt' | 'sand' {
     const A = ASPHALT;
     if (-z <= A.from) return 'asphalt';
     if (-z >= A.to) return 'sand';

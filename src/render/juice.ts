@@ -9,9 +9,9 @@ import { DESERT_WIND, GROUND, type GroundMix } from '../world/biome';
 import type { BedGround } from '../world/imprints';
 import { SOD_AREA, type Clods } from '../world/clods';
 import { emptySample } from '../world/environment';
-import { roadColour } from '../world/roadMesh';
+import { GRAVEL, roadColour } from '../world/roadMesh';
 import type { TerrainField } from '../world/terrainField';
-import { BODY_MARKS, GroundScars, RUBBER_MARKS, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
+import { BODY_MARKS, gougeReach, GroundScars, RUBBER_MARKS, SAND_SPLATS, SAND_TRACKS, SNOW_TRACKS, type SnowRut, type SplatShape } from './groundScars';
 import { IceGlints } from './iceGlints';
 import type { OrbitCamera } from './orbitCamera';
 import { LENS, type LensDirt } from './lensDirt';
@@ -255,7 +255,7 @@ const JUICE = {
   sprayPerSpeed: 0.7,
   sprayFromSpeed: 6,
   /**
-   * The tread's fling, besides (per tyre): a tyre rolling on soft ground (snow, grass, dirt) picks
+   * The tread's fling, besides (per tyre): a tyre rolling on soft ground (snow, grass, gravel) picks
    * some of it up and flings it off up and back, a low rooster tail the camera behind drives into.
    * From `from` m/s of tread speed (the ground's speed under it, and a wheel's spin), `rate` bits a
    * second per m/s past it, at most `most`. Each leaves the tread `angle`° (from..to) round from
@@ -435,7 +435,7 @@ const JUICE = {
    */
   rubber: { width: 0.22, skid: [1, 4], slip: [1.5, 4], angle: [6, 15], from: 0.1 },
   tyreScar: 0.25,
-  /** Ground tears only where at least this share of it shows grass or dirt (see TerrainField.softShare). */
+  /** Ground tears only where at least this share of it shows grass (see TerrainField.softShare). */
   tearableFrom: 0.6,
   /**
    * A hit on grass harder than `gougeFrom` (m/s of severity) presses the body into it where it
@@ -622,9 +622,10 @@ const CREST_KEY = {};
 function between([lo, hi]: readonly [number, number]): number {
   return lo + Math.random() * (hi - lo);
 }
-const _mix: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
+const _mix: GroundMix = { snow: 0, grass: 0, gravel: 0, sand: 0, stone: 0 };
 const _env = emptySample();
-type Ground = keyof GroundMix;
+/** What can be thrown up: whatever the ground is made of, or the bare soil under it. */
+type Ground = keyof GroundMix | 'soil';
 
 /** How fast the ice crystals' sunshine comes and goes (s). */
 const SUN_ON_ICE_EASE = 0.4;
@@ -1023,7 +1024,7 @@ export class Juice implements CarEvents {
 
   /** A boulder tearing out of its bed: soil clods and a brown cloud (stone chips and grey dust from rock, sand from sand), more for a bigger one. */
   uproot(at: THREE.Vector3, velocity: THREE.Vector3, radius: number, ground: BedGround): void {
-    const kind: Ground = ground === 'rock' ? 'stone' : ground === 'sand' ? 'sand' : 'dirt';
+    const kind: Ground = ground === 'rock' ? 'stone' : ground === 'sand' ? 'sand' : 'soil';
     const count = Math.round(6 + 10 * radius);
     for (let i = 0; i < count; i++) {
       _v.copy(velocity).multiplyScalar(0.5);
@@ -1074,7 +1075,7 @@ export class Juice implements CarEvents {
     if (!this.lens?.visible || into < L.from || far > L.near) return;
     const g = car.tyreGround;
     const snow = g.snow > 0.5;
-    if (!snow && g.grass + g.dirt <= 0.5) return;
+    if (!snow && g.grass <= 0.5) return;
     const tyres = car.tyres.filter((t) => t.attached && t.grounded);
     if (tyres.length === 0) return;
     const count = Math.round(THREE.MathUtils.lerp(L.bits[0], L.bits[1], Math.min(1, (into - L.from) / (L.full - L.from))));
@@ -1169,7 +1170,7 @@ export class Juice implements CarEvents {
 
   /**
    * The body grinding along rock or another car throws sparks from each contact (see grind); a
-   * body dragging through snow, grass or dirt throws a plume of it.
+   * body dragging through snow, grass or gravel throws a plume of it.
    */
   private scrape(dt: number, car: Car): void {
     const grinds = car.grinds;
@@ -1409,14 +1410,14 @@ export class Juice implements CarEvents {
     ring.splat(mid, _dentAlong, Math.max(B.dent, reach + B.pad), Math.max(B.dent, 2 * across + B.pad), shape);
   }
 
-  /** Whether the ground at `at` is grass or dirt the car can tear up: not snow, stone or rock face. */
-  private tearable(at: THREE.Vector3): boolean {
-    return this.field.softShare(at.x, at.z) > JUICE.tearableFrom;
+  /** Whether the ground at `at` is grass the car can tear up: not snow, stone or rock face, nor within `reach` m (how far the tear goes) of a road. */
+  private tearable(at: THREE.Vector3, reach = JUICE.tyreScar): boolean {
+    return this.field.softShare(at.x, at.z) > JUICE.tearableFrom && !this.field.roads.touches(at.x, at.z, reach);
   }
 
-  /** A gouge, and the sod torn out of it thrown on: about as big as the hole it leaves. Only in grass or dirt. */
+  /** A gouge, and the sod torn out of it thrown on: about as big as the hole it leaves. Only in grass, clear of the roads. */
   private hole(at: THREE.Vector3, velocity: THREE.Vector3, radius: number, stretch: number): void {
-    if (!this.tearable(at)) return;
+    if (!this.tearable(at, gougeReach(radius, stretch))) return;
     this.scars.gouge(at, velocity, radius, stretch);
     this.groundBits.sods(at, velocity, 1, Math.sqrt((Math.PI * radius * radius * stretch) / SOD_AREA), false);
   }
@@ -1845,8 +1846,8 @@ export class Juice implements CarEvents {
 
   /**
    * One particle of thrown-up ground, `size` the base for powder: snow is light powder that
-   * hangs; grass tears into turf and soil bits that fall back, with a faint dust; dirt raises a
-   * brown cloud and clods; stone gives grey dust and chips.
+   * hangs; grass tears into turf and soil bits that fall back, with a faint dust; soil raises a
+   * brown cloud and clods; gravel gives pebbles and their dust; stone gives grey dust and chips.
    */
   private emitGround(ground: Ground, at: THREE.Vector3, velocity: THREE.Vector3, size: number): void {
     const r = Math.random();
@@ -1870,7 +1871,8 @@ export class Juice implements CarEvents {
     }
     // Turf bits are the grass they were torn from.
     else if (ground === 'grass') r < 0.7 ? clod(r < 0.45 ? this.field.groundColour(at.x, at.z, _turfTint) : COLOR.soil, MUDDY) : powder(COLOR.grassDust, 1, 0.3, 0.9);
-    else if (ground === 'dirt') r < 0.4 ? clod(COLOR.soil, MUDDY) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
+    else if (ground === 'gravel') r < 0.6 ? clod(_stoneTint.copy(GRAVEL).multiplyScalar(0.75 + 0.35 * Math.random())) : powder(GRAVEL, 1, 0.45, 1.2);
+    else if (ground === 'soil') r < 0.4 ? clod(COLOR.soil, MUDDY) : powder(COLOR.dirtDust, 1.4, 0.5, 1.6);
     else if (ground === 'sand') {
       this.sandTint(at);
       this.emitSand(at, velocity, size / 0.25);
@@ -1968,16 +1970,16 @@ function boxDistance(p: THREE.Vector3, box: THREE.Box3): number {
   return outside + Math.min(Math.max(dx, dy, dz), 0);
 }
 
-/** Mostly grass or dirt, not hard ground (stone counts 1 there on top of its cover): ground that tears. */
+/** Mostly grass, not hard ground (stone counts 1 there on top of its cover): ground that tears. */
 function grassy(g: GroundMix): boolean {
-  const total = g.snow + g.grass + g.dirt + g.sand + g.stone;
-  return total > 0 && g.stone < 0.5 && (g.grass + g.dirt) / total > 0.5;
+  const total = g.snow + g.grass + g.gravel + g.sand + g.stone;
+  return total > 0 && g.stone < 0.5 && g.grass / total > 0.5;
 }
 
 /** A random ground material, weighted by the shared mix (set by Juice.groundAt). */
 function pickGround(): Ground {
   let r = Math.random();
-  for (const g of ['snow', 'grass', 'dirt', 'sand', 'stone'] as const) {
+  for (const g of ['snow', 'grass', 'gravel', 'sand', 'stone'] as const) {
     r -= _mix[g];
     if (r < 0) return g;
   }

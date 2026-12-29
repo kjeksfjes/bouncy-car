@@ -5,7 +5,7 @@
  * - **Grinding** (rock, trees, other cars): a rough surface profile with sharp asperities, played
  *   back faster the faster it slides (the phonograph-needle model), rings the car body's sheet
  *   metal modes. Plus the raw contact rasp, a low rumble for the car's weight, and saturation.
- * - **Dragging** (grass, snow, dirt): soft ground barely rings the body, so it's filtered noise
+ * - **Dragging** (grass, snow, gravel): soft ground barely rings the body, so it's filtered noise
  *   through a speed-following resonance, with grains for rustle, crunch and grit.
  *
  * Loudness ∝ √speed (frictional power ∝ speed · force). Kept free of game types so it can be
@@ -214,7 +214,7 @@ export const SCRAPE = {
     level: 1.5,
     grains: [],
   },
-  dirt: {
+  gravel: {
     hzPerMs: 35,
     q: 0.8,
     grit: 0.6,
@@ -386,7 +386,7 @@ export class DragChain {
 
 /**
  * Blends drag sounds by weight (weights needn't sum to 1): ground that is part grass, part snow,
- * part dirt. Grains are kept per kind, scaled by weight.
+ * part gravel. Grains are kept per kind, scaled by weight.
  */
 export function blendDrag(parts: readonly (readonly [DragSound, number])[]): DragSound {
   const total = parts.reduce((s, [, w]) => s + w, 0);

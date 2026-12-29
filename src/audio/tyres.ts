@@ -15,7 +15,7 @@ import { type DragSound, type GrindSound } from './scrape';
  * crunch and gravel grains. A speed-following resonance instead sounds like breathy whistling.
  *
  * Sliding follows the sideways slip: snow hisses and crunches as it's ploughed, grass tears,
- * dirt sprays gravel, and rubber squeals on stone.
+ * gravel sprays, and rubber squeals on stone.
  */
 const ROLLING = { rough: 1, ring: 0, damping: 1, drive: 1.5 } as const;
 
@@ -38,7 +38,7 @@ export const TYRE_ROLL = {
     level: 0.2,
     grains: [{ rate: 8, band: [2500, 6000], q: 0.8, length: [0.03, 0.07], level: 0.15 }],
   },
-  dirt: {
+  gravel: {
     ...ROLLING,
     rate: 0.7,
     sharp: 2000,
@@ -93,7 +93,7 @@ export const TYRE_SLIDE = {
     full: 8,
     grains: [{ rate: 30, band: [1500, 5000], q: 1, length: [0.01, 0.04], level: 0.35 }],
   },
-  dirt: {
+  gravel: {
     base: 800,
     hzPerMs: 25,
     q: 0.5,

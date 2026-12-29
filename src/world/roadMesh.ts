@@ -16,9 +16,7 @@ import type { TerrainField } from './terrainField';
  */
 const LOOK = {
   lift: 0.04,
-  /** How far (m) the asphalt's edge and the gravel's wander from ROAD.half and from `gravel` m out, over noise at `ragged` m. */
-  gravel: 5,
-  edge: 0.45,
+  /** The asphalt's edge and the gravel's wander (see ROAD.edge) over noise at `ragged` m. */
   ragged: 5,
   /** The centre line: half its width (m), painted `dash[0]` points of the line out of every `dash[1]` (see ROAD.spacing); this share of the dashes is worn away. */
   line: 0.08,
@@ -31,11 +29,13 @@ const LOOK = {
   tone: 30,
   jitter: 0.05,
 };
+/** The gravel along the asphalt's edges. */
+export const GRAVEL = new THREE.Color('#9a8c74');
 const COLOURS = {
   asphalt: new THREE.Color('#79746a'),
   asphaltDark: new THREE.Color('#66625b'),
   patch: new THREE.Color('#514e4a'),
-  gravel: new THREE.Color('#9a8c74'),
+  gravel: GRAVEL,
   line: new THREE.Color('#c9a545'),
 };
 
@@ -71,13 +71,13 @@ function packedShare(off: number): number {
  */
 export function roadColour(field: TerrainField, x: number, z: number, out: THREE.Color): THREE.Color | null {
   const off = field.roads.distance(x, z);
-  if (off > LOOK.gravel) return null;
+  if (off > ROAD.gravel) return null;
   if (field.roads.madeOf(x, z) === 'sand') return field.biome.sandColour(x, z, out).lerp(TRACK.packed, packedShare(off));
   return off > ROAD.half ? out.copy(COLOURS.gravel) : out.copy(COLOURS.asphalt).lerp(COLOURS.asphaltDark, 0.5);
 }
 
 /** The strip's points across the road (m from its middle), −: the ragged edges move the outer two either side. */
-const ACROSS = [-LOOK.gravel, -ROAD.half, -3, -2, -1, -LOOK.line, LOOK.line, 1, 2, 3, ROAD.half, LOOK.gravel];
+const ACROSS = [-ROAD.gravel, -ROAD.half, -3, -2, -1, -LOOK.line, LOOK.line, 1, 2, 3, ROAD.half, ROAD.gravel];
 
 /** The points of the roads' lines are counted this far apart from one road to the next, and from one part of it to the next, for their looks, so no two are patched and worn alike: a whole number of dashes. */
 const APART = { road: 60_000, part: 12_000 };
@@ -116,7 +116,7 @@ export class RoadStrips {
 
   /** How far (m) the strip lies over the ground at (x, z); 0 off the roads. */
   lift(x: number, z: number): number {
-    return this.field.roads.distance(x, z) < LOOK.gravel - LOOK.edge ? LOOK.lift : 0;
+    return this.field.roads.distance(x, z) < ROAD.gravel - ROAD.edge ? LOOK.lift : 0;
   }
 
   /** The strip over the chunk from (x0, z0), `size` m square, whose drawn ground is `env`'s heights, its cells split by `splits`. */
@@ -178,7 +178,7 @@ export class RoadStrips {
   private row(L: RoadLine, k: number, ground: (x: number, z: number) => number, bridge: boolean): THREE.Vector3[] {
     return ACROSS.map((across, a) => {
       let out = across;
-      if (a < 2 || a >= ACROSS.length - 2) out += LOOK.edge * this.noise(L.x[k] / LOOK.ragged + a * 9.7, L.z[k] / LOOK.ragged);
+      if (a < 2 || a >= ACROSS.length - 2) out += ROAD.edge * this.noise(L.x[k] / LOOK.ragged + a * 9.7, L.z[k] / LOOK.ragged);
       if (bridge) out = Math.min(DECK_HALF, Math.max(-DECK_HALF, out));
       const x = L.x[k] - L.dz[k] * out;
       const z = L.z[k] + L.dx[k] * out;

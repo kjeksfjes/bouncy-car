@@ -65,6 +65,13 @@ export const SCARS = {
   turfShade: [0.78, 0.92],
 };
 
+/** How far (m) from its middle a gouge (see GroundScars.gouge) can reach, at its most lopsided. */
+export function gougeReach(radius: number, stretch: number): number {
+  const S = SCARS;
+  const lip = Math.max(S.minLip, radius * S.lip * 0.5);
+  return stretch * (radius * (1 + S.lopsided + S.oval + S.lobed + S.gougeRagged) + S.wall + lip);
+}
+
 /**
  * How a set of scars is laid: SCARS' torn turf, or tracks pressed into sand (SAND_TRACKS). The
  * ruts' settings, as in SCARS; `sand` lays them as soft bands instead (see SAND_TRACKS).

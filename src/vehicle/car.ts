@@ -1239,7 +1239,7 @@ export class Car {
     if (field.hardUnder(at)) return _hitWear;
     const d = this.cfg.damage;
     const mix = field.mixUnder(at);
-    const by = (soft: { snow: number; grass: number }) => mix.snow * soft.snow + (mix.grass + mix.dirt + mix.sand) * soft.grass + mix.stone;
+    const by = (soft: { snow: number; grass: number }) => mix.snow * soft.snow + (mix.grass + mix.gravel + mix.sand) * soft.grass + mix.stone;
     _hitWear.chips = by(d.softHitChips);
     _hitWear.scratches = by(d.softHitScratches);
     return _hitWear;
@@ -1965,7 +1965,7 @@ export class Car {
   }
 
   /** What the ground under the grounded tyres is made of (stone 1 on near-vertical rock), for their sound. */
-  readonly tyreGround: GroundMix = { snow: 1, grass: 0, dirt: 0, sand: 0, stone: 0 };
+  readonly tyreGround: GroundMix = { snow: 1, grass: 0, gravel: 0, sand: 0, stone: 0 };
 
   /** How well the tyres grip on the ground under them, as a multiple of the car's grip on snow (see tire.surfaceGrip). */
   get grip(): number {
@@ -1977,11 +1977,11 @@ export class Car {
     const g = this.tyreGround;
     const s = this.cfg.tire.surfaceGrip;
     // Hard ground sets stone to 1 on top of its cover, so the mix can add up to more than 1.
-    const total = g.snow + g.grass + g.dirt + g.sand + g.stone;
+    const total = g.snow + g.grass + g.gravel + g.sand + g.stone;
     if (total <= 0) return s.snow;
     // Loose sand grips less than wind-packed (see tire.sand).
     const sand = s.sand * (1 + (this.cfg.tire.sand.softGrip - 1) * this.sandSoft);
-    return (g.snow * s.snow * this.snowGrip + g.grass * s.grass + g.dirt * s.dirt + g.sand * sand + g.stone * s.stone) / total;
+    return (g.snow * s.snow * this.snowGrip + g.grass * s.grass + g.gravel * s.gravel + g.sand * sand + g.stone * s.stone) / total;
   }
 
   private sampleTyreGround(): void {
@@ -2020,7 +2020,7 @@ export class Car {
   /** How fast that contact slides (m/s), relative to what it touches. */
   scrapeSpeed = 0;
   /** What the ground is made of there, when scraping the ground (stone 1 on near-vertical rock). */
-  readonly scrapeGround: GroundMix = { snow: 0, grass: 0, dirt: 0, sand: 0, stone: 0 };
+  readonly scrapeGround: GroundMix = { snow: 0, grass: 0, gravel: 0, sand: 0, stone: 0 };
   /** How loose the sand is there, 0 firm .. 1 loose (see TerrainField.sandSoftness). */
   scrapeSoftness = 0;
 
@@ -2045,7 +2045,7 @@ export class Car {
 
   /**
    * Where the body slid along something hard in the last physics step (rock faces, stony ground,
-   * boulders, trees, other cars; not snow, grass or dirt), faster than the paint's scratchFrom.
+   * boulders, trees, other cars; not snow, grass or gravel), faster than the paint's scratchFrom.
    * Shared objects, overwritten every step.
    */
   get grinds(): readonly Grind[] {

@@ -11,9 +11,9 @@ import type { TerrainField } from './terrainField';
  * quads. How one looks follows what it lies on (see Fluids.drip) and how long it has lain:
  * - it splats out to its size (`spread`, 1/s), droplets round it, thrown on ahead at speed;
  * - it's wet and shiny at first and soaks in or dries, matt, over `wet` s on each ground (snow, sand,
- *   rock, and grass or dirt);
- * - wet oil shimmers in rainbow colours, `sheen` as bright as the light on it (more on grass and
- *   dirt, whose own colour drowns it): rings of them where
+ *   rock or a road, and grass);
+ * - wet oil shimmers in rainbow colours, `sheen` as bright as the light on it (more on
+ *   grass, whose own colour drowns it): rings of them where
  *   its film thins toward the edge, broken into swirls, sliding as the eye moves and stronger seen low;
  * - on snow, coolant melts in: `melt` wider, spreading over `meltTime` s, its edge soft;
  * - sand drinks it, leaving a dark, matt patch (`soaked` colours, once it's in);
@@ -121,15 +121,15 @@ const _q = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 
 /**
- * Coolant wets grass, dirt and rock darker, and they show through (at `opacity` of its usual).
- * Grass and dirt drink it: patchy (up to `patchy` of it missing) with a soft edge (`soft`, share of
+ * Coolant wets grass and rock darker, and they show through (at `opacity` of its usual).
+ * Grass drinks it: patchy (up to `patchy` of it missing) with a soft edge (`soft`, share of
  * its radius). Rock can't: an even, crisp film, the stone darkened more than coloured.
  */
 const DAMP = { colour: new THREE.Color('#0d5a38'), opacity: 0.78, patchy: 0.5, soft: 0.25 };
 const FILM = { colour: new THREE.Color('#1c4238'), opacity: 0.6 };
 
 /**
- * Oil on grass and dirt soaks in too, but heavier than coolant: brown-black, `opacity` of its usual
+ * Oil on grass soaks in too, but heavier than coolant: brown-black, `opacity` of its usual
  * in the middle and `edge` of that at its soft rim (`soft`, share of its radius), a little `patchy`.
  */
 const GRIME = { colour: new THREE.Color('#21180d'), opacity: 0.88, edge: 0.45, soft: 0.22, patchy: 0.3 };
@@ -145,6 +145,9 @@ const SEEP = { colour: new THREE.Color('#24552b'), opacity: 0.8, soft: 0.3 };
  * out `smear` times as long along the track, its sides soft over `edge` m.
  */
 const PRESSED = { left: 0.35, smear: 1.5, edge: 0.04 };
+
+/** How far (m) a drawn face's middle can lie from a spot on it: less than its 2 m cells' side. */
+const FACE = 2;
 
 const f = (n: number) => n.toFixed(4);
 
@@ -401,10 +404,18 @@ export class Fluids {
     const { biome, environment } = this.field;
     meshFace(this.field, x, z, _middle, _faceNormal);
     const mix = biome.mix(_middle.x, _middle.z, _faceNormal, environment.at(_middle.x, _middle.z, _env));
-    const bare = biome.rockFace(_faceNormal, _env, mix.snow, mix.sand);
+    let bare = biome.rockFace(_faceNormal, _env, mix.snow, mix.sand);
+    // By a road (within a face of it) or on a bridge's deck it goes by the very spot: the road is a
+    // strip drawn over the faces. Asphalt and gravel take it as rock does.
+    const spot = { x, y: this.ground(x, z), z };
+    if (this.field.roads.touches(x, z, FACE) || !Number.isNaN(this.field.deckUnder(spot))) {
+      Object.assign(mix, this.field.mixUnder(spot));
+      bare = 0;
+    }
     const snow = mix.snow * (1 - bare);
     const sand = mix.sand * (1 - bare);
-    const rock = mix.stone + (1 - mix.stone) * bare;
+    const hard = mix.stone + mix.gravel;
+    const rock = hard + (1 - hard) * bare;
     const normal = this.normalAt(x, z, size / 2, _n);
     const position = new THREE.Vector3(x, this.ground(x, z), z).addScaledVector(normal, F.lift);
     // Lie flat on the slope, the long axis along the direction of travel, or else downhill on rock,

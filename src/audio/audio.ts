@@ -226,7 +226,7 @@ class CarVoice {
   private readonly tyreRoll: GrindChain;
   private readonly tyreSlide: DragChain;
   private readonly squeal: Squeal;
-  /** Body scraping: hard surfaces (rock, trees, cars) and soft ground (grass, snow, dirt). */
+  /** Body scraping: hard surfaces (rock, trees, cars) and soft ground (grass, snow, gravel). */
   private readonly grind: GrindChain;
   private readonly drag: DragChain;
   lastCrunch = 0;
@@ -338,14 +338,14 @@ class CarVoice {
     const roll = blendGrind([
       [TYRE_ROLL.snow, g.snow],
       [TYRE_ROLL.grass, g.grass],
-      [TYRE_ROLL.dirt, g.dirt],
+      [TYRE_ROLL.gravel, g.gravel],
       [TYRE_ROLL.sand, g.sand],
       [TYRE_ROLL.stone, g.stone],
     ]);
     const blended = blendDrag([
       [TYRE_SLIDE.snow, g.snow],
       [TYRE_SLIDE.grass, g.grass],
-      [TYRE_SLIDE.dirt, g.dirt],
+      [TYRE_SLIDE.gravel, g.gravel],
       [TYRE_SLIDE.sand, g.sand],
       [TYRE_SLIDE.stone, g.stone],
     ]);
@@ -384,7 +384,7 @@ class CarVoice {
     // Sand by how loose it is: loose sand drags (ploughed aside), firm sand grinds (rubbing the panels).
     const loose = ground.sand * car.scrapeSoftness;
     const firm = ground.sand - loose;
-    const softWeight = ground.grass + ground.snow + ground.dirt + ground.sand;
+    const softWeight = ground.grass + ground.snow + ground.gravel + ground.sand;
     const firmShare = softWeight > 0 ? ((1 - hardShare) * firm) / softWeight : 0;
     const dragShare = 1 - hardShare - firmShare;
     const grinding = blendGrind([
@@ -394,7 +394,7 @@ class CarVoice {
     const soft = blendDrag([
       [SCRAPE.grass, ground.grass],
       [SCRAPE.snow, ground.snow],
-      [SCRAPE.dirt, ground.dirt],
+      [SCRAPE.gravel, ground.gravel],
       [SCRAPE.sand, loose],
     ]);
     const level = MIX.scrape * this.level;

@@ -30,6 +30,9 @@ export const ROAD = {
   /** Half the asphalt's width (m), and the level verge beside it: wider than a mesh cell's diagonal less a little, so the drawn ground lies flat under the asphalt. */
   half: 4,
   verge: 2,
+  /** The gravel along the asphalt (loose sand along the desert's road) reaches this far (m) from the road's middle; its drawn edge, like the asphalt's, wanders up to `edge` m either way. */
+  gravel: 5,
+  edge: 0.45,
   /**
    * The route (see findRoute), on a grid of `cell` m. Rise over run past `grade` costs `over` × as
    * much again per unit of it, and `overSquared` × its square; the ground falling across the road
