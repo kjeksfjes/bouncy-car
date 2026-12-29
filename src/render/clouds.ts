@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { BIOME_CLOUDS, type Biome } from '../world/biome';
 import { MOUNTAIN_SLOPE } from '../world/slope';
+import { cloudShadow } from './cloudShadow';
 import { SUN_DIR } from './stage';
 
 /** A layer of clouds between two heights (m, over the car's own height, wherever it is on the mountain). */
@@ -42,10 +43,8 @@ interface Layer {
  * height. They blow at `wind` m/s (x, z), `heavyWind` × in heavy weather, and change shape as they
  * go, through the noise at `churn` m/s, the finer billows `boil` × faster. They fade into the haze
  * over about `haze` m, in heavy weather `heavyHaze` (or the dark ones far off seem to stand in front
- * of those overhead). For `sunHole` m round the line to the sun (wholly .. not at all) they go by the
- * sun instead: closed while it's behind them, then thinning out to a hole it shines through, as if
- * there were none. Its light goes from hidden to clear as that hole opens (`sunOut`, by how far it's
- * still behind them: see sunBehind).
+ * of those overhead). They hide the sun as they pass in front of it, and throw their shadows on the
+ * land (see SHADOW).
  *
  * What the camera sees of them is kept in a map of the whole sky round it, drawn anew a strip at a
  * time over `strips` frames, the last whole map fading into the next meanwhile: far off as they are,
@@ -85,8 +84,6 @@ const CLOUDS = {
   haze: 12_000,
   heavyHaze: 5000,
   far: 26_000,
-  sunHole: [100, 1300] as const,
-  sunOut: [0.68, 0.06] as const,
   steps: 72,
   strips: 40,
   map: [3072, 768] as const,
@@ -96,6 +93,14 @@ const CLOUDS = {
   /** Changes with the car's place are eased at this rate (1/s). */
   ease: 0.8,
 };
+
+/**
+ * Their shadows (see cloudShadow): a map of `map` texels a side over `size` m round the camera
+ * (more than the land shows, with the mountainside's height against the sun's slant), each looking
+ * for the sun through the layer in `steps`. How much the sun is hidden at the camera is read back
+ * from it, a few frames late, and eased at `ease` (1/s, real time). Feel values.
+ */
+const SHADOW = { map: 256, size: 3072, steps: 20, ease: 5 };
 
 /** The sunlight on them and the light from the sky all round, in fair and heavy weather; and how much more shines through toward the sun. */
 const LIGHT = {
@@ -290,17 +295,15 @@ const NOISE = /* glsl */ `
     gl_FragColor = vec4(clamp(w.x + soft * (1.0 - w.x), 0.0, 1.0), clamp(w, 0.0, 1.0));
   }`;
 
-/** What's seen of the clouds in every direction of the map: r the sunlight, g the sky's light, b how much they cover through the haze, a without it. */
-const MARCH = /* glsl */ `
+/** GLSL: the clouds themselves, `float cloud( vec3 p, bool fine )`, how thick they are at a place. */
+const CLOUD_GLSL = /* glsl */ `
   precision highp sampler3D;
   varying vec2 vUv;
   uniform sampler3D noise;
-  uniform vec3 eye;       // from the car's place on the plain slope: its height is over the car's
-  uniform vec2 drift;     // of the clouds against that place
+  uniform vec2 drift;     // of the clouds against the car's place
   uniform float clock;
   uniform float cover;
   uniform float heavy;    // how heavy the weather is, 0 .. 1
-  uniform float behind;   // how far the sun is behind them, 0 .. 1
   uniform vec2 layer;     // its base and top
   uniform vec3 sunDir;
   ${BENT_GLSL}
@@ -316,9 +319,6 @@ const MARCH = /* glsl */ `
     vec2 xz = p.xz - drift;
     float patches = textureLod(noise, vec3(turned(xz, 0.61) / ${f(CLOUDS.patches)}, 0.31 + clock * 0.0004).xzy, 0.0).r;
     float much = cover + ${f(CLOUDS.patchy)} * (patches - 0.77) * 4.0 * min(1.0, cover * 4.0);
-    // Round the line to the sun: closed with it behind them, clear with it out.
-    vec2 off = p.xz - eye.xz - sunDir.xz * (p.y - eye.y) / sunDir.y;
-    much = mix(${f(CLOUDS.closed)} * behind, much, smoothstep(${f(CLOUDS.sunHole[0])}, ${f(CLOUDS.sunHole[1])}, length(off)));
     if (much <= 0.0) return 0.0;
     // Where they are, seen from above: the same all the way up.
     float place = mix(
@@ -347,7 +347,12 @@ const MARCH = /* glsl */ `
     base *= smoothstep(0.0, 0.08, h - ${f(CLOUDS.hang)} * edge * heavy);
     return min(1.0, max(0.0, d - edge * mix(${f(CLOUDS.eaten)}, 0.8, wisps)) * crisp) * base;
   }
+`;
 
+/** What's seen of the clouds in every direction of the map: r the sunlight, g the sky's light, b how much they cover through the haze, a without it. */
+const MARCH = /* glsl */ `
+  ${CLOUD_GLSL}
+  uniform vec3 eye;       // from the car's place: its height is over the car's
   // The clouds along d: the sunlight and the sky's light they send this way, and how much they cover, through the haze and without it.
   vec4 march(vec3 d) {
     vec2 l = layer;
@@ -434,6 +439,27 @@ const MARCH = /* glsl */ `
     gl_FragColor = march(d);
   }`;
 
+/** How much of the sun they hide from each spot of the map (see SHADOW), as far as the sky shows them (see PAINT). */
+const SHADE = /* glsl */ `
+  ${CLOUD_GLSL}
+  uniform vec2 centre;    // the map's middle, from the car
+  void main() {
+    vec2 on = centre + (vUv - 0.5) * ${f(SHADOW.size)};
+    float k = bent(sunDir);
+    float s0 = layer.x / sunDir.y;
+    float step = (layer.y - layer.x) / sunDir.y / ${f(SHADOW.steps)};
+    float through = 0.0;
+    for (int i = 0; i < ${SHADOW.steps}; i++) {
+      float s = s0 + (float(i) + 0.5) * step;
+      vec3 p = vec3(on.x, 0.0, on.y) + sunDir * s;
+      float free = smoothstep(0.0, ${f(CLOUDS.free)}, p.y - ${f(CLOUDS.slope)} * p.z);
+      p.y += k * s * s;
+      through += cloud(p, true) * free * step;
+    }
+    float covers = 1.0 - exp(-through * ${f(CLOUDS.dense)});
+    gl_FragColor = vec4(smoothstep(${f(PAINT.outline - PAINT.edge)}, ${f(PAINT.outline + PAINT.edge)}, covers));
+  }`;
+
 /** What's seen of the clouds from below lies about this far up in the layer (m). */
 const BASE_SEEN = 100;
 const _size = new THREE.Vector4();
@@ -448,15 +474,24 @@ export class Clouds {
   private strip = 0;
   private readonly march: THREE.ShaderMaterial;
   private readonly quad: FullScreenQuad;
+  /** Their shadows: the map, what draws it, how much of the sun they hide at the camera (read back, and eased), and whether a reading is on its way. */
+  private readonly shadow = new THREE.WebGLRenderTarget(SHADOW.map, SHADOW.map, { depthBuffer: false });
+  private readonly shade: THREE.ShaderMaterial;
+  private readonly shadeQuad: FullScreenQuad;
+  private readonly read = new Uint8Array(4);
+  private reading = false;
+  private hidden = 0;
+  private easedAt = 0;
+  /** How much of the sun they hide at the camera, 0 (shining) .. 1: for its glare, flare and glow (see Stage.setSunBehind). */
+  sunBehind = 0;
   /** How far the clouds have blown (m), and the time they change shape by (s). */
   private readonly drift = new THREE.Vector2();
   private clock = 0;
   /** Where the camera is among the clouds (from where they've blown, its height over the car's). */
   private readonly at = new THREE.Vector3();
-  /** The weather, eased: how much cover, how heavy, how far the sun is behind them; and the height the layer goes by. Null before the first look. */
+  /** The weather, eased: how much cover, how heavy; and the height the layer goes by. Null before the first look. */
   private cover = 0;
-  private heavy = 0;
-  private behind = 1;
+  heavy = 0;
   private level: number | null = null;
   /** Whole maps drawn since there was last nothing to see, up to the two it takes to show them. */
   private whole = 0;
@@ -486,22 +521,27 @@ export class Clouds {
     }
     renderer.setRenderTarget(before);
     making.dispose();
+    // What CLOUD_GLSL reads, each shader its own: the sky's map keeps the weather it was begun in.
+    const weather = () => ({
+      noise: { value: t },
+      drift: { value: new THREE.Vector2() },
+      clock: { value: 0 },
+      cover: { value: 0 },
+      heavy: { value: 0 },
+      layer: { value: new THREE.Vector2() },
+      sunDir: { value: SUN_DIR },
+    });
     this.march = new THREE.ShaderMaterial({
       ...plain,
       fragmentShader: MARCH,
-      uniforms: {
-        noise: { value: t },
-        eye: { value: new THREE.Vector3() },
-        drift: { value: new THREE.Vector2() },
-        clock: { value: 0 },
-        cover: { value: 0 },
-        heavy: { value: 0 },
-        behind: { value: 1 },
-        layer: { value: new THREE.Vector2() },
-        sunDir: { value: SUN_DIR },
-      },
+      uniforms: { ...weather(), eye: { value: new THREE.Vector3() } },
     });
     this.quad.material = this.march;
+    this.shade = new THREE.ShaderMaterial({ ...plain, fragmentShader: SHADE, uniforms: { ...weather(), centre: { value: new THREE.Vector2() } } });
+    this.shadeQuad = new FullScreenQuad(this.shade);
+    cloudShadow.map.value = this.shadow.texture;
+    cloudShadow.size.value = SHADOW.size;
+    cloudShadow.lean.value.set(SUN_DIR.x, SUN_DIR.z).divideScalar(SUN_DIR.y);
   }
 
   /** The car is somewhere else at once: the sky there as it is, not eased into. */
@@ -520,17 +560,15 @@ export class Clouds {
     const smooth = THREE.MathUtils.smoothstep;
     const lerp = THREE.MathUtils.lerp;
     const at = this.biome.distance(car.z);
-    const { closed: S, sun: O, heavy: H, thaw: T, gone: G } = BIOME_CLOUDS;
+    const { closed: S, heavy: H, thaw: T, gone: G } = BIOME_CLOUDS;
     const closed = 1 - smooth(at, S[0], S[1]);
     const heavy = 1 - smooth(at, H[0], H[1]);
-    const behind = 1 - smooth(at, O[0], O[1]);
     const cover = lerp(lerp(lerp(C.cover[1], C.cover[2], smooth(at, T[0], T[1])), lerp(C.cover[0], C.closed, closed), heavy), C.last, smooth(at, G[0], G[1]));
     const fresh = this.level === null;
     const share = fresh ? 1 : 1 - Math.exp(-C.ease * dt);
     this.level = this.level === null ? car.y : lerp(this.level, car.y, share);
     this.cover += (cover - this.cover) * share;
     this.heavy += (heavy - this.heavy) * share;
-    this.behind += (behind - this.behind) * share;
     this.clock += dt;
     const blown = lerp(1, C.heavyWind, this.heavy) * dt;
     this.drift.x += C.wind[0] * blown;
@@ -538,6 +576,8 @@ export class Clouds {
     const shown = this.cover < C.last + 0.002 ? 0 : 1 - smooth(overcast, C.emerge[1], C.emerge[0]);
     if (shown === 0) {
       cloudSky.cloudShown.value = 0;
+      cloudShadow.shown.value = 0;
+      this.sunBehind = 0;
       this.whole = 0;
       this.strip = 0;
       return;
@@ -567,11 +607,56 @@ export class Clouds {
     cloudSky.cloudUnder.value = lerp(C.fair.base, C.heavy.base, this.heavy) + BASE_SEEN - this.at.y;
     cloudSky.cloudMovedFrom.value.subVectors(this.at, this.from[0]);
     cloudSky.cloudMovedTo.value.subVectors(this.at, this.from[1]);
+    this.drawShadow(car, eye, fresh);
   }
 
-  /** How far the sun is hidden behind them, 0 (shining) .. 1: for its light (see Stage.setSunBehind). */
-  get sunBehind(): number {
-    return THREE.MathUtils.smoothstep(this.behind, CLOUDS.sunOut[1], CLOUDS.sunOut[0]);
+  /** Draws their shadows as they lie now, and reads how much of the sun they hide at the camera (at once if `fresh`). */
+  private drawShadow(car: THREE.Vector3, eye: THREE.Vector3, fresh: boolean): void {
+    const u = this.shade.uniforms;
+    this.setWeather(u, car);
+    const { centre, lean, level, shown } = cloudShadow;
+    level.value = this.level!;
+    shown.value = cloudSky.cloudShown.value;
+    // Where the camera's line to the sun crosses the map's plane; by whole texels among the clouds, so their edges don't crawl.
+    const texel = SHADOW.size / SHADOW.map;
+    const x = eye.x + lean.value.x * (level.value - eye.y);
+    const z = eye.z + lean.value.y * (level.value - eye.y);
+    centre.value.set(
+      this.drift.x + Math.round((x - this.drift.x) / texel) * texel,
+      this.drift.y + Math.round((z - this.drift.y) / texel) * texel,
+    );
+    u.centre.value.set(centre.value.x - car.x, centre.value.y - car.z);
+    const before = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(this.shadow);
+    this.shadeQuad.render(this.renderer);
+    this.renderer.setRenderTarget(before);
+    // The camera is at the map's middle, within a texel.
+    const mid = SHADOW.map / 2;
+    if (fresh) {
+      this.renderer.readRenderTargetPixels(this.shadow, mid, mid, 1, 1, this.read);
+      this.hidden = this.read[0] / 255;
+    } else if (!this.reading) {
+      this.reading = true;
+      void this.renderer.readRenderTargetPixelsAsync(this.shadow, mid, mid, 1, 1, this.read).then(() => {
+        this.hidden = this.read[0] / 255;
+        this.reading = false;
+      });
+    }
+    const now = performance.now();
+    const goal = this.hidden * shown.value;
+    this.sunBehind = fresh ? goal : this.sunBehind + (goal - this.sunBehind) * (1 - Math.exp((-SHADOW.ease * (now - this.easedAt)) / 1000));
+    this.easedAt = now;
+  }
+
+  /** Sets what the weather is now, and where the clouds have blown, for a shader with CLOUD_GLSL. */
+  private setWeather(u: Record<string, THREE.IUniform>, car: THREE.Vector3): void {
+    const C = CLOUDS;
+    const lerp = THREE.MathUtils.lerp;
+    u.drift.value.set(this.drift.x - car.x, this.drift.y - car.z);
+    u.clock.value = this.clock;
+    u.cover.value = this.cover;
+    u.heavy.value = this.heavy;
+    u.layer.value.set(lerp(C.fair.base, C.heavy.base, this.heavy), lerp(C.fair.top, C.heavy.top, this.heavy));
   }
 
   /** The map just drawn is the latest whole one, to fade into from the one before. */
@@ -591,12 +676,7 @@ export class Clouds {
     if (this.strip === 0) {
       this.from[2].copy(this.at);
       u.eye.value.set(eye.x - car.x, eye.y - this.level!, eye.z - car.z);
-      u.drift.value.set(this.drift.x - car.x, this.drift.y - car.z);
-      u.clock.value = this.clock;
-      u.cover.value = this.cover;
-      u.heavy.value = this.heavy;
-      u.behind.value = this.behind;
-      u.layer.value.set(THREE.MathUtils.lerp(C.fair.base, C.heavy.base, this.heavy), THREE.MathUtils.lerp(C.fair.top, C.heavy.top, this.heavy));
+      this.setWeather(u, car);
     }
     const target = this.maps[2];
     const from = Math.round((this.strip * C.map[0]) / C.strips);

@@ -1002,7 +1002,7 @@ export class Game {
       this.stage.follow(this.car.position);
       // The clouds stand still, seen from where the camera is.
       this.clouds.update(0, this.car.position, this.stage.camera.position, this.snowAmount());
-      this.stage.setSunBehind(this.clouds.sunBehind);
+      this.stage.setSunBehind(this.clouds.sunBehind, this.clouds.heavy);
       // The camera moves round the frozen smoke: the snow in front of it changes.
       this.snowfall.smokeAt(this.nearestSmoke());
       // And round the cars: a car or dune comes between it and a headlamp (on real time, as the camera).
@@ -1130,7 +1130,7 @@ export class Game {
     this.snowClock += gt;
     this.sandstorm.update(gt, -this.car.position.z, this.drynessAt);
     this.clouds.update(gt, pos, this.stage.camera.position, this.snowAmount());
-    this.stage.setSunBehind(this.clouds.sunBehind);
+    this.stage.setSunBehind(this.clouds.sunBehind, this.clouds.heavy);
     const wind = this.windNow();
     this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
     this.snowfall.smokeAt(this.nearestSmoke());

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cloudShadowUniforms } from './cloudShadow';
 import { BILLOWS_GLSL } from './stormBillows';
 import { MOUNTAIN_SLOPE } from '../world/slope';
 import { STORM_SKY_GLSL, stormSkyUniforms } from './stormSky';
@@ -215,6 +216,6 @@ export function installFogFade(): void {
     shader.uniforms.fogStormTime = fogStorm.time;
     shader.uniforms.fogStormAlong = fogStorm.along;
     shader.uniforms.fogStormTurn = fogStorm.turn;
-    Object.assign(shader.uniforms, stormSkyUniforms());
+    Object.assign(shader.uniforms, stormSkyUniforms(), cloudShadowUniforms());
   };
 }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { frameTimes } from '../frameTimes';
 import type { LensDirt } from './lensDirt';
 import { CLOUD_SKY_GLSL, cloudSky } from './clouds';
+import { cloudShadow, installCloudShadow } from './cloudShadow';
 import { fogFade, fogSky, fogSun, fogThick, installFogFade, SKY_GLSL, SUN_GLOW } from './fogFade';
 import { groundDust } from './sandRipples';
 import { updateSnowGlitter } from './snowGlitter';
@@ -262,7 +263,7 @@ function makeSky(radius: number, live: boolean): THREE.Mesh {
         // The sun's disc; through thin cloud a pale, soft-edged disc in a halo instead; behind thick cloud nothing.
         float clear = 1.0 - overcast;
         float hazy = overcast * clear * 4.0;
-        col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear * (1.0 - sunBehind);
+        col += sunColor * pow(s, 900.0) * 3.0 * clear * clear * clear;
         col += sunColor * (1.0 - sunBehind) * (smoothstep(0.99955, 0.9999, s) * ${OVERCAST.hazyDisc.toFixed(3)} + pow(s, 60.0) * 0.12) * hazy;
         col = withClouds(col, d, sunDir);
         // A sandstorm darkening it toward the storm, the sun and its glow with it (see stormSky).
@@ -321,14 +322,16 @@ export class Stage {
   private look: DesertLook = DESERT_LOOKS.reference;
   /** How overcast it is (0 clear .. 1 thick cloud: see setOvercast). */
   private overcast = 0;
-  /** How far the sun is hidden behind clouds (0..1: see setSunBehind). */
+  /** How far the sun is hidden behind clouds at the camera, and how heavy the weather is (0..1: see setSunBehind). */
   private sunBehind = 0;
+  private heavy = 0;
   /** The haze's build-up and reach in clear air (see fogThick), read once it's installed. */
   private readonly clearHaze: { scale: number; reach: number };
   private readonly raycaster = new THREE.Raycaster();
 
   constructor(container: HTMLElement) {
     installFogFade();
+    installCloudShadow();
     this.clearHaze = { scale: fogThick.scale.value, reach: fogThick.reach.value };
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(pixelRatio());
@@ -484,13 +487,15 @@ export class Stage {
   }
 
   /**
-   * How far the sun is hidden behind clouds, 0 (shining) .. 1 (see Clouds.sunBehind): its light,
-   * glow, flare and shadows, and the light all round, go as when it's overcast (see OVERCAST); the
-   * sky and the haze stay as they are.
+   * How far clouds hide the sun from the camera, 0 (shining) .. 1 (see Clouds.sunBehind): its glow,
+   * flare and glare go, and shadows soften, as when it's overcast (see OVERCAST); under `heavy`
+   * weather (0..1) more of the light comes from all round too, as there. Its light on the land goes
+   * by each place's own clouds (see cloudShadow).
    */
-  setSunBehind(behind: number): void {
-    if (behind === this.sunBehind) return;
+  setSunBehind(behind: number, heavy: number): void {
+    if (behind === this.sunBehind && heavy === this.heavy) return;
     this.sunBehind = behind;
+    this.heavy = heavy;
     (this.sky.material as THREE.ShaderMaterial).uniforms.sunBehind.value = behind;
     this.setStrengths();
   }
@@ -531,13 +536,14 @@ export class Stage {
     const O = OVERCAST;
     const k = this.overcast;
     const clear = this.sunClear;
-    const hidden = 1 - clear;
     const d = this.dryness;
     const lerp = THREE.MathUtils.lerp;
-    this.sun.intensity = SUN_LIGHT * lerp(1, this.look.sunLight, d) * lerp(1, O.sunLight, hidden);
+    // A cloud's shadow is as dark as overcast is, and no darker where it's both.
+    cloudShadow.dark.value = 1 - O.sunLight / lerp(1, O.sunLight, k);
+    this.sun.intensity = SUN_LIGHT * lerp(1, this.look.sunLight, d) * lerp(1, O.sunLight, k);
     this.sun.color.set(PALETTE.sun).lerp(_warm.set(DESERT.sunWarm), this.look.sunWarmth * d);
-    this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, hidden);
-    this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, hidden);
+    this.sun.shadow.radius = lerp(lerp(SHADOW_RADIUS, DESERT.shadowRadius, d), O.shadowRadius, 1 - clear);
+    this.scene.environmentIntensity = AMBIENT * lerp(1, this.look.ambient, d) * lerp(1, O.ambient, Math.max(k, this.sunBehind * this.heavy));
     this.flareStrength = clear * clear * clear;
     // The glow round the sun, in the sky and in the haze.
     (this.sky.material as THREE.ShaderMaterial).uniforms.glowColor.value.copy(SUN_GLOW_COLOR).multiplyScalar(clear * clear);
@@ -586,9 +592,9 @@ export class Stage {
     this.hideSun();
   }
 
-  /** How much of the sun's light a sandstorm's darkened sky takes away (0..1, see stormSky): for what's lit by hand, as the thrown sand. */
+  /** How much of the sun's light a sandstorm's darkened sky (see stormSky) and the clouds take away (0..1): for what's lit by hand, as the thrown sand. */
   get sunShade(): number {
-    return STORM_SKY.sunLight * this.sunHidden;
+    return 1 - (1 - STORM_SKY.sunLight * this.sunHidden) * (1 - cloudShadow.dark.value * this.sunBehind);
   }
 
   /** The sun hidden as far as a sandstorm's darkened sky hides it (see stormSky). */
