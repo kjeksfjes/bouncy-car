@@ -27,7 +27,8 @@ interface Layer {
  *
  * `cover` is how much of the sky they take ([heavy, thaw, grassland], 0..1), wandering by ± `patchy`
  * over `patches` m. While it still snows they close the sky, the sun with it (`closed`: over 1, as
- * they're thinner and thicker here and there). Where they are comes from two noises seen from above,
+ * they're thinner and thicker here and there); toward the desert it goes down to `last`, where the
+ * last of them is gone (measured). Where they are comes from two noises seen from above,
  * `groups` of them (repeating every so many m) and single ones (`size`, `apart` of the say, [fair,
  * heavy]), so they're of all sizes, with open sky between, both without their finest detail (their
  * `smooth`th level, [fair, heavy], each half as fine as the last), which would only eat small holes in them
@@ -59,6 +60,7 @@ const CLOUDS = {
   edge: 1000,
   cover: [0.66, 0.48, 0.36] as const,
   closed: 1.45,
+  last: 0.08,
   patchy: 0.25,
   patches: 17_000,
   groups: 11_000,
@@ -518,7 +520,7 @@ export class Clouds {
     const { closed: S, heavy: H, thaw: T, gone: G } = BIOME_CLOUDS;
     const closed = 1 - smooth(at, S[0], S[1]);
     const heavy = 1 - smooth(at, H[0], H[1]);
-    const cover = lerp(lerp(C.cover[1], C.cover[2], smooth(at, T[0], T[1])), lerp(C.cover[0], C.closed, closed), heavy) * (1 - smooth(at, G[0], G[1]));
+    const cover = lerp(lerp(lerp(C.cover[1], C.cover[2], smooth(at, T[0], T[1])), lerp(C.cover[0], C.closed, closed), heavy), C.last, smooth(at, G[0], G[1]));
     const fresh = this.level === null;
     const share = fresh ? 1 : 1 - Math.exp(-C.ease * dt);
     this.level = this.level === null ? car.y : lerp(this.level, car.y, share);
@@ -529,7 +531,7 @@ export class Clouds {
     const blown = lerp(1, C.heavyWind, this.heavy) * dt;
     this.drift.x += C.wind[0] * blown;
     this.drift.y += C.wind[1] * blown;
-    const shown = this.cover < 0.02 ? 0 : 1 - smooth(overcast, C.emerge[1], C.emerge[0]);
+    const shown = this.cover < C.last + 0.002 ? 0 : 1 - smooth(overcast, C.emerge[1], C.emerge[0]);
     if (shown === 0) {
       cloudSky.cloudShown.value = 0;
       this.whole = 0;

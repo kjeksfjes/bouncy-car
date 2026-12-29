@@ -156,13 +156,13 @@ export const DESERT_ZONE = { steppe: BIOME.steppeStart, desert: BIOME.desertStar
 /**
  * Where the clouds change (m downhill, from .. to: see CLOUDS): the closed sky breaks up as the snow
  * lets go, the heavy weather blows over, the thaw's big clouds shrink to fair-weather ones, and those
- * dissolve toward the desert.
+ * dissolve toward the desert, over most of the grassland and the steppe, so slowly it's hardly noticed.
  */
 export const BIOME_CLOUDS = {
   closed: [BIOME.thawStart - 1000, BIOME.thawStart - 100] as const,
   heavy: [BIOME.thawStart - 500, BIOME.thawStart + 1100] as const,
   thaw: [BIOME.thawStart + 900, BIOME.thawEnd + 700] as const,
-  gone: [BIOME.steppeStart - 1200, BIOME.desertStart] as const,
+  gone: [BIOME.thawEnd + 1000, BIOME.desertStart] as const,
 };
 
 /** Where the thaw begins (m downhill): the snow starts breaking up. */
