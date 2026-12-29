@@ -58,7 +58,7 @@ const CLOUDS = {
   slope: MOUNTAIN_SLOPE,
   free: 300,
   edge: 1000,
-  cover: [0.66, 0.48, 0.36] as const,
+  cover: [0.66, 0.48, 0.27] as const,
   closed: 1.45,
   last: 0.08,
   patchy: 0.25,
