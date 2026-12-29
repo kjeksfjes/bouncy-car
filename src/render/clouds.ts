@@ -89,7 +89,7 @@ const CLOUDS = {
   sunOut: [0.68, 0.06] as const,
   steps: 72,
   strips: 40,
-  map: [4096, 1024] as const,
+  map: [3072, 768] as const,
   /** The map's rows go from `down`° below the horizon to straight up, closest together low down. */
   down: 24,
   noise: 96,
