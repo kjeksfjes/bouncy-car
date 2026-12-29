@@ -117,6 +117,19 @@ const BIOME = {
   desertStart: 11_000,
   treesGone: 700,
   /**
+   * The kinds of tree toward it, by how dry they can stand (m from the steppe's start, from .. to).
+   * Spruce gives way to the others over `spruceEnds`. Over `byGround` the ground comes to decide
+   * alone: pine above `dryPineAbove` (elevation, 0 valley floor .. 1 ridge top), broadleaf below it, in
+   * the hollows, where what water there is gathers. The pines thin out to lone ones and are gone
+   * over `pineEnds`; the broadleaf trees, yellowing with the grass and up to `dwarfed` smaller,
+   * stand to the last (see treesGone).
+   */
+  spruceEnds: [-1000, -200] as const,
+  byGround: [-500, 0] as const,
+  dryPineAbove: 0.45,
+  pineEnds: [-200, 550] as const,
+  dwarfed: 0.3,
+  /**
    * Closed woods (great forests too) end over the last `woodsGone` m before the steppe: out on it
    * only groups and lone trees stand, dying out (see treesLeft).
    */
@@ -845,7 +858,22 @@ export class Biome {
     if (r2 < B.mixing) kind = (['spruce', 'pine', 'broadleaf'] as const)[Math.floor((r2 / B.mixing) * 3)];
     // Through the thaw the new kinds take over gradually; until then it stays spruce.
     const arrived = kind === 'broadleaf' ? smoothstep(B.broadleafFrom, B.thawEnd + 300, d) : kind === 'pine' ? smoothstep(B.pineFrom, B.thawEnd + 600, d) : 1;
-    return r < arrived ? kind : 'spruce';
+    if (r >= arrived) kind = 'spruce';
+    // Toward the steppe the ground sorts them: no spruce, pine on the high ground, broadleaf in the hollows.
+    const [from, to] = kind === 'spruce' ? B.spruceEnds : B.byGround;
+    if (r < smoothstep(B.steppeStart + from, B.steppeStart + to, d)) kind = env.elevation > B.dryPineAbove ? 'pine' : 'broadleaf';
+    return kind;
+  }
+
+  /** How many of the pines still stand here: 1 .. 0 a little into the steppe (see BIOME.pineEnds). */
+  pinesLeft(z: number): number {
+    const B = BIOME;
+    return 1 - smoothstep(B.steppeStart + B.pineEnds[0], B.steppeStart + B.pineEnds[1], this.distance(z));
+  }
+
+  /** How big a broadleaf tree grows here, as a share of its size in the grassland: smaller where it's dry (see BIOME.dwarfed). */
+  broadleafScale(z: number): number {
+    return 1 - BIOME.dwarfed * this.parched(z);
   }
 
   /**

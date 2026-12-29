@@ -25,6 +25,9 @@ export const COLORS = {
   broadTrunk: new THREE.Color('#6a5a4a'),
   leaves: new THREE.Color('#5d8f37'),
   leavesDark: new THREE.Color('#467429'),
+  /** Yellowed, toward the steppe. */
+  leavesDry: new THREE.Color('#a89a3f'),
+  leavesDryDark: new THREE.Color('#837a33'),
   /** Oak: warm brown bark, lit faces lighter, and a crown of fresh greens, yellower where the sun hits. */
   oakBark: new THREE.Color('#6b4e3a'),
   oakBarkLight: new THREE.Color('#8a6a4c'),
@@ -223,8 +226,8 @@ function buildPine(): THREE.BufferGeometry {
   return mergeTree(parts);
 }
 
-/** A broadleaf tree: a short trunk with a round canopy of a few faceted clumps. ≈5.2 m tall. */
-function buildBroadleaf(): THREE.BufferGeometry {
+/** A broadleaf tree: a short trunk with a round canopy of a few faceted clumps, `light` and `dark`. ≈5.2 m tall. */
+function buildBroadleaf(light: THREE.Color, dark: THREE.Color): THREE.BufferGeometry {
   const trunk = new THREE.CylinderGeometry(0.16, 0.26, 2.6, 6).toNonIndexed();
   trunk.translate(0, 1.3, 0);
   paintFaces(trunk, () => COLORS.broadTrunk);
@@ -239,7 +242,7 @@ function buildBroadleaf(): THREE.BufferGeometry {
     const blob = new THREE.IcosahedronGeometry(c.r, 0).toNonIndexed();
     blob.scale(1, 0.85, 1).translate(c.x, c.y, c.z);
     // Faces turned down sit in the canopy's shade.
-    paintFaces(blob, (_, n) => (n.y < -0.2 || i === 1 ? COLORS.leavesDark : COLORS.leaves));
+    paintFaces(blob, (_, n) => (n.y < -0.2 || i === 1 ? dark : light));
     parts.push(leafy(blob));
   });
   return mergeTree(parts);
@@ -648,11 +651,12 @@ function buildOak(): { crown: THREE.BufferGeometry; foot: THREE.BufferGeometry }
 }
 
 /** The tree meshes: one geometry per kind of tree (spruce bare and under each snow load), and the landmark oak. */
-export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'oak' | 'dead' | 'deadStump' | `deadLess${number}` | `cactus${number}`;
+export type TreeKind = SnowLoad['kind'] | 'spruce' | 'pine' | 'broadleaf' | 'broadleafDry' | 'oak' | 'dead' | 'deadStump' | `deadLess${number}` | `cactus${number}`;
 export const kindOf = (t: Tree): TreeKind => {
   if (t.oak) return 'oak';
   if (t.species === 'cactus') return `cactus${t.shape}`;
   if (t.species === 'dead') return t.snapped ? 'deadStump' : t.lost ? `deadLess${t.lost}` : 'dead';
+  if (t.species === 'broadleaf') return t.dry ? 'broadleafDry' : 'broadleaf';
   if (t.species !== 'spruce') return t.species;
   return t.snow > 0 ? SNOW_LOADS.find((l) => t.snow <= l.upTo)!.kind : 'spruce';
 };
@@ -675,6 +679,7 @@ export function buildFarTrees(): Record<TreeKind, THREE.BufferGeometry> {
     paintFaces(cone, (c, n) => (load && c.y > load.farFrom && n.y > 0 ? COLORS.snow : COLORS.needles));
     return mergeTree([cone]);
   };
+  const broadleaf = (leaves: THREE.Color) => mergeTree([limb(new THREE.Vector3(), new THREE.Vector3(0, 2.6, 0), 0.26, 0.16, COLORS.broadTrunk), blob(2, 3.5, 0.85, leaves)]);
   const farDead = mergeTree([
     limb(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0.4, 4.6, 0.1), 0.28, 0.1, DEAD_WOOD.light),
     limb(new THREE.Vector3(0.2, 2.2, 0), new THREE.Vector3(1.8, 4, 0.4), 0.11, 0.04, DEAD_WOOD.light),
@@ -686,7 +691,8 @@ export function buildFarTrees(): Record<TreeKind, THREE.BufferGeometry> {
     spruceSnowFull: spruce(SNOW_LOADS[2]),
     spruce: spruce(null),
     pine: mergeTree([limb(new THREE.Vector3(), new THREE.Vector3(0, 5, 0), 0.25, 0.13, COLORS.pineBark), blob(1.7, 5, 0.55, COLORS.pineNeedles)]),
-    broadleaf: mergeTree([limb(new THREE.Vector3(), new THREE.Vector3(0, 2.6, 0), 0.26, 0.16, COLORS.broadTrunk), blob(2, 3.5, 0.85, COLORS.leaves)]),
+    broadleaf: broadleaf(COLORS.leaves),
+    broadleafDry: broadleaf(COLORS.leavesDry),
     dead: farDead,
     // Seen from afar, a dead tree that has lost a limb or two looks the same.
     ...deadLess(farDead),
@@ -747,7 +753,8 @@ export class PropScatter {
     spruceSnowFull: buildSpruce(SNOW_LOADS[2]),
     spruce: buildSpruce(null),
     pine: buildPine(),
-    broadleaf: buildBroadleaf(),
+    broadleaf: buildBroadleaf(COLORS.leaves, COLORS.leavesDark),
+    broadleafDry: buildBroadleaf(COLORS.leavesDry, COLORS.leavesDryDark),
     oak: this.oak.crown,
     dead: deadTreeStanding(0),
     ...deadLess(),

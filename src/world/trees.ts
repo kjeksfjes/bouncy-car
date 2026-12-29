@@ -72,6 +72,8 @@ export interface Tree {
   radius: number;
   /** How far it reaches out from its middle (m): its radius, or a whole cactus's arms (see cactusReach). Its footprint for steering and placing round it. */
   reach: number;
+  /** A broadleaf tree with yellowed leaves, in or near the steppe. */
+  dry?: boolean;
   /** A landmark's great oak (species broadleaf, its own model and collider: see OAK). */
   oak: boolean;
 }
@@ -156,8 +158,11 @@ export class TreeLayout {
       !this.field.biome.isRock(x, z, env)
     ) {
       const species = this.field.biome.treeSpecies(x, z, env, hash2(cellX, cellZ, seed + 16), hash2(cellX, cellZ, seed + 17));
+      // Toward the steppe the pines thin out sooner than the rest.
+      if (species === 'pine' && hash2(cellX, cellZ, seed + 25) >= this.field.biome.pinesLeft(z)) return this.dead(cellX, cellZ, x, z, grid) ?? this.cactus(cellX, cellZ, x, z, grid);
+      const broadleaf = species === 'broadleaf';
       const vary = 1 + SIZE.vary * (2 * hash2(cellX, cellZ, seed + 14) - 1);
-      const scale = (SIZE.young + (SIZE.old - SIZE.young) * stand.maturity) * vary * this.field.treeScale(z);
+      const scale = (SIZE.young + (SIZE.old - SIZE.young) * stand.maturity) * vary * this.field.treeScale(z) * (broadleaf ? this.field.biome.broadleafScale(z) : 1);
       tree = {
         x,
         y: this.field.height(x, z) - 0.2,
@@ -168,6 +173,7 @@ export class TreeLayout {
         snow: species === 'spruce' ? this.field.biome.treeSnow(x, z, _n, env, hash2(cellX, cellZ, seed + 18)) : 0,
         radius: SPECIES[species].radius * scale,
         reach: SPECIES[species].radius * scale,
+        dry: broadleaf && hash2(cellX, cellZ, seed + 26) < this.field.biome.parched(z),
         oak: false,
         shape: 0,
       };

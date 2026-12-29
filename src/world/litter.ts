@@ -53,10 +53,10 @@ const BITS = {
 type BitKind = 'twig' | 'cone' | 'snow';
 
 /** What a tree drops, by what it is (a snowy spruce's snow by its load: see Litter.shake). */
-type DropKind = 'broadleaf' | 'oak' | 'pine' | 'spruce' | 'spruceSnowy';
+type DropKind = 'broadleaf' | 'broadleafDry' | 'oak' | 'pine' | 'spruce' | 'spruceSnowy';
 /** What `t` drops when shaken: none from a cactus or a dead tree, which have nothing loose. */
 const dropKind = (t: Tree): DropKind | null =>
-  t.oak ? 'oak' : t.species === 'cactus' || t.species === 'dead' ? null : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.species;
+  t.oak ? 'oak' : t.species === 'cactus' || t.species === 'dead' ? null : t.species === 'spruce' && t.snow > 0 ? 'spruceSnowy' : t.dry ? 'broadleafDry' : t.species;
 
 /**
  * What a tree drops when shaken through and through (a scale-1 tree; see Litter.shake), its crown
@@ -74,6 +74,13 @@ const DROPS: Record<DropKind, {
     // A few yellowed among the green.
     leafColors: [COLORS.leaves, COLORS.leaves, COLORS.leavesDark, COLORS.leavesDark, new THREE.Color('#9aa83e'), new THREE.Color('#c2a64a')],
     bits: { twig: 6 },
+    crown: { low: 2.3, high: 4.9, radius: 1.8, taper: false },
+  },
+  // Dry: fewer leaves, all yellowed.
+  broadleafDry: {
+    leaves: 50,
+    leafColors: [COLORS.leavesDry, COLORS.leavesDry, COLORS.leavesDryDark, new THREE.Color('#c2a64a')],
+    bits: { twig: 8 },
     crown: { low: 2.3, high: 4.9, radius: 1.8, taper: false },
   },
   oak: {
@@ -104,6 +111,7 @@ const DROPS: Record<DropKind, {
 
 const BIT_COLORS: Record<DropKind, Partial<Record<BitKind, THREE.Color[]>>> = {
   broadleaf: { twig: [COLORS.broadTrunk] },
+  broadleafDry: { twig: [COLORS.broadTrunk] },
   oak: { twig: [COLORS.oakBark, COLORS.oakBarkLight] },
   pine: { twig: [COLORS.pineBark], cone: [new THREE.Color('#7d5a3c')] },
   spruce: { twig: [COLORS.trunk], cone: [new THREE.Color('#6e4a30')] },
