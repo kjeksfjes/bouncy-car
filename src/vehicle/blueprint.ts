@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cutGap } from './panelGaps';
 import { solidify, weldKey } from './solidify';
 
 /** Piecewise-linear profile: [z, value] pairs sorted by z (front = −Z). */
@@ -233,14 +234,15 @@ export function sideHalfWidth(bp: CarBlueprint, z: number, h: number): number {
 /**
  * The inside of painted panels (never worn, see paintWear): `lining` in the engine bay and trunk,
  * painted like the outside but in their shade; `trim` round the cabin (doors, roof, the shell
- * between firewall and bulkhead), where real cars cover the metal.
+ * between firewall and bulkhead), where real cars cover the metal. `gap` is the edges
+ * rolled over into the gaps round the panels that open (see cutGap): thin, seen from both sides.
  */
-export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround' | 'chrome';
+export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround' | 'chrome' | 'gap';
 /** Body triangles (flat position arrays, car-local) grouped by part, then material. */
 export type Panels = Map<string, Map<PanelMaterial, number[]>>;
 
 /** Wall thickness per surface type (m): sheet metal reads as a visible edge, glass is thin. */
-const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005, chrome: 0.01 };
+const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005, chrome: 0.01, gap: 0 };
 /** The roof's rounded edge: this share of its half width (see buildPanels' greenhouse). */
 const ROOF_EDGE = 0.2;
 /** Width (m, across the car) of the pillars beside the windshield and rear glass, and how far (m) they ease into the roof's edge. */
@@ -248,6 +250,9 @@ const PILLAR = 0.065;
 const PILLAR_BLEND = 0.3;
 /** Where the body is narrower than the window line, the sill line keeps this far (m) inside the deck edge. */
 const SILL_INSIDE = 0.02;
+/** The parts that open, with a gap round them (see cutGap), and those of the body they meet. */
+const OPENING_PARTS = ['hood', 'trunk', 'door-left', 'door-right'];
+const FIXED_PARTS = ['shell', 'roof'];
 /** Firewall and rear bulkhead are scaled down by this much to sit inside the skin. */
 const INNER_WALL_SCALE = 0.93;
 /**
@@ -513,6 +518,14 @@ export function buildPanels(bp: CarBlueprint): Panels {
         );
       }
     }
+  }
+
+  // The gaps round the panels that open; their rolled edges stay as they're laid (see addGapAttributes).
+  const fixed = FIXED_PARTS.flatMap((part) => [...loft.get(part)!.values()]);
+  for (const part of OPENING_PARTS) {
+    const rolled = cutGap(loft.get(part)!.get('paint')!, fixed);
+    target(panels, 'shell', 'gap').push(...rolled.body);
+    target(panels, part, 'gap').push(...rolled.panel);
   }
 
   for (const [part, byMaterial] of loft) {

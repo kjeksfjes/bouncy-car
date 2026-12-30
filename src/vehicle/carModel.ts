@@ -6,6 +6,7 @@ import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
 import { plateSolids, plateTexture } from './licensePlate';
+import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
 import { addDustAttribute, addSnowAttributes, withSnow } from './snowCover';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
@@ -364,6 +365,8 @@ interface CarMaterials {
   trim: THREE.Material;
   /** Painted sheet metal in the engine bay (aprons, strut towers, radiator support): the lining's shade, evenly. */
   bay: THREE.Material;
+  /** The edges rolled over into the gaps round the panels that open: the paint, darker the further in (see withGapShade). */
+  gap: THREE.Material;
   glass: THREE.Material;
   chrome: THREE.Material;
   steel: THREE.Material;
@@ -496,14 +499,14 @@ function liningShade(bp: CarBlueprint, positions: number[], lining: boolean): TH
   return new THREE.Float32BufferAttribute(colors, 3);
 }
 
-// The paint's own materials (paint, lining, bay) are made for each car, as an AI car's paint is
+// The paint's own materials (see PaintedMaterial) are made for each car, as an AI car's paint is
 // made for it (see newPaint); a car and its debris share them, and they go with the last of those.
 // The rest are shared between every car built from the same config, so they are never disposed
 // with an individual car.
 const materialCache = new WeakMap<CarConfig, Omit<CarMaterials, PaintedMaterial>>();
 
 /** The materials whose colour is the car's paint. */
-type PaintedMaterial = 'paint' | 'lining' | 'bay' | 'number';
+type PaintedMaterial = 'paint' | 'lining' | 'bay' | 'gap' | 'number';
 
 const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
@@ -513,6 +516,9 @@ function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterial
   const paintMaterial = std(paint, { roughness: 0.4, metalness: 0.25 });
   // Chips and scratches (see paintWear).
   paintWithWear(paintMaterial);
+  const gap = std(paint, { roughness: 0.4, metalness: 0.25, side: THREE.DoubleSide });
+  paintWithWear(gap);
+  withGapShade(gap);
   const bay = std(paint, { color: new THREE.Color(paint).multiplyScalar(LINING.bayShade), roughness: LINING.roughness, metalness: 0.1 });
   withSnow(bay, false);
   const number = std('#ffffff', { map: plateTexture(plate), roughness: 0.6 });
@@ -522,6 +528,7 @@ function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterial
     paint: paintMaterial,
     lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
     bay,
+    gap,
     number,
   };
 }
@@ -870,6 +877,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
       g.setAttribute('color', liningShade(bp, positions, m === 'lining'));
+      addGapAttributes(g, positions, m === 'gap');
       geos.push(g);
       materials.push(mat[m]);
     }
