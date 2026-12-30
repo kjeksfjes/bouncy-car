@@ -8,7 +8,7 @@ import type { Obstacles } from './world/details';
 import { newPaint } from './vehicle/carPaint';
 import { ENGINE_TUNES, pickAiTune, varied, type EngineTune, type EngineTuneName } from './audio/engineTunes';
 import { loadPaintNames, type PaintNames } from './vehicle/paintNames';
-import { clearPose } from './vehicle/clearPose';
+import { clearPose, newCarPose } from './vehicle/clearPose';
 import type { RaceDriver } from './race';
 
 /**
@@ -180,13 +180,10 @@ export class Traffic {
     const T = TRAFFIC;
     for (const a of this.active) {
       if (!this.wrecks.has(a.car)) continue;
-      const p = a.car.position;
       const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(a.car.model.root.quaternion);
-      const yaw = Math.atan2(-fwd.x, -fwd.z);
-      // Clear of a trunk or boulder the wreck lies against, where it can drive on, as the player's new car is.
-      const to = clearPose(this.obstacles, this.ground, p.x, p.z, yaw) ?? { x: p.x, z: p.z, yaw };
+      const to = newCarPose(this.field, this.obstacles, a.car.position, Math.atan2(-fwd.x, -fwd.z));
       a.car.dispose();
-      a.car = this.createCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, a.paint, a.engine.tune);
+      a.car = this.createCar(new THREE.Vector3(to.x, to.y + 2, to.z), to.yaw, a.paint, a.engine.tune);
     }
     this.wrecks.clear();
 

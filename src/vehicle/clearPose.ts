@@ -1,4 +1,5 @@
 import type { Obstacles } from '../world/details';
+import type { TerrainField } from '../world/terrainField';
 
 /**
  * The car's body seen from above, for keeping it clear of trunks and boulders: circles along its
@@ -106,6 +107,17 @@ export function clearPose(obstacles: Obstacles, ground: GroundHeight, x: number,
     if (best) return best;
   }
   return fallback;
+}
+
+/**
+ * Where a new car goes in place of the one at `at`, which faced `yaw`: on a bridge in the middle of
+ * it, facing down the road; otherwise clear of a trunk or boulder, where it can drive on (see
+ * clearPose). Its `y` is the height (m) of what it stands on there.
+ */
+export function newCarPose(field: TerrainField, obstacles: Obstacles, at: Readonly<{ x: number; y: number; z: number }>, yaw: number): Pose & { y: number } {
+  if (!Number.isNaN(field.deckUnder(at))) return field.roads.deckPose(at.x, at.z, null);
+  const to = clearPose(obstacles, (x, z) => field.height(x, z), at.x, at.z, yaw) ?? { x: at.x, z: at.z, yaw };
+  return { ...to, y: field.height(to.x, to.z) };
 }
 
 /**

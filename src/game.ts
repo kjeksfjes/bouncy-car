@@ -33,7 +33,7 @@ import { AiDriver, emptyAiDebug } from './vehicle/aiDriver';
 import { Car, crashWarmUpObjects, type CarEvents, type CarInput, type ContactSurface } from './vehicle/car';
 import { smashedLensWarmUp } from './vehicle/smashedLens';
 import { HULL_HOOKS } from './world/hullHooks';
-import { clearPose, type Pose } from './vehicle/clearPose';
+import { clearPose, newCarPose, type Pose } from './vehicle/clearPose';
 import { COUPE_70S } from './vehicle/carConfig';
 import { Debris } from './world/debris';
 import { applySandColours, DESERT_LOOKS, storedDesertLook, storeDesertLook, type DesertLookName } from './render/desertLook';
@@ -2257,12 +2257,10 @@ export class Game {
   private replaceCar(): void {
     this.endCrashCam();
     this.carPut();
-    const t = this.lastSafe;
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.car.model.root.quaternion);
-    // Clear of a trunk or boulder the wreck lies against, where it can drive on (see clearPose), as a reset is.
-    const to = clearPose(this.obstacles, this.groundHeight, t.x, t.z, Math.atan2(-fwd.x, -fwd.z)) ?? { x: t.x, z: t.z, yaw: Math.atan2(-fwd.x, -fwd.z) };
+    const to = newCarPose(this.field, this.obstacles, this.lastSafe, Math.atan2(-fwd.x, -fwd.z));
     this.car.dispose();
-    this.car = this.newCar(new THREE.Vector3(to.x, this.field.height(to.x, to.z) + 2, to.z), to.yaw, ENGINE_TUNES.bigCam);
+    this.car = this.newCar(new THREE.Vector3(to.x, to.y + 2, to.z), to.yaw, ENGINE_TUNES.bigCam);
     this.car.hangFreshener();
   }
 }
