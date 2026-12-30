@@ -45,7 +45,7 @@ export interface LightFixtureDef {
   /**
    * Dark patch left behind where the body has no real opening (side markers; headlights, whose
    * surround has a back wall); child of the car root, hidden by the fixture while it's there, and
-   * laid on the body's surface once it's out (see snapSocket). Taillights sit in real openings instead.
+   * laid on the body's surface once it's out (see snapSocket). Tail- and signal lights sit in real openings instead.
    */
   socket?: THREE.Mesh;
   /** Car-local direction the light faces. */
@@ -144,10 +144,10 @@ const DEV_POP = 0.5;
 /** The chance a lamp's bulbs survive its lens being smashed (they go out once it drops out of its socket). */
 const BULB_SURVIVES = 0.5;
 /**
- * A bare bulb's light: warm white (the red was the lens's), `tail` strong as a tail light and
- * `brake` braking (far apart: a white bulb washes out to white either way past about 1).
+ * A bare bulb's light: warm white (the colour was the lens's), `dim` strong as a tail or parking
+ * light and `bright` braking (far apart: a white bulb washes out to white either way past about 1).
  */
-const BULB_LIGHT = { colour: new THREE.Color('#ffd9a8'), tail: 0.35, brake: 3, glass: 0.45 };
+const BULB_LIGHT = { colour: new THREE.Color('#ffd9a8'), off: 0, dim: 0.35, bright: 3, glass: 0.45 };
 
 /** Shards per smashed lens and their tint by kind. */
 const SHARD_COUNT = 10;
@@ -421,17 +421,17 @@ export class CarLights {
   }
 
   /**
-   * Lights the bulbs that survived a smash (in a lamp still in its socket): dim as tail lights,
-   * bright `braking` (see BULB_LIGHT); and the glass left round the hole with them, as the lamp's
+   * Lights the bulbs of `kind`'s lamps that survived a smash (in a lamp still in its socket) as
+   * strongly as `bulb` (see BULB_LIGHT); and the glass left round the hole with them, as the lamp's
    * lens would shine now (`intensity` in `colour`) × BULB_LIGHT.glass (part of it is gone); the
    * rest stay dark.
    */
-  lightBulbs(braking: boolean, intensity: number, colour: THREE.Color): void {
+  lightBulbs(kind: LightKind, bulb: 'off' | 'dim' | 'bright', intensity: number, colour: THREE.Color): void {
     for (const f of this.fixtures) {
-      if (!f.bulbs) continue;
+      if (!f.bulbs || f.kind !== kind) continue;
       const lit = f.state === 'smashed' && f.bulbAlive;
       f.bulbs.emissive.copy(BULB_LIGHT.colour);
-      f.bulbs.emissiveIntensity = lit ? (braking ? BULB_LIGHT.brake : BULB_LIGHT.tail) : 0;
+      f.bulbs.emissiveIntensity = lit ? BULB_LIGHT[bulb] : 0;
       if (f.smashed) {
         f.smashed.emissive.copy(colour);
         f.smashed.emissiveIntensity = lit ? intensity * BULB_LIGHT.glass : 0;

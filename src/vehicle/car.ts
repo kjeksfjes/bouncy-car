@@ -29,6 +29,8 @@ import type { StepSample, Touch } from './aiTrace';
 
 /** The headlamps' own glow while on (see the headlight material in carModel); off, none. */
 const HEADLIGHT_ON = 0.7;
+/** How strongly the front signal lights shine with the headlights on, as parking lights (feel value). */
+const SIGNAL_ON = 0.6;
 
 /**
  * The taillights, always lit: dim red (`off`, as the shared taillight material, see carModel) with
@@ -1796,8 +1798,11 @@ export class Car {
     const tail = this.braking ? BRAKE_LIGHT.on : BRAKE_LIGHT.off;
     this.model.brakeLight.emissive.copy(tail.colour);
     this.model.brakeLight.emissiveIntensity = tail.intensity;
-    this.lights.lightBulbs(this.braking, tail.intensity, tail.colour);
+    this.lights.lightBulbs('tail', this.braking ? 'bright' : 'dim', tail.intensity, tail.colour);
     this.model.headLight.emissiveIntensity = this.headlightsOn ? HEADLIGHT_ON : 0;
+    const signal = this.model.signalLight;
+    signal.emissiveIntensity = this.headlightsOn ? SIGNAL_ON : 0;
+    this.lights.lightBulbs('marker', this.headlightsOn ? 'dim' : 'off', signal.emissiveIntensity, signal.emissive);
     for (const { glow, lens, lamp, brake, opacity } of this.model.lampGlows) {
       // A smashed taillight still glows while its bulbs work.
       const shining = (lens.material === lamp && this.lights.inSocket(lens)) || (brake && this.lights.litBroken(lens));

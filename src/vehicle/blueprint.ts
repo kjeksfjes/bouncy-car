@@ -55,7 +55,7 @@ export interface CarBlueprint {
   mirror: { z: number; size: readonly [number, number, number] };
   /**
    * Openings cut into the nose and tail panels, each with a dark recess behind it: the front
-   * surround (holding the headlights and grille), the slot under it, the taillights and the rear plate.
+   * surround (holding the headlights and grille), the slot and signal lights under it, the taillights and the rear plate.
    */
   openings: {
     /** Headlights inside the surround: x of each per side, centre height, lens radius. */
@@ -66,6 +66,8 @@ export interface CarBlueprint {
     tail: { x: number; h: number; width: number; height: number; radius: number };
     /** The air slot under the front bumper, centred, behind the plate: height, size, corner radius. */
     slot: { h: number; width: number; height: number; radius: number };
+    /** One round signal light per side under the front bumper: centre x and height, lens radius, and its recess's own depth. */
+    signal: { x: number; h: number; radius: number; depth: number };
     /** The rear license plate, centred between the taillights, in a recess `margin` m larger all round. */
     plate: Plate & { margin: number };
     /** The hole in the surround's back wall into the engine bay, behind the grille: height and size. */
@@ -724,6 +726,8 @@ interface Opening {
   hole?: THREE.Vector2[];
   /** What the recess is lined with: `surround` for the nose's (dust settles in it), else `recess` (a hole once its lamp or plate is gone). */
   lining?: 'recess' | 'surround';
+  /** The recess's depth (m), where it isn't the openings' shared one. */
+  depth?: number;
 }
 
 const rect = (cx: number, cy: number, width: number, height: number) => [
@@ -751,6 +755,16 @@ const roundedRect = (cx: number, cy: number, width: number, height: number, radi
   return points;
 };
 
+/** How far (m) a signal light's opening reaches outside its lens: its chrome ring covers the gap. */
+const SIGNAL_GAP = 0.007;
+
+/** A circle, counter-clockwise. */
+const circle = (cx: number, cy: number, radius: number, segments = 12) =>
+  Array.from({ length: segments }, (_, i) => {
+    const a = (i / segments) * Math.PI * 2;
+    return new THREE.Vector2(cx + Math.cos(a) * radius, cy + Math.sin(a) * radius);
+  });
+
 /** Openings in an end panel. */
 function panelOpenings(bp: CarBlueprint, end: 'front' | 'rear'): Opening[] {
   const L = bp.openings;
@@ -761,6 +775,7 @@ function panelOpenings(bp: CarBlueprint, end: 'front' | 'rear'): Opening[] {
     const g = L.grille;
     const s = L.slot;
     openings.push({ outline: roundedRect(0, s.h + gy, s.width, s.height, s.radius) });
+    for (const side of [-1, 1]) openings.push({ outline: circle(side * L.signal.x, L.signal.h + gy, L.signal.radius + SIGNAL_GAP), depth: L.signal.depth });
     openings.push({ outline: roundedRect(0, h + gy, width, height, radius), hole: rect(0, g.h + gy, g.width, g.height), lining: 'surround' });
   } else {
     const { plate } = L;
@@ -956,7 +971,7 @@ function capWithOpenings(
   openings: Opening[],
   z: number,
   inward: number,
-  depth: number,
+  sharedDepth: number,
   ref: THREE.Vector3,
   tri: Tri,
   pinStraight: (p: THREE.Vector3) => void,
@@ -982,7 +997,7 @@ function capWithOpenings(
   for (const [a, b, c] of panel.tris) tri('shell', 'paint', points[a], points[b], points[c], ref);
   for (const outline of outlines) for (const p of outline) pinStraight(new THREE.Vector3(p.x, p.y, z));
 
-  for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess' }] of openings.entries()) {
+  for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess', depth = sharedDepth }] of openings.entries()) {
     // The centre from the outline as drawn: the added points would pull it toward long edges.
     const centre = sparse.reduce((sum, p) => sum.add(p), new THREE.Vector2()).divideScalar(sparse.length);
     const opening = outlines[n];

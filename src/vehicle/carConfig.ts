@@ -346,6 +346,10 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     tail: { x: 0.628, h: 0.795, width: 0.565, height: 0.13, radius: 0.035 },
     // Between the guards, after a Dodge Challenger's; the plate's bracket is bolted on above and below it.
     slot: { h: 0.38, width: 0.8, height: 0.055, radius: 0.02 },
+    // Outside the guards, under the headlights, after a Dodge Challenger's.
+    // The nose's shape moves the panel back there more than what's behind it, which leaves ≈5.5 cm
+    // of the recess's depth: just enough for the lamp's housing and socket.
+    signal: { x: 0.66, h: 0.38, radius: 0.04, depth: 0.14 },
     // Between the taillights, after a Plymouth Barracuda's; an American plate, 12 × 6 inches.
     plate: { h: 0.775, width: 0.3, height: 0.15, radius: 0.015, margin: 0.012 },
     grille: { h: 0.7, width: 0.94, height: 0.15 },

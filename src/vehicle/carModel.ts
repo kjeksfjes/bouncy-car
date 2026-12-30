@@ -338,9 +338,11 @@ export interface CarModel {
   brakeLight: THREE.MeshStandardMaterial;
   /** The headlight lenses' own lamp, this car's alone, lit while its headlights are on. */
   headLight: THREE.MeshStandardMaterial;
-  /** The headlights' chrome rings and the side markers' lenses, this car's own, for the dust at each end (see withFixtureDust). */
+  /** The front signal lights' lenses', this car's alone, lit with the headlights (as parking lights). */
+  signalLight: THREE.MeshStandardMaterial;
+  /** The front lights' chrome rings, and the side markers' and signal lights' lenses, this car's own, for the dust at each end (see withFixtureDust). */
   dustyFixtures: { front: THREE.MeshStandardMaterial[]; back: THREE.MeshStandardMaterial[] };
-  /** The taillights' insides' own materials, each lamp's bulbs included (see lampInside), for disposal. */
+  /** The tail- and signal lights' insides' own materials, each lamp's bulbs included (see lampInside), for disposal. */
   lampInsides: THREE.Material[];
   /** The linkage's steel and alloy, this car's own, for the dust under it. */
   dustyUnder: THREE.MeshStandardMaterial[];
@@ -382,10 +384,12 @@ interface CarMaterials {
   taillight: THREE.Material;
   marker: THREE.Material;
   rearMarker: THREE.Material;
+  signal: THREE.Material;
   /** Smashed lenses: a bare reflector bowl for headlights, unlit coloured plastic for the rest. */
   brokenHead: THREE.Material;
   brokenTail: THREE.Material;
   brokenMarker: THREE.Material;
+  brokenSignal: THREE.Material;
   /** Engine: cast-iron block and oil pan, painted valve covers, bare aluminium (intake, air cleaner, alternator), heat-bleached headers, the coolant tank's plastic. */
   engineBlock: THREE.Material;
   valveCover: THREE.Material;
@@ -543,11 +547,14 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       // paint and read as paint stuck on).
       marker: std('#b4571c', { emissive: '#3a1a06', emissiveIntensity: 0.2, roughness: 0.25 }),
       rearMarker: std('#7a1a20', { emissive: '#2a0508', emissiveIntensity: 0.2, roughness: 0.25 }),
+      // The front signal lights: orange glass moulded in rings, brightest over its bulb, as a headlight's.
+      signal: std('#e07a1c', { map: headlampTexture(), emissive: '#ff8a1e', emissiveMap: headlampTexture(), emissiveIntensity: 0.6, roughness: 0.3 }),
       // The glass left in a smashed headlight: the lens's own patterned glass, without its light (see smashedLens).
       brokenHead: std('#ffffff', { map: headlampTexture(), roughness: 0.25 }),
       // The glass left in smashed tail- and marker lights: their lenses' own colour, without the bulb's glow.
       brokenTail: std('#c4161f', { map: taillampTexture(), roughness: 0.6 }),
       brokenMarker: std('#b4571c', { roughness: 0.6 }),
+      brokenSignal: std('#e07a1c', { map: headlampTexture(), roughness: 0.6 }),
       engineBlock: std('#2c2d31', { roughness: 0.65, metalness: 0.35 }),
       valveCover: std('#df6328', { roughness: 0.45, metalness: 0.15 }),
       aluminium: std('#b7bdc4', { roughness: 0.45, metalness: 0.5 }),
@@ -1142,6 +1149,59 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     return { inside, bulbs, tie };
   };
 
+  /**
+   * A round lamp's inside (as lampInside), its lens `r` m in radius: a round housing with one bulb
+   * in its ringed socket in the middle and a screw either side; turned by `pose` from facing +Z.
+   * Each material's parts are one mesh.
+   */
+  const roundLampInside = (r: number, pose: THREE.Quaternion, group: THREE.Group): { inside: THREE.Object3D; bulbs: THREE.MeshStandardMaterial; tie: THREE.Vector3 } => {
+    const I = LAMP_INSIDE;
+    const bulbs = insideMats.bulb.clone();
+    bulbOwn.push(bulbs);
+    const SIDES = 16;
+    // Narrower than its lens, clear of the opening's walls: those run straight back, the lamp turned from them.
+    const w = r * 0.88;
+    const back = -0.022;
+    const floor = back - I.depth;
+    const rear = floor - I.backGap;
+    const rod = (radius: number, from: number, to: number, x = 0, sides = 12) =>
+      new THREE.CylinderGeometry(radius, radius, Math.abs(to - from), sides).rotateX(Math.PI / 2).translate(x, 0, (from + to) / 2);
+    /** An open cup from the lens's back to `end`, its closed end facing away from the lens. */
+    const cup = (radius: number, end: number) => [
+      new THREE.CylinderGeometry(radius, radius, back - end, SIDES, 1, true).rotateX(Math.PI / 2).translate(0, 0, (back + end) / 2),
+      new THREE.CircleGeometry(radius, SIDES).rotateY(Math.PI).translate(0, 0, end),
+    ];
+    const put = (into: THREE.Object3D, material: THREE.Material, geometries: THREE.BufferGeometry[]) => {
+      const merged = mergeGeometries(geometries);
+      geometries.forEach((g) => g.dispose());
+      if (!merged) throw new Error('Signal light inside failed to merge');
+      const mesh = new THREE.Mesh(merged.applyQuaternion(pose), material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      into.add(mesh);
+    };
+    const screws = [-1, 1].map((side) => side * w * 0.8);
+    // Seen from outside (hanging on its wire): the shell, the socket out of its back, studs and nuts.
+    put(group, insideMats.back, cup(w + I.backGap, rear));
+    put(group, insideMats.socket, [
+      rod(I.socket * 0.9, rear, rear - I.socketBack),
+      ...screws.flatMap((x) => [rod(I.stud, rear, rear - I.studLength, x, 6), rod(I.nut, rear, rear - I.nutHeight, x, 6)]),
+    ]);
+    // Seen through the hole in its lens.
+    const inside = new THREE.Group();
+    put(inside, insideMats.housing, cup(w, floor));
+    put(inside, insideMats.panel, [
+      new THREE.TorusGeometry(I.socket, I.ring, 6, 16).translate(0, 0, floor + I.ring / 2),
+      ...screws.map((x) => rod(I.boss, floor, floor + I.panelRise, x, 8)),
+    ]);
+    put(inside, insideMats.socket, [rod(I.socket, floor, floor + I.socketLength)]);
+    put(inside, insideMats.hole, screws.map((x) => new THREE.CircleGeometry(I.boss * 0.45, 8).translate(x, 0, floor + I.panelRise + 0.0005)));
+    put(inside, bulbs, [new THREE.SphereGeometry(I.bulb, 12, 8).translate(0, 0, floor + I.socketLength + I.bulb * 0.6)]);
+    inside.visible = false;
+    group.add(inside);
+    return { inside, bulbs, tie: new THREE.Vector3(0, 0, rear - I.socketBack).applyQuaternion(pose) };
+  };
+
   const brakeLight = (mat.taillight as THREE.MeshStandardMaterial).clone();
   withLampDust(brakeLight);
   withBulbLight(brakeLight, tail.width - 0.008);
@@ -1184,6 +1244,32 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     lights[lights.length - 1].smashed = ownSmashed;
     // Built facing +Z like the lens, at the panel's face (the lens stands 8 mm proud of it), then tilted.
     addGlow(new THREE.PlaneGeometry(tail.width * BRAKE_GLOW.size.x, tail.height * BRAKE_GLOW.size.y).translate(0, 0, 0.002).rotateX(tilt), brakeGlow, true);
+  }
+  // Signal lights under the front bumper: a round orange lens in a chrome ring, each in its own
+  // round opening, facing the way the nose panel does there (it's a V in plan).
+  const signalLight = own(mat.signal, false);
+  const signalSmashed: THREE.MeshStandardMaterial[] = [];
+  const signalAt = bp.openings.signal;
+  for (const side of [-1, 1]) {
+    const x = side * signalAt.x;
+    const slope = (dx: number, dh: number) =>
+      (endShift(bp, x + dx, signalAt.h + dh, bp.front) - endShift(bp, x - dx, signalAt.h - dh, bp.front)) / (2 * (dx + dh));
+    const facing = new THREE.Vector3(slope(0.01, 0), slope(0, 0.01), -1).normalize();
+    // Built facing +Z, then turned: up stays up.
+    const pose = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.asin(facing.y), Math.atan2(facing.x, facing.z), 0, 'YXZ'));
+    const r = signalAt.radius;
+    // Its lens as deep and as proud of the panel as a taillight's.
+    fixture(`signal-${side}`, 'marker', onEnd(x, signalAt.h, bp.front), facing, [
+      [new THREE.TorusGeometry(r * 1.1, 0.007, 4, 12).applyQuaternion(pose), headRing, origin],
+      [new THREE.CylinderGeometry(r, r, 0.03, 12).rotateX(Math.PI / 2).translate(0, 0, -0.007).applyQuaternion(pose), signalLight, origin],
+    ]);
+    const lamp = lights[lights.length - 1];
+    Object.assign(lamp, roundLampInside(r, pose, lamp.group));
+    // Its own smashed lens, lit by its own bulb if that survives (see CarLights.lightBulbs).
+    const ownSmashed = own(mat.brokenSignal, false);
+    withBreak(ownSmashed, false);
+    signalSmashed.push(ownSmashed);
+    lamp.smashed = ownSmashed;
   }
   // Side markers near each end, turned with the side as it curves in toward the end (in plan,
   // with the end shapes), standing MARKER_PROUD proud of it.
@@ -1434,7 +1520,8 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     smashedLens: smashed,
     brakeLight,
     headLight,
-    dustyFixtures: { front: [headRing, frontMarker, smashed.head, smashed.marker], back: [rearMarker, smashed.tail, ...tailSmashed] },
+    signalLight,
+    dustyFixtures: { front: [headRing, frontMarker, signalLight, smashed.head, smashed.marker, ...signalSmashed], back: [rearMarker, smashed.tail, ...tailSmashed] },
     lampInsides: [...Object.values(insideMats), ...bulbOwn],
     dustyUnder: [linkSteel, linkAlloy],
     lampGlows,
