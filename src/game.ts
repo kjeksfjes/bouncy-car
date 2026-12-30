@@ -527,7 +527,7 @@ export class Game {
     this.aiDebug = new AiDebugView(this.stage.scene, (x, z) => this.terrain.surfaceHeight(x, z));
     this.colliderView = new ColliderView(this.stage.scene);
     this.debris = new Debris(this.stage.scene, this.world, this.field, (x, z) => this.terrain.surfaceHeight(x, z));
-    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint, engine) => this.newCar(at, yaw, engine, paint), COUPE_70S.look.paint);
+    this.traffic = new Traffic(this.field, obstacles, this.terrain, (at, yaw, paint, engine, plate) => this.newCar(at, yaw, engine, paint, plate), COUPE_70S.look.paint);
     this.carLabels = new CarLabels(this.stage.scene, this.field, () => this.stage.renderer.getPixelRatio());
     this.positions = new PositionBoard(document.getElementById('hud')!);
     this.compass = new Compass(document.getElementById('hud')!);
@@ -636,8 +636,8 @@ export class Game {
     this.carLabels.update(dt, this.traffic.cars, this.car.position, this.stage.camera, canvas.clientHeight, !this.photoMode && !this.mapView);
   }
 
-  private newCar(position: THREE.Vector3, yaw: number, engine: EngineTune, paint?: string): Car {
-    const car = new Car(COUPE_70S, this.world, this.stage.scene, this.debris, position, yaw, engine, paint);
+  private newCar(position: THREE.Vector3, yaw: number, engine: EngineTune, paint?: string, plate?: string): Car {
+    const car = new Car(COUPE_70S, this.world, this.stage.scene, this.debris, position, yaw, engine, paint, plate);
     car.events = fanOut(this.audio, this.juice, this.birds, this.litter, {
       impact: (...hit) => this.crashed(...hit),
       glass: (broken) => this.broke(broken),

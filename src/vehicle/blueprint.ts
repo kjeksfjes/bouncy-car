@@ -55,7 +55,7 @@ export interface CarBlueprint {
   mirror: { z: number; size: readonly [number, number, number] };
   /**
    * Openings cut into the nose and tail panels, each with a dark recess behind it: the front
-   * surround (holding the headlights and grille), the taillights and the license plates.
+   * surround (holding the headlights and grille), the slot under it, the taillights and the rear plate.
    */
   openings: {
     /** Headlights inside the surround: x of each per side, centre height, lens radius. */
@@ -64,8 +64,10 @@ export interface CarBlueprint {
     surround: { h: number; width: number; height: number; radius: number };
     /** One rounded-rectangle taillight hole per side: centre x and height, size, corner radius. */
     tail: { x: number; h: number; width: number; height: number; radius: number };
-    /** License plate recesses below the bumpers, centred: height and size. */
-    plates: { front: { h: number; width: number; height: number }; rear: { h: number; width: number; height: number } };
+    /** The air slot under the front bumper, centred, behind the plate: height, size, corner radius. */
+    slot: { h: number; width: number; height: number; radius: number };
+    /** The rear license plate, centred between the taillights, in a recess `margin` m larger all round. */
+    plate: Plate & { margin: number };
     /** The hole in the surround's back wall into the engine bay, behind the grille: height and size. */
     grille: { h: number; width: number; height: number };
     /** Depth of the recess behind each lamp opening (m). */
@@ -82,8 +84,10 @@ export interface CarBlueprint {
   tail: EndShape;
   /** Chrome bumpers at each end (see Bumper). */
   bumpers: { front: Bumper; rear: Bumper };
-  /** Fuel filler cap, centred on the tail panel: height and radius. */
-  fillerCap: { h: number; radius: number };
+  /** The front license plate, centred, on a bracket from the panel under the bumper: its face `proud` m in front of it. */
+  frontPlate: Plate & { proud: number };
+  /** Fuel filler cap on the tail panel: x, height and radius. */
+  fillerCap: { x: number; h: number; radius: number };
   /** Twin exhaust under the floor, mirrored to both sides. Heights as for the body. */
   exhaust: {
     /** Pipe centre line on the right side, [x, height, z], from the manifold to the tip. */
@@ -108,6 +112,14 @@ export interface EndShape {
   blend: number;
 }
 
+/** A license plate: its middle's height, its size and corner radius. */
+export interface Plate {
+  h: number;
+  width: number;
+  height: number;
+  radius: number;
+}
+
 /**
  * A bumper: a chrome section swept along a path in plan, straight across the end of the car,
  * round a 90° arc at each corner and back along the sides (before the end shapes bend it).
@@ -123,10 +135,10 @@ export interface Bumper {
   halfStraight: number;
   wrapRadius: number;
   wrapReturn: number;
-  /** Vertical guards on the face, mirrored to both sides: x, bottom and top heights. */
-  guards: { x: number; bottom: number; top: number };
   /** Where the lower edge rises over the license plate: half width and rise. */
   notch?: { halfWidth: number; rise: number };
+  /** Vertical guards on the face, mirrored to both sides: x, bottom and top heights. */
+  guards: { x: number; bottom: number; top: number };
 }
 
 export function sample(curve: Curve, z: number): number {
@@ -743,13 +755,17 @@ const roundedRect = (cx: number, cy: number, width: number, height: number, radi
 function panelOpenings(bp: CarBlueprint, end: 'front' | 'rear'): Opening[] {
   const L = bp.openings;
   const gy = bp.groundY;
-  const plate = L.plates[end];
-  const openings: Opening[] = [{ outline: rect(0, plate.h + gy, plate.width, plate.height) }];
+  const openings: Opening[] = [];
   if (end === 'front') {
     const { h, width, height, radius } = L.surround;
     const g = L.grille;
+    const s = L.slot;
+    openings.push({ outline: roundedRect(0, s.h + gy, s.width, s.height, s.radius) });
     openings.push({ outline: roundedRect(0, h + gy, width, height, radius), hole: rect(0, g.h + gy, g.width, g.height), lining: 'surround' });
   } else {
+    const { plate } = L;
+    const m = plate.margin;
+    openings.push({ outline: roundedRect(0, plate.h + gy, plate.width + 2 * m, plate.height + 2 * m, plate.radius + m) });
     const { x, h, width, height, radius } = L.tail;
     for (const side of [-1, 1]) openings.push({ outline: roundedRect(side * x, h + gy, width, height, radius) });
   }
@@ -971,8 +987,9 @@ function capWithOpenings(
     const centre = sparse.reduce((sum, p) => sum.add(p), new THREE.Vector2()).divideScalar(sparse.length);
     const opening = outlines[n];
     const hole = sparseHole && densify(sparseHole, END_PANEL_EDGE);
-    // Inset toward the centre, then a front ring (at the panel) and a back ring (at depth).
-    const rim = opening.map((p) => p.clone().sub(centre).setLength(p.distanceTo(centre) - RECESS_INSET).add(centre));
+    // Inset across and up alike (a long slot's walls too), then a front ring (at the panel) and a back ring (at depth).
+    const inset = (d: number) => Math.sign(d) * Math.max(0, Math.abs(d) - RECESS_INSET);
+    const rim = opening.map((p) => new THREE.Vector2(centre.x + inset(p.x - centre.x), centre.y + inset(p.y - centre.y)));
     const front = rim.map((p) => new THREE.Vector3(p.x, p.y, z + inward * RECESS_START));
     const back = rim.map((p) => new THREE.Vector3(p.x, p.y, z + inward * depth));
     const axis = new THREE.Vector3(centre.x, centre.y, z + (inward * depth) / 2);

@@ -311,7 +311,7 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     [-2.46, 0.845], [-2.4, 0.875], [-2.33, 0.91], [-1.6, 0.98], [-0.77, 1.04], [0, 1.03], [0.9, 1.04],
     [1.53, 1.07], [2.0, 1.05], [2.32, 1.03], [2.44, 0.985],
   ],
-  // The valances come down below the bumpers to carry the plates (front and rear views): to
+  // The valances come down below the bumpers (front and rear views): to
   // 0.31 at the nose and 0.36 at the tail, just above the exhaust tips.
   rocker: [[-2.46, 0.31], [-2.25, 0.32], [-2.0, 0.33], [2.0, 0.33], [2.3, 0.345], [2.44, 0.36]],
   crown: 0.03,
@@ -341,11 +341,13 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     head: { x: [0.57, 0.765], h: 0.7, radius: 0.066 },
     surround: { h: 0.7, width: 1.72, height: 0.2, radius: 0.05 },
     // Rear view: two separate rounded taillights in the outer thirds of the tail panel, with the
-    // filler cap between them and the plate below the bumper; heights placed by their share of
+    // plate and the filler cap between them; heights placed by their share of
     // the tail panel, since that view is drawn out of proportion vertically.
     tail: { x: 0.628, h: 0.795, width: 0.565, height: 0.13, radius: 0.035 },
-    // Wider than the drawing's plates, by choice.
-    plates: { front: { h: 0.385, width: 0.38, height: 0.13 }, rear: { h: 0.4375, width: 0.38, height: 0.135 } },
+    // Between the guards, after a Dodge Challenger's; the plate's bracket is bolted on above and below it.
+    slot: { h: 0.38, width: 0.8, height: 0.055, radius: 0.02 },
+    // Between the taillights, after a Plymouth Barracuda's; an American plate, 12 × 6 inches.
+    plate: { h: 0.775, width: 0.3, height: 0.15, radius: 0.015, margin: 0.012 },
     grille: { h: 0.7, width: 0.94, height: 0.15 },
     depth: 0.06,
   },
@@ -370,9 +372,12 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     cornerX: 1,
     blend: 0.5,
   },
-  fillerCap: { h: 0.78, radius: 0.03 },
+  // Its bottom level with the panel's, its top up in the bumper's notch, after a Dodge Challenger's.
+  frontPlate: { h: 0.385, width: 0.3, height: 0.15, radius: 0.015, proud: 0.035 },
+  // Midway between the plate and the right taillight.
+  fillerCap: { x: 0.254, h: 0.795, radius: 0.03 },
   // Front and rear views: bumpers wrap round the corners and back along the sides, each with two
-  // vertical guards reaching ≈10 cm below it; the rear one rises over the plate. Heights from
+  // vertical guards reaching ≈10 cm below it; the front one rises over the plate. Heights from
   // those views (the side view draws both ≈10 cm higher). The returns end just outside the sides.
   // A bumper follows the end shape only at its centre height, so its gap clears the panel at its
   // top edge (the nose panel leans ≈2 cm further out there).
@@ -380,11 +385,11 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     front: {
       h: 0.5, gap: 0.075, height: 0.12, depth: 0.1, halfStraight: 0.9, wrapRadius: 0.12, wrapReturn: 0.12,
       guards: { x: 0.445, bottom: 0.36, top: 0.58 },
+      notch: { halfWidth: 0.17, rise: 0.055 },
     },
     rear: {
       h: 0.56, gap: 0.065, height: 0.12, depth: 0.1, halfStraight: 0.9, wrapRadius: 0.12, wrapReturn: 0.12,
       guards: { x: 0.59, bottom: 0.42, top: 0.64 },
-      notch: { halfWidth: 0.22, rise: 0.035 },
     },
   },
   // Traced from the underside and rear views (ref/1970s-muscle-car/back-underside.png, ≈234 px/m measured

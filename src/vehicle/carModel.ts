@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { withBreak } from './smashedLens';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, type CarBlueprint, type Panels } from './blueprint';
+import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, type CarBlueprint, type Panels, type Plate } from './blueprint';
 import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
+import { plateSolids, plateTexture } from './licensePlate';
 import { addWearAttributes, paintWithWear } from './paintWear';
 import { addDustAttribute, addSnowAttributes, withSnow } from './snowCover';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
@@ -324,6 +325,8 @@ export interface CarModel {
   root: THREE.Group;
   /** The cabin's lid (see cabinLid): the car shows it only while sunk deep enough to need it. */
   cabinLid: THREE.Mesh;
+  /** Its license plates' own material. */
+  number: THREE.MeshStandardMaterial;
   /** The exhaust tips' mouths, left then right (car-local), and the way each points (unit). */
   exhaustMouths: { at: THREE.Vector3; dir: THREE.Vector3 }[];
   pieces: CarPiece[];
@@ -394,6 +397,8 @@ interface CarMaterials {
   plate: THREE.Material;
   /** Unpainted cast and galvanised metal: gearbox, differential, fuel tank. */
   alloy: THREE.Material;
+  /** The license plates, with this car's own number (see licensePlate). */
+  number: THREE.MeshStandardMaterial;
 }
 
 /** Pieces the crush moves as a whole instead of crumpling: an engine block doesn't fold. */
@@ -494,23 +499,26 @@ function liningShade(bp: CarBlueprint, positions: number[], lining: boolean): TH
 const materialCache = new WeakMap<CarConfig, Omit<CarMaterials, PaintedMaterial>>();
 
 /** The materials whose colour is the car's paint. */
-type PaintedMaterial = 'paint' | 'lining' | 'bay';
+type PaintedMaterial = 'paint' | 'lining' | 'bay' | 'number';
 
 const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
 
-function materialsFor(cfg: CarConfig, paint: string): CarMaterials {
+function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterials {
   // Panels are solid (see solidify), so ordinary front-face rendering is enough.
   const paintMaterial = std(paint, { roughness: 0.4, metalness: 0.25 });
   // Chips and scratches (see paintWear).
   paintWithWear(paintMaterial);
   const bay = std(paint, { color: new THREE.Color(paint).multiplyScalar(LINING.bayShade), roughness: LINING.roughness, metalness: 0.1 });
   withSnow(bay, false);
+  const number = std('#ffffff', { map: plateTexture(plate), roughness: 0.6 });
+  withSnow(number);
   return {
     ...sharedMaterials(cfg),
     paint: paintMaterial,
     lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
     bay,
+    number,
   };
 }
 
@@ -633,6 +641,9 @@ const GUARD_FACE = 0.45;
 /** The rubber strip down the guard's face: its half width as a share of the guard's, and how far (m) it stands proud (and sinks in). */
 const GUARD_RUBBER = { width: 0.35, proud: 0.004 };
 
+/** How far (m) past its half width a bumper's notch takes to come down to the lower edge. */
+const NOTCH_SHOULDER = 0.05;
+
 /**
  * A bumper (see Bumper) in car-local space, before the end shapes: its section swept along the
  * path in plan, subdivided so it bends with dents and crush, with the guards merged in.
@@ -643,7 +654,11 @@ function bumperGeometry(bp: CarBlueprint, end: 'front' | 'rear'): THREE.BufferGe
   // Path points in plan as (x, d, normal x, normal d): d runs back toward the car, the normal
   // points away from it. Right half: straight, corner arc, return; mirrored for the left.
   const half: [number, number, number, number][] = [];
-  for (let i = 0; i <= 8; i++) half.push([(S * i) / 8, 0, 0, -1]);
+  const notch = spec.notch;
+  // Evenly along the straight, and at the notch's shoulders (without even points crowding those).
+  const shoulders = notch ? [0, 0.5, 1].map((k) => notch.halfWidth + k * NOTCH_SHOULDER) : [];
+  const straight = Array.from({ length: 9 }, (_, i) => (S * i) / 8).filter((x) => shoulders.every((s) => Math.abs(x - s) > NOTCH_SHOULDER / 2));
+  for (const x of [...straight, ...shoulders].sort((a, b) => a - b)) half.push([x, 0, 0, -1]);
   for (let i = 1; i <= 4; i++) {
     const a = (i / 4) * (Math.PI / 2);
     half.push([S + R * Math.sin(a), R - R * Math.cos(a), Math.sin(a), -Math.cos(a)]);
@@ -654,18 +669,13 @@ function bumperGeometry(bp: CarBlueprint, end: 'front' | 'rear'): THREE.BufferGe
   const zc = end === 'front' ? bp.front - spec.gap : bp.rear + spec.gap;
   const back = end === 'front' ? 1 : -1;
   const y0 = spec.h + bp.groundY;
-  /** Rises the lower half of the section over the plate (none at the top edge). */
-  const lift = (x: number, up: number) => {
-    const n = spec.notch;
-    if (!n) return 0;
-    const k = 1 - THREE.MathUtils.smoothstep(Math.abs(x), n.halfWidth, n.halfWidth + 0.04);
-    return n.rise * k * (0.5 - up);
-  };
+  /** How far the section rises over the plate at x: all of it at its lower edge, none at its upper. */
+  const lift = (x: number, up: number) =>
+    notch ? notch.rise * (1 - THREE.MathUtils.smoothstep(Math.abs(x), notch.halfWidth, notch.halfWidth + NOTCH_SHOULDER)) * (0.5 - up) : 0;
   const rings = path.map(([x, d, nx, nd]) =>
     BUMPER_SECTION.map(([out, up]) => {
       const u = out * spec.depth;
-      const px = x + nx * u;
-      return new THREE.Vector3(px, y0 + up * spec.height + lift(px, up), zc + back * (d + nd * u));
+      return new THREE.Vector3(x + nx * u, y0 + up * spec.height + lift(x, up), zc + back * (d + nd * u));
     }),
   );
   const centres = rings.map((ring) => ring.reduce((c, p) => c.add(p), new THREE.Vector3()).divideScalar(ring.length));
@@ -794,9 +804,12 @@ function hubcapGeometry(radius: number, side: number): THREE.BufferGeometry {
 /** Pieces inside the car, by name, that snow never reaches (see snowCover): the cabin, the engine bay's engine and the spare in the boot. */
 const SNOW_INSIDE = /^(interior|engine|spare)/;
 
-/** Builds the car from its blueprint: lofted body parts plus lights, grille, bumpers and wheels. */
-export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
-  const mat = materialsFor(cfg, paint);
+/**
+ * Builds the car from its blueprint: lofted body parts plus lights, grille, bumpers and wheels.
+ * @param number what its license plates say
+ */
+export function buildCarModel(cfg: CarConfig, paint: string, number: string): CarModel {
+  const mat = materialsFor(cfg, paint, number);
   const bp = cfg.blueprint;
   const gy = bp.groundY;
   const root = new THREE.Group();
@@ -1220,26 +1233,70 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   grilleParts.forEach(([g]) => bendEnds(bp, g));
   assemble('grille', grilleParts);
 
-  // License plates in their recesses below the bumpers, and the fuel filler cap between the
-  // taillights; all small trim that can be knocked off.
-  for (const end of ['front', 'rear'] as const) {
-    const plate = bp.openings.plates[end];
-    const z = end === 'front' ? bp.front : bp.rear;
-    const tilt = endTilt(z, 0, plate.h);
-    const facing = facingAt(tilt).multiplyScalar(end === 'front' ? -1 : 1);
-    const centre = onEnd(0, plate.h, z).addScaledVector(facing, -0.02);
-    // The plate face fills its recess, leaving a 2.5 cm margin around it; a dark frame behind it.
-    const [faceW, faceH] = [plate.width - 0.05, plate.height - 0.025];
-    assemble(`plate-${end}`, [
-      [new THREE.BoxGeometry(faceW + 0.02, faceH + 0.015, 0.006).rotateX(tilt).translate(centre.x, centre.y, centre.z), mat.dark],
-      [new THREE.BoxGeometry(faceW, faceH, 0.008).rotateX(tilt).translate(centre.x, centre.y, centre.z), mat.plate],
-    ]);
+  // License plates (the front one on a bracket from the panel under the bumper, the rear one in its
+  // recess between the taillights) and the fuel filler cap beside it; all small trim that can be knocked off.
+  const plateAt = (plate: Plate, place: (g: THREE.BufferGeometry) => THREE.BufferGeometry): [THREE.BufferGeometry, THREE.Material][] => {
+    const { sheet, bolts } = plateSolids(plate.width, plate.height, plate.radius);
+    return [
+      ...sheet.map((g): [THREE.BufferGeometry, THREE.Material] => [place(g), mat.number]),
+      ...bolts.map((g): [THREE.BufferGeometry, THREE.Material] => [place(g), mat.chrome]),
+    ];
+  };
+  const front = bp.frontPlate;
+  const faceZ = onEnd(0, front.h, bp.front).z - front.proud;
+  // Its bracket, one pressed sheet: flat behind the plate, its sides bent back to the panel past the
+  // slot, a foot out along the panel from each. Below and across the slot the foot is upright; above
+  // it, it's bent to lie on the panel, which leans forward there. Bolted on in both parts (`bolts`:
+  // their heights). Laid out by eye, after a period muscle car's.
+  const bracket = { half: 0.1, from: 0.325, to: 0.445, sheet: 0.003, foot: 0.028, sunk: 0.006, bolts: [0.339, 0.427], boltRadius: 0.007 };
+  const tall = bracket.to - bracket.from;
+  const midH = (bracket.from + bracket.to) / 2;
+  // The back of the plate's own sheet.
+  const behind = faceZ + 0.003;
+  const brackets: [THREE.BufferGeometry, THREE.Material][] = [
+    [new THREE.BoxGeometry(bracket.half * 2, tall, bracket.sheet).translate(0, midH + gy, behind + bracket.sheet / 2), mat.dark],
+  ];
+  // The panel as drawn: its facets run straight between their corners, off the end shape's curve.
+  const shell = pieces.find((p) => p.name === 'shell')!.mesh;
+  shell.updateMatrixWorld();
+  const ray = new THREE.Raycaster();
+  const panelZ = (x: number, h: number) => {
+    ray.set(at(x, h, bp.front - 1), new THREE.Vector3(0, 0, 1));
+    const hit = ray.intersectObject(shell, false)[0];
+    if (!hit) throw new Error('No nose panel behind the front plate');
+    return hit.point.z;
+  };
+  // Just over the slot's upper edge.
+  const slot = bp.openings.slot;
+  const bend = slot.h + slot.height / 2 + 0.003;
+  for (const side of [-1, 1]) {
+    const x = side * (bracket.half - bracket.sheet / 2);
+    const to = panelZ(x, bracket.from) + bracket.sunk;
+    brackets.push([new THREE.BoxGeometry(bracket.sheet, tall, to - behind).translate(x, midH + gy, (behind + to) / 2), mat.dark]);
+    const footX = side * (bracket.half + bracket.foot / 2 - bracket.sheet);
+    // Along the panel, which falls back from the middle (the nose is a V in plan).
+    const turn = -Math.atan((panelZ(footX + 0.01, bracket.from) - panelZ(footX - 0.01, bracket.from)) / 0.02);
+    for (const [k, [h0, h1]] of [[bracket.from, bend], [bend, bracket.to]].entries()) {
+      const z0 = panelZ(footX, h0);
+      const lean = (panelZ(footX, h1) - z0) / (h1 - h0);
+      const onPanel = (g: THREE.BufferGeometry, h: number, out: number) =>
+        g.rotateX(Math.atan(lean)).rotateY(turn).translate(footX, h + gy, z0 + lean * (h - h0) - out);
+      brackets.push(
+        [onPanel(new THREE.BoxGeometry(bracket.foot, Math.hypot(h1 - h0, lean * (h1 - h0)), bracket.sheet), (h0 + h1) / 2, bracket.sheet / 2), mat.dark],
+        [onPanel(new THREE.CylinderGeometry(bracket.boltRadius, bracket.boltRadius, 0.005, 6).rotateX(Math.PI / 2), bracket.bolts[k], bracket.sheet + 0.0025), mat.steel],
+      );
+    }
   }
+  assemble('plate-front', [...plateAt(front, (g) => g.rotateY(Math.PI).translate(0, front.h + gy, faceZ)), ...brackets]);
+  const rear = bp.openings.plate;
+  const rearTilt = endTilt(bp.rear, 0, rear.h);
+  const rearAt = onEnd(0, rear.h, bp.rear).addScaledVector(facingAt(rearTilt), -0.02);
+  assemble('plate-rear', plateAt(rear, (g) => g.rotateX(rearTilt).translate(rearAt.x, rearAt.y, rearAt.z)));
   // Half sunk into the panel: between the openings the tail panel is a few large flat
   // triangles, which can sit a centimetre off the end shape's curve.
   const cap = bp.fillerCap;
-  const capTilt = endTilt(bp.rear, 0, cap.h);
-  const capAt = onEnd(0, cap.h, bp.rear);
+  const capTilt = endTilt(bp.rear, cap.x, cap.h);
+  const capAt = onEnd(cap.x, cap.h, bp.rear);
   const capTop = capAt.clone().addScaledVector(facingAt(capTilt), 0.012);
   assemble('filler-cap', [
     [new THREE.CylinderGeometry(cap.radius, cap.radius, 0.02, 10).rotateX(Math.PI / 2 + capTilt).translate(capAt.x, capAt.y, capAt.z), mat.chrome],
@@ -1369,6 +1426,7 @@ export function buildCarModel(cfg: CarConfig, paint: string): CarModel {
   return {
     root,
     cabinLid: lid,
+    number: mat.number,
     exhaustMouths,
     pieces,
     wheels,

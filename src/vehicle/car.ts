@@ -9,6 +9,7 @@ import { SNOW_KINDS, type GroundMix } from '../world/biome';
 import type { FluidKind, FluidStain } from '../world/fluids';
 import type { TerrainField } from '../world/terrainField';
 import type { CarConfig } from './carConfig';
+import { OWN_PLATE } from './licensePlate';
 import { buildCarModel, GLASS_OPACITY, GLASS_TINT, type CarModel, type CarPiece, type WheelVisual } from './carModel';
 import { hullBoxes, rearViewHang } from './blueprint';
 import { Crush, type CrushEnd } from './crush';
@@ -436,6 +437,8 @@ export class Car {
     /** How its engine sounds (see ENGINE_TUNES). */
     readonly engineTune: EngineTune,
     paint = cfg.look.paint,
+    /** What its license plates say (see licensePlate). */
+    plate = OWN_PLATE,
   ) {
     const [cx, cy, cz] = cfg.centerOfMass;
     const [ix, iy, iz] = cfg.inertia;
@@ -513,7 +516,7 @@ export class Car {
     this.hullCenter = envelope.getCenter(new THREE.Vector3());
     this.hullHalf = envelope.getSize(new THREE.Vector3()).multiplyScalar(0.5);
 
-    this.model = buildCarModel(cfg, paint);
+    this.model = buildCarModel(cfg, paint, plate);
     // The body as drawn (the hull's boxes sit lower and narrower than its roof and mirrors), built at the origin.
     this.model.root.updateMatrixWorld(true);
     const drawn = new THREE.Box3().setFromObject(this.model.root);
@@ -2158,6 +2161,8 @@ export class Car {
     for (const material of [...this.model.dustyFixtures.front, ...this.model.dustyFixtures.back, ...this.model.dustyUnder]) material.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
     for (const material of this.model.lampInsides) material.dispose();
+    this.model.number.map!.dispose();
+    this.model.number.dispose();
     // Each wheel's own materials (see WheelVisual.dusty).
     for (const wheel of this.model.wheels) for (const material of wheel.dusty) material.dispose();
   }
