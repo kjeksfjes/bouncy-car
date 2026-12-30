@@ -107,6 +107,8 @@ const APRON = {
 };
 /** The two wires between the voltage regulator and the alternator: ignition and field. Only their colours are used (see byColour). */
 const WIRES = ['#2b4c96', '#2f7a40'].map((color) => new THREE.MeshStandardMaterial({ color }));
+/** The heater fan's ground wire (its colour only, as WIRES). */
+const GROUND_WIRE = new THREE.MeshStandardMaterial({ color: '#7a4f2c' });
 /** Segments round a spring tower: its foot's arc starts and ends on the drum's edges. */
 const TOWER_SEGMENTS = 16;
 
@@ -620,14 +622,49 @@ export function engineParts(
     [inlet[0] + 0.012, inlet[1] - 0.007, inlet[2]],
   ], 0.026, mat.dark));
 
-  // On the firewall: the heater box (right) with the two pipes the heater hoses run onto (through
-  // to the heater core in the cabin), both coming from fittings at the back of the intake; and the
+  // On the firewall: what shows of the heater (right), whose box is on the other side, under the
+  // dash; the two pipes the heater hoses run onto, both coming from fittings at the back of the
+  // intake; and the
   // brake booster (left, the driver's side), a broad shallow drum with its seam, the master cylinder
   // coming forward out of it and the twin-chamber fluid reservoir on top.
   const wall = FIREWALL_Z;
-  put(box(0.26, 0.13, 0.05), mat.engineBlock, 0.3, 0.76, wall - 0.025);
+  // The heater's pipes come through a rubber seal, a plate screwed on between them; three nuts hold its box.
+  const pipes = { x: 0.3, h: 0.75 };
+  put(box(0.19, 0.062, 0.006), mat.dark, pipes.x, pipes.h, wall - 0.002);
+  put(chamfered(0.176, 0.005, 0.048, 0.003, 0.4), mat.steel, pipes.x, pipes.h, wall - 0.0065, 0, -Math.PI / 2);
+  drum(0.0065, 0.006, 6, mat.alloy, pipes.x, pipes.h, wall - 0.012);
+  for (const [x, h] of [[0.19, 0.87], [0.33, 0.9], [0.42, 0.68]]) {
+    drum(0.013, 0.003, 10, mat.steel, x, h, wall - 0.0015);
+    drum(0.0085, 0.008, 6, mat.alloy, x, h, wall - 0.006);
+    drum(0.004, 0.02, 6, mat.steel, x, h, wall - 0.01);
+  }
+  // Its fan's motor sticks out through the firewall beside them: a black can on a round flange with four
+  // bolts, a little rubber hose under it that brings it cooling air, a wire through a grommet, and
+  // its ground wire to the plate's screw.
+  const fan = { x: 0.475, h: 0.865, r: 0.05, face: wall - 0.082 };
+  drum(0.079, 0.004, 20, mat.dark, fan.x, fan.h, wall - 0.001);
+  drum(0.074, 0.005, 20, mat.steel, fan.x, fan.h, wall - 0.005);
+  for (let i = 0; i < 4; i++) {
+    const a = ((i + 0.5) * Math.PI) / 2;
+    drum(0.0065, 0.006, 6, mat.alloy, fan.x + Math.cos(a) * 0.063, fan.h + Math.sin(a) * 0.063, wall - 0.0105);
+  }
+  const can = wall - 0.006 - (fan.face + 0.012);
+  drum(fan.r, can, 18, mat.engineBlock, fan.x, fan.h, fan.face + 0.012 + can / 2);
+  drum(fan.r + 0.0015, 0.005, 18, mat.engineBlock, fan.x, fan.h, wall - 0.03);
+  put(new THREE.CylinderGeometry(fan.r, fan.r - 0.012, 0.012, 18), mat.engineBlock, fan.x, fan.h, fan.face + 0.006, 0, Math.PI / 2);
+  drum(0.014, 0.008, 10, mat.engineBlock, fan.x, fan.h, fan.face - 0.003);
+  const air = wall - 0.05;
+  rod([fan.x, fan.h - 0.045, air], [fan.x, fan.h - 0.062, air], 0.0075, 8, mat.engineBlock);
+  tube([[fan.x, fan.h - 0.053, air], [fan.x, fan.h - 0.074, air], [fan.x, fan.h - 0.092, air + 0.012], [fan.x, fan.h - 0.099, wall - 0.018], [fan.x, fan.h - 0.099, wall - 0.002]], 0.0095, mat.dark, 0.01);
+  drum(0.014, 0.008, 10, mat.dark, fan.x, fan.h - 0.099, wall - 0.003);
+  const feed = { x: 0.585, h: 0.905 };
+  drum(0.009, 0.01, 8, mat.dark, feed.x, feed.h, wall - 0.004);
+  tube([[fan.x + 0.034, fan.h + 0.012, fan.face + 0.004], [fan.x + 0.05, fan.h + 0.024, fan.face - 0.002], [fan.x + 0.074, fan.h + 0.036, fan.face + 0.018], [feed.x - 0.012, feed.h + 0.004, wall - 0.03], [feed.x, feed.h, wall - 0.004]], 0.0028, mat.dark, 0.01);
+  bending(() => 0, () => tube([
+    [fan.x - 0.034, fan.h - 0.012, fan.face + 0.004], [fan.x - 0.052, fan.h - 0.026, fan.face], [fan.x - 0.078, fan.h - 0.052, wall - 0.05], [pipes.x + 0.07, pipes.h + 0.044, wall - 0.018], [pipes.x + 0.025, pipes.h + 0.022, wall - 0.014], [pipes.x + 0.004, pipes.h + 0.004, wall - 0.0125],
+  ], 0.0024, GROUND_WIRE, 0.01));
   for (const [x, z, end] of [[0.07, REAR - 0.075, 0.24], [0.112, REAR - 0.1, 0.36]]) {
-    drum(0.012, 0.05, 8, mat.steel, end, 0.75, wall - 0.065);
+    drum(0.012, 0.088, 8, mat.steel, end, pipes.h, wall - 0.046);
     cuff([end, 0.75, wall - 0.066], [end, 0.75, wall - 0.102], 0.017, true);
     onEngine(() => {
       rod([x, 0.735, z], [x + 0.004, 0.772, z + 0.03], 0.012, 8, mat.steel);
