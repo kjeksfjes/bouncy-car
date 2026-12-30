@@ -199,6 +199,8 @@ const INITIAL_CHUNKS = 25;
 /** AI cars only need ground under them (they're beyond the fog when far away). */
 const AI_STREAM_RADIUS = 1;
 
+/** Whether the AI cars' driving is recorded (see AiTrace): always on the dev server, so dev mode can be switched on to save what just happened. */
+const TRACING = import.meta.env.DEV;
 /** Dev only: ?nohood (see newCar). */
 const NO_HOOD = import.meta.env.DEV && new URLSearchParams(location.search).has('nohood');
 
@@ -981,7 +983,7 @@ export class Game {
     /** Game time this frame: slowed down in slow motion. */
     const gt = dt * this.timeScale;
     // The traces' clock stands still while paused, so a long look round doesn't push their records out.
-    if (this.devMode && !this.paused) this.traceDrivers(gt);
+    if (TRACING && !this.paused) this.traceDrivers(gt);
 
     if (this.paused) {
       this.pedals.follow(this.input.car());
@@ -1065,7 +1067,7 @@ export class Game {
         for (const car of cars) car.handleContactForce(e.collider1(), e.collider2(), force);
       });
       for (const car of cars) car.afterStep();
-      if (this.devMode) this.traceSteps();
+      if (TRACING) this.traceSteps();
       this.boulders.afterStep();
       this.cacti.afterStep();
       this.deadTrees.afterStep();

@@ -44,9 +44,13 @@ const AI = {
   clearancePerSpeed: 0.03,
   clearanceStep: 0.25,
   clearanceMin: 0.5,
-  /** Cost weights for picking a heading: off the route, turning, a tree in the way. */
+  /**
+   * Cost weights for picking a heading: off the route, turning (on open ground little, so having
+   * gone off to the side doesn't keep it there; among trees `costForestTurn`), a tree in the way.
+   */
   costOffRoute: 0.8,
-  costTurn: 0.6,
+  costTurn: 0.3,
+  costForestTurn: 0.6,
   costTree: 6,
   /**
    * On open ground, a heading whose turn comes within `hitClearance` m of a trunk or boulder (the
@@ -162,7 +166,9 @@ const AI = {
   /**
    * Steering for the flatter line: each heading it tries costs `costCrest` × the share of its
    * cruise speed it would have to give up now for the crests that way (the crest check above, from
-   * its cruise speed and without crestFloor, so a worse drop costs more). Worked out every
+   * its cruise speed and without crestFloor, so a worse drop costs more). The share of its way
+   * along the route a heading loses by going off to the side (1 − the cosine) costs as much: across
+   * the slope is always flatter, but there it gets on no faster. Worked out every
    * `crestEvery` s, as it samples the ground all along every heading.
    */
   costCrest: 2,
@@ -1107,6 +1113,9 @@ export class AiDriver {
     const candidates = forest ? this.A.forestCandidates : this.A.candidates;
     const spread = this.escape > 0 ? this.A.escapeSpread : forest ? this.A.forestSpread : this.A.spread;
     const costTree = forest ? this.A.costForestTree : this.A.costTree;
+    const costTurn = forest ? this.A.costForestTurn : this.A.costTurn;
+    // The way lost by going off to the side counts where crests do; not getting loose, which may take any way.
+    const costLostWay = forest || this.escape > 0 ? 0 : this.A.costCrest;
     // Faster where the tyres grip.
     const grip = car.grip;
     const gripScale = Math.pow(grip, this.A.gripSpeed);
@@ -1138,7 +1147,8 @@ export class AiDriver {
       debug?.fan.push({ yaw, clear: Math.min(treeDist, look), bumpy: crestCost > 0 });
       const cost =
         Math.abs(off) * this.A.costOffRoute +
-        Math.abs(wrapAngle(yaw - carYaw)) * this.A.costTurn +
+        (1 - Math.cos(off)) * costLostWay +
+        Math.abs(wrapAngle(yaw - carYaw)) * costTurn +
         (treeDist < look ? ((look - treeDist) / look) * costTree : 0) +
         (hitDist < look ? ((look - hitDist) / look) * this.A.costHit : 0) +
         crestCost +
