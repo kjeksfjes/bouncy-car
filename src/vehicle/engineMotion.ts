@@ -20,8 +20,8 @@ const TURNING = {
   /** The angle starts over after this many turns, to keep its precision in the shader. */
   wrap: 1000,
 };
-/** The maker's print on a belt: how many along it, how much of the way each one covers, its colour, and how strong it is. By eye. */
-const PRINT = { count: 3, share: 0.35, colour: '#b9b7ab', strength: 0.45 };
+/** The maker's print on a belt: how many along it, how much of the way each one covers, and its colour: worn, just lighter than the rubber (#1c1d20). By eye. */
+const PRINT = { count: 3, share: 0.35, colour: '#3a3b3e' };
 
 /** Makes `geo` turn about the shaft at (x, y), `ratio` times as fast as the crankshaft. */
 export function turnAbout(geo: THREE.BufferGeometry, x: number, y: number, ratio: number): void {
@@ -98,7 +98,7 @@ vBelt = vec2( aBelt.x - engineTurn * aBelt.y, aBelt.y );`,
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${f(print.r)}, ${f(print.g)}, ${f(print.b)} ), ${f(PRINT.strength)} );`,
+if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = vec3( ${f(print.r)}, ${f(print.g)}, ${f(print.b)} );`,
         );
     };
   }
