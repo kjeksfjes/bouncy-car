@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
+import { runningBelt, turnAbout } from './engineMotion';
 
 /**
  * The engine bay: a small-block V8 after the user's reference (an AI-generated low-poly render,
@@ -176,15 +177,33 @@ function byMaterial(parts: Part[]): Part[] {
   });
 }
 
+/** The turning parts as one geometry, each part's own colour in its vertices: they share a material (see EngineMotion). */
+function byColour(parts: Part[]): THREE.BufferGeometry {
+  for (const [geo, m] of parts) {
+    const { r, g, b } = (m as THREE.MeshStandardMaterial).color;
+    const count = geo.getAttribute('position').count;
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [r, g, b]).flat(), 3));
+  }
+  const merged = mergeGeometries(parts.map(([geo]) => geo));
+  if (!merged) throw new Error('Turning engine parts failed to merge');
+  parts.forEach(([geo]) => geo.dispose());
+  return merged;
+}
+
 /**
- * The engine itself (`engine`: a rigid lump the crush moves as a whole, see CarPiece.rigid) and
- * what's around it (`front`: radiator, hoses, battery, aprons and what's on the firewall,
- * crumpling with the nose).
+ * The engine itself (`engine`: a rigid lump the crush moves as a whole, see CarPiece.rigid), what
+ * turns on it (`moving`, and `blur`, a disc over the fan's blades: see EngineMotion) and what's
+ * around it (`front`: radiator, hoses, battery, aprons and what's on the firewall, crumpling with
+ * the nose).
  */
-export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Part[]; front: Part[] } {
+export function engineParts(
+  cfg: CarConfig,
+  mat: EngineMaterials,
+): { engine: Part[]; front: Part[]; moving: THREE.BufferGeometry; blur: THREE.BufferGeometry } {
   const gy = cfg.blueprint.groundY;
   const engine: Part[] = [];
   const front: Part[] = [];
+  const moving: Part[] = [];
   let parts = engine;
   const v = (x: number, h: number, z: number) => new THREE.Vector3(x, h + gy, z);
   /** A primitive placed at (x, h, z), turned about Z (a bank's lean), then X. */
@@ -373,7 +392,7 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   rod(filterFrom, filterTo, 0.013, 10, mat.aluminium);
 
   // Front: the timing cover, the water pump on it with an arm to either bank and the lower hose's
-  // inlet, and the damper on the crankshaft.
+  // inlet.
   put(slab(mirrored([[0.1, 0.4], [0.115, 0.475], [0.09, 0.6]]), 0.02), mat.alloy, 0, 0, FRONT - 0.01);
   const { crank, pump, alternator, steering } = DRIVE;
   const pumpFront = FRONT - 0.075;
@@ -382,26 +401,59 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   for (const side of [-1, 1]) strip(0, pump.h, side * 0.12, pump.h + 0.015, FRONT - 0.018, 0.055, 0.04, mat.aluminium);
   const inlet: Point = [0.095, 0.565, FRONT - 0.05];
   tube([[0.02, pump.h - 0.01, inlet[2]], [0.06, 0.585, inlet[2]], inlet], 0.024, mat.aluminium);
-  drum(0.062, 0.05, 14, mat.dark, crank.x, crank.h, FRONT - 0.045);
 
-  // Belt drive: a pulley is a drum between two rims, a belt a flat band round its pulleys. The
-  // main one drives the water pump and the alternator, the second groove the power steering.
+  // Belt drive: a pulley is a drum between two rims, its face a steel plate with three holes in it,
+  // a belt a flat band round its pulleys. The main one drives the water pump and the alternator,
+  // the second groove the power steering.
   const pulley = (p: Pulley, z: number) => {
     drum(p.r, 0.02, 16, mat.steel, p.x, p.h, z);
-    for (const dz of [-0.0105, 0.0105]) drum(p.r + 0.007, 0.003, 16, mat.dark, p.x, p.h, z + dz);
+    for (const dz of [-0.0105, 0.0105]) drum(p.r + 0.005, 0.003, 16, mat.dark, p.x, p.h, z + dz);
+    drum(p.r - 0.003, 0.002, 16, mat.steel, p.x, p.h, z - 0.013);
+    for (let i = 0; i < 3; i++) {
+      const a = (i * 2 * Math.PI) / 3;
+      drum(p.r * 0.2, 0.002, 8, mat.dark, p.x + Math.cos(a) * p.r * 0.66, p.h + Math.sin(a) * p.r * 0.66, z - 0.0145);
+    }
   };
-  const belt = (pulleys: Pulley[], z: number) => put(slab(beltLoop(pulleys, 0.005), 0.016, beltLoop(pulleys, -0.001)), mat.dark, 0, 0, z);
-  pulley(crank, DRIVE.z);
-  pulley(pump, DRIVE.z);
-  pulley(alternator, DRIVE.z);
+  /** What `build` adds turns with the shaft at `p`, as fast as the belt from the crankshaft drives it. */
+  const turning = (p: Pulley, build: () => void) => {
+    const fixed = parts;
+    parts = [];
+    build();
+    for (const [geo] of parts) turnAbout(geo, p.x, p.h + gy, crank.r / p.r);
+    moving.push(...parts);
+    parts = fixed;
+  };
+  const belt = (pulleys: Pulley[], z: number) =>
+    moving.push([indexed(runningBelt(beltLoop(pulleys, 0.005), beltLoop(pulleys, -0.001), 0.016, crank.r)).translate(0, gy, z), mat.dark]);
   belt([crank, alternator, pump], DRIVE.z);
-  pulley(crank, DRIVE.second);
-  pulley(steering, DRIVE.second);
-  belt([crank, steering].reverse(), DRIVE.second);
-  // The shafts the pulleys turn on.
+  belt([steering, crank], DRIVE.second);
+  /** The shaft a pulley turns on. */
   const shaft = (p: Pulley, radius: number, from: number, to: number) => drum(radius, to - from, 8, mat.steel, p.x, p.h, (from + to) / 2);
-  shaft(crank, 0.03, DRIVE.second - 0.018, FRONT);
-  shaft(pump, 0.02, FAN.z, pumpFront + 0.01);
+  // On the crankshaft: the damper, both grooves' pulleys and the bolt in its end.
+  turning(crank, () => {
+    drum(0.062, 0.046, 14, mat.dark, crank.x, crank.h, FRONT - 0.047);
+    pulley(crank, DRIVE.z);
+    pulley(crank, DRIVE.second);
+    shaft(crank, 0.03, DRIVE.second - 0.018, FRONT);
+    drum(0.013, 0.01, 6, mat.alloy, crank.x, crank.h, DRIVE.second - 0.022);
+  });
+  // On the water pump's: its pulley and, ahead of the belts, the cooling fan: a bare-metal hub, broad
+  // grey blades (dark ones vanished against the dark bay) pitched to draw the air back through the
+  // radiator, and the bolts that hold them.
+  turning(pump, () => {
+    pulley(pump, DRIVE.z);
+    shaft(pump, 0.02, FAN.z, pumpFront + 0.01);
+    drum(0.042, 0.035, 10, mat.aluminium, pump.x, pump.h, FAN.z);
+    for (let i = 0; i < FAN.blades; i++) {
+      const length = FAN.reach - 0.03;
+      const blade = box(0.062, length, 0.006).rotateY(-0.4).translate(0, 0.03 + length / 2, 0);
+      put(blade, mat.radiator, pump.x, pump.h, FAN.z, (i * 2 * Math.PI) / FAN.blades);
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = ((i + 0.5) * Math.PI) / 2;
+      drum(0.006, 0.008, 6, mat.steel, pump.x + Math.cos(a) * 0.026, pump.h + Math.sin(a) * 0.026, FAN.z - 0.021);
+    }
+  });
 
   // Alternator on the right and power steering pump on the left, each on a bracket bolted to its
   // bank's front face.
@@ -409,12 +461,18 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   const altZ = DRIVE.z + 0.06;
   drum(0.06, 0.065, 12, mat.aluminium, alternator.x, alternator.h, altZ + 0.0075);
   for (const dz of [-0.014, 0.012]) drum(0.063, 0.008, 12, mat.steel, alternator.x, alternator.h, altZ + dz);
-  // Its cooling fan, behind the pulley on the same shaft: a plate with straight fins on its back.
-  drum(0.042, 0.002, 16, mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0145);
-  for (let i = 0; i < 10; i++) {
-    put(box(0.003, 0.028, 0.012).translate(0, 0.04, 0), mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0205, (i * 2 * Math.PI) / 10);
-  }
-  shaft(alternator, 0.012, DRIVE.z, altZ);
+  // On its shaft: the pulley with its nut and, behind it, its own cooling fan: a plate with straight
+  // fins on its back.
+  const nut = (p: Pulley, z: number) => drum(0.01, 0.008, 6, mat.alloy, p.x, p.h, z - 0.018);
+  turning(alternator, () => {
+    pulley(alternator, DRIVE.z);
+    nut(alternator, DRIVE.z);
+    shaft(alternator, 0.012, DRIVE.z, altZ);
+    drum(0.042, 0.002, 16, mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0145);
+    for (let i = 0; i < 10; i++) {
+      put(box(0.003, 0.028, 0.012).translate(0, 0.04, 0), mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0205, (i * 2 * Math.PI) / 10);
+    }
+  });
   strip(0.13, 0.6, alternator.x + 0.02, alternator.h, face - 0.018, 0.05, 0.028, mat.steel);
   // The strap that keeps the alternator's belt tight: bolted to the head through a spacer beside the
   // water pump, with a slot along it where the bolt through the alternator's ear is set.
@@ -432,26 +490,14 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   }
   const pumpZ = DRIVE.z + 0.055;
   drum(0.048, 0.08, 12, mat.engineBlock, steering.x, steering.h, pumpZ);
-  shaft(steering, 0.012, DRIVE.second, pumpZ);
+  turning(steering, () => {
+    pulley(steering, DRIVE.second);
+    nut(steering, DRIVE.second);
+    shaft(steering, 0.012, DRIVE.second, pumpZ);
+  });
   strip(-0.12, 0.555, steering.x - 0.01, steering.h, face - 0.018, 0.06, 0.028, mat.steel);
   put(new THREE.CylinderGeometry(0.034, 0.034, 0.05, 10), mat.engineBlock, steering.x, steering.h + 0.065, pumpZ);
   put(new THREE.CylinderGeometry(0.02, 0.02, 0.014, 8), mat.dark, steering.x, steering.h + 0.095, pumpZ);
-
-  // Cooling fan on the water pump's shaft, ahead of the belts: a bare-metal hub and broad grey
-  // blades, pitched (dark ones vanished against the dark bay).
-  drum(0.042, 0.035, 10, mat.aluminium, pump.x, pump.h, FAN.z);
-  for (let i = 0; i < FAN.blades; i++) {
-    const length = FAN.reach - 0.03;
-    const blade = box(0.062, length, 0.006).rotateY(0.4).translate(0, 0.03 + length / 2, 0);
-    put(blade, mat.radiator, pump.x, pump.h, FAN.z, (i * 2 * Math.PI) / FAN.blades);
-  }
-
-  // The bolts that hold them on the hub, and the one in the crankshaft's end.
-  for (let i = 0; i < 4; i++) {
-    const a = ((i + 0.5) * Math.PI) / 2;
-    drum(0.006, 0.008, 6, mat.steel, pump.x + Math.cos(a) * 0.026, pump.h + Math.sin(a) * 0.026, FAN.z - 0.021);
-  }
-  drum(0.013, 0.01, 6, mat.alloy, crank.x, crank.h, DRIVE.second - 0.022);
 
   // Behind the block: the bellhousing, dropping from the crankshaft's height onto the gearbox in
   // the floor's tunnel, and the starter low on the right with its solenoid on top.
@@ -702,5 +748,9 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   for (const z of [-1.1, -1.75]) put(new THREE.BoxGeometry(0.025, 0.025, 0.03), mat.dark, loomX, A.top + 0.012, z);
   put(new THREE.BoxGeometry(0.09, 0.04, 0.06), mat.dark, 0.72, A.top + 0.02, wall - 0.12);
   put(new THREE.BoxGeometry(0.03, 0.02, 0.03), mat.plate, 0.72, A.top + 0.05, wall - 0.12);
-  return { engine: byMaterial(engine), front: byMaterial(front) };
+  // Over the blades, facing both ways; it stands still, being the same all round.
+  const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
+  turnAbout(blur, 0, 0, 0);
+  blur.setAttribute('color', new THREE.BufferAttribute(new Float32Array(blur.getAttribute('position').count * 3).fill(1), 3));
+  return { engine: byMaterial(engine), front: byMaterial(front), moving: byColour(moving), blur: blur.translate(pump.x, pump.h + gy, FAN.z) };
 }

@@ -6,6 +6,7 @@ import { DEV_FROM_URL, DEV_WORD, FEATURES, GRAVITY, PHYSICS_STEP } from './const
 import { frameTimes } from './frameTimes';
 import { GameAudio } from './audio/audio';
 import { ENGINE_TUNES, type EngineTune } from './audio/engineTunes';
+import { engineLab } from './audio/engineLab';
 import { EngineLabPanel } from './engineLabPanel';
 import { Hud } from './hud';
 import { MapOverlay } from './mapOverlay';
@@ -1044,6 +1045,7 @@ export class Game {
     const own = this.autopilot ? this.drive(this.ai, this.car, gt) : this.pedals.apply(dt, this.input.car(), this.car.forwardSpeed, this.car.velocity.length());
     // The AI drives with traction control and ABS (see Car.tractionControl, Car.abs); the player as they've set them.
     this.car.tractionControl = this.autopilot || this.settings.tractionControl;
+    this.car.engineHeld = engineLab;
     this.car.abs = this.autopilot || this.settings.abs;
     // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
     if (this.traffic.holding && own.throttle > 0) {

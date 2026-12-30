@@ -17,6 +17,7 @@ import { CarLights, lightWireWarmUp } from './lights';
 import { BodyOutline } from './outline';
 import { applyDent, inwardDirection } from './damage';
 import { grindPaint, wearPaint } from './paintWear';
+import { Drivetrain } from './drivetrain';
 import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { bodyTop, sample } from './blueprint';
@@ -412,6 +413,10 @@ export class Car {
   forwardSpeed = 0;
   /** Controls applied in the last physics step. */
   lastInput: CarInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+  /** How its engine turns: what's heard and seen of it. */
+  readonly drivetrain = new Drivetrain();
+  /** Dev: its engine held at chosen revs or throttle (see engineLab), or null to follow the car. */
+  engineHeld: { rpm: number | null; throttle: number | null; neutral: boolean } | null = null;
   /** Braking on the ground this step (the pedal against the way it rolls, or holding it still): the brake lights are on. */
   braking = false;
   /** Headlights on (L switches them); a new car starts with them on. */
@@ -1836,10 +1841,32 @@ export class Car {
       this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
     }
     this.model.cabinLid.visible = this.bellyIn > LID_FROM;
+    this.turnEngine(frameDt);
     this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive);
     this.leak(frameDt);
     this.lights.update(frameDt);
     this.emitEngineSmoke(frameDt);
+  }
+
+  /** The pedal that drives the car (0..1): the brake drives it backwards, unless it only holds the car. */
+  get drivingPedal(): number {
+    const { throttle, brake, holdStill } = this.lastInput;
+    return Math.max(throttle, this.forwardSpeed < 1 && !holdStill ? brake : 0);
+  }
+
+  private turnEngine(dt: number): void {
+    let spin = 0;
+    for (const tyre of this.tyres) if (tyre.attached && tyre.grounded && tyre.driven) spin = Math.max(spin, tyre.spin);
+    const held = this.engineHeld;
+    this.drivetrain.update(dt, {
+      speed: this.forwardSpeed,
+      spin,
+      throttle: held?.throttle ?? this.drivingPedal,
+      grounded: this.groundedWheels > 0,
+      neutral: held?.neutral ?? false,
+      alive: this.engineAlive,
+    });
+    this.model.engineMotion.update(dt, held?.rpm ?? this.drivetrain.rpm);
   }
 
   /** How far `eye` is from the edge of this car's nearest smoke puff (m), or null with none (see Smoke.nearest). */
@@ -2189,6 +2216,7 @@ export class Car {
     this.model.headLight.dispose();
     for (const beam of this.headBeams) (beam.material as THREE.Material).dispose();
     this.glareMaterial.dispose();
+    this.model.engineMotion.dispose();
     for (const material of [...this.model.dustyFixtures.front, ...this.model.dustyFixtures.back, ...this.model.dustyUnder]) material.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
     for (const material of this.model.lampInsides) material.dispose();

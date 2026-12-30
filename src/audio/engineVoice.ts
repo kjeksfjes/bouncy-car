@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { SHIFT_RPM, IDLE_RPM, gearRpm } from '../vehicle/engineRevs';
 import type { Car } from '../vehicle/car';
-import { Drivetrain } from '../vehicle/drivetrain';
 import { engineLab } from './engineLab';
 import type { EngineTune } from './engineTunes';
 import { ENGINE_PROCESSOR } from './engineWorklet';
@@ -18,12 +17,6 @@ export interface EngineVoice {
   /** An afterfire pop in the pipe of `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
   afterfire(side: number, strength: number): void;
   dispose(): void;
-}
-
-/** The pedal that drives the car: the brake drives it backwards, unless it only holds the car. */
-function drivingPedal(car: Car): number {
-  const backing = car.forwardSpeed < 1 && !car.lastInput.holdStill;
-  return Math.max(car.lastInput.throttle, backing ? car.lastInput.brake : 0);
 }
 
 /**
@@ -113,7 +106,7 @@ export class PulseVoice implements EngineVoice {
   update(dt: number, car: Car, pitch: number, doppler: number, level: number): void {
     const now = this.ctx.currentTime;
     const speed = Math.abs(car.forwardSpeed);
-    const throttle = drivingPedal(car);
+    const throttle = car.drivingPedal;
     const airborne = car.groundedWheels === 0;
     // A dying engine sputters down to a stop over STALL seconds instead of cutting out.
     if (this.wasAlive && !car.engineAlive) this.stallUntil = now + STALL;
@@ -181,11 +174,10 @@ const PLAYER = {
 
 /**
  * The player's engine: the pulse engine through a tone that follows the load and the revs (see
- * PLAYER), turning as its own Drivetrain says. All its pitch comes from one crank, so it climbs
+ * PLAYER), turning as the car's Drivetrain says. All its pitch comes from one crank, so it climbs
  * without a step.
  */
 export class PlayerVoice implements EngineVoice {
-  private readonly drivetrain = new Drivetrain();
   private readonly engine: AudioWorkletNode;
   private readonly chest: BiquadFilterNode;
   private readonly body: GainNode;
@@ -237,20 +229,10 @@ export class PlayerVoice implements EngineVoice {
     this.out.connect(out);
   }
 
-  update(dt: number, car: Car, pitch: number, doppler: number, level: number): void {
+  update(_dt: number, car: Car, pitch: number, doppler: number, level: number): void {
     const P = PLAYER;
     const now = this.ctx.currentTime;
-    const D = this.drivetrain;
-    let spin = 0;
-    for (const tyre of car.tyres) if (tyre.attached && tyre.grounded && tyre.driven) spin = Math.max(spin, tyre.spin);
-    D.update(dt, {
-      speed: car.forwardSpeed,
-      spin,
-      throttle: engineLab.throttle ?? drivingPedal(car),
-      grounded: car.groundedWheels > 0,
-      neutral: engineLab.neutral,
-      alive: car.engineAlive,
-    });
+    const D = car.drivetrain;
     const rpm = engineLab.rpm ?? D.rpm;
     const load = engineLab.load ?? D.load;
     const overrun = engineLab.load === null ? D.overrun : 0;

@@ -5,6 +5,7 @@ import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, ty
 import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
+import { EngineMotion } from './engineMotion';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -355,6 +356,8 @@ export interface CarModel {
   lampGlows: { glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; lens: THREE.Mesh; lamp: THREE.Material; brake: boolean; opacity: number }[];
   /** Axle, driveshaft and A-arms that follow the wheels (see Linkage). */
   linkage: Linkage;
+  /** Turns the fan, pulleys and belts. */
+  engineMotion: EngineMotion;
 }
 
 interface CarMaterials {
@@ -413,7 +416,7 @@ interface CarMaterials {
 }
 
 /** Pieces the crush moves as a whole instead of crumpling: an engine block doesn't fold. */
-const RIGID = new Set(['engine']);
+const RIGID = new Set(['engine', 'engine-moving']);
 
 /** Glass panes (from the blueprint's part names). */
 const GLASS = /glass|windshield/;
@@ -1457,6 +1460,19 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   const bay = engineParts(cfg, mat);
   assemble('engine', bay.engine);
   assemble('engine-front', bay.front);
+  // What turns on it, about the engine's own origin: the crush moves a rigid piece by where its origin is.
+  const engineAt = pieces.find((p) => p.name === 'engine')!.origin;
+  const turningMat = std('#ffffff', { vertexColors: true, roughness: 0.5, metalness: 0.4 });
+  // Dark and steel, so the dust shows on it as on theirs (see sharedMaterials).
+  turningMat.userData.dustVeil = 0.6;
+  withSnow(turningMat, false);
+  const blurMat = std('#5c5f63', { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const engineMotion = new EngineMotion(turningMat, blurMat);
+  const turningGeo = mergeGeometries([bay.moving, bay.blur], true);
+  if (!turningGeo) throw new Error('Turning engine parts failed to merge');
+  add('engine-moving', turningGeo.translate(-engineAt.x, -engineAt.y, -engineAt.z), [turningMat, blurMat], engineAt);
+  // Its shadow would stand still.
+  pieces[pieces.length - 1].mesh.castShadow = false;
 
   // Underbody (frame, floor ribs, drivetrain, fuel tank) and the suspension parts that follow
   // the wheels, from the underside drawing.
@@ -1562,6 +1578,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     dustyUnder: [linkSteel, linkAlloy],
     lampGlows,
     linkage,
+    engineMotion,
   };
 }
 
