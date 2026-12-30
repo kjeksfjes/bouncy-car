@@ -33,6 +33,9 @@ interface HingedPanel {
  */
 const SWING_EASE = 0.05;
 
+/** How firmly a propped panel is pulled to its angle (1/s²), and what stops it swinging past (1/s; just enough: 2·√stiffness). */
+const PROP = { stiffness: 2000, damping: 90 };
+
 const _m = new THREE.Matrix4();
 const _rel = new THREE.Matrix4();
 const _p = new THREE.Vector3();
@@ -100,6 +103,38 @@ export class HingedPanels {
 
     this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), prevAngle: 0, currAngle: 0, drawnAngle: 0 });
     this.bodies.add(body.handle);
+  }
+
+  /** Dev: swings a hanging panel to `angle` (rad) and keeps it there, as on a prop. */
+  prop(piece: CarPiece, angle: number): void {
+    (this.panelOf(piece).joint as RAPIER.RevoluteImpulseJoint).configureMotorPosition(angle, PROP.stiffness, PROP.damping);
+  }
+
+  /** Dev: puts a hanging panel back shut on the car (`root`), where it was when it came loose. */
+  shut(piece: CarPiece, root: THREE.Object3D): void {
+    const panel = this.panelOf(piece);
+    this.panels.splice(this.panels.indexOf(panel), 1);
+    this.bodies.delete(panel.body.handle);
+    // Takes the joint with it.
+    this.world.removeRigidBody(panel.body);
+    root.add(piece.mesh);
+    piece.mesh.position.copy(panel.anchor).add(panel.arm);
+    piece.mesh.quaternion.identity();
+    piece.state = 'closed';
+  }
+
+  /** Dev: takes a hanging panel off its hinge, thrown off with `kick` (m/s, world) on top of its motion. */
+  takeOff(piece: CarPiece, kick: THREE.Vector3): void {
+    const panel = this.panelOf(piece);
+    const v = panel.body.linvel();
+    panel.body.setLinvel({ x: v.x + kick.x, y: v.y + kick.y, z: v.z + kick.z }, true);
+    this.tear(this.panels.indexOf(panel));
+  }
+
+  private panelOf(piece: CarPiece): HingedPanel {
+    const panel = this.panels.find((p) => p.piece === piece);
+    if (!panel) throw new Error(`"${piece.name}" isn't hanging on a hinge`);
+    return panel;
   }
 
   /** Air drag on every hanging panel. Call before world.step(). */

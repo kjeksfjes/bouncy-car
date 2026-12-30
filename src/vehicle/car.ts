@@ -291,6 +291,8 @@ const _b = new THREE.Vector3();
  * no longer crumples with the body.
  */
 const CRUSH_AFTER_HINGE = 15;
+/** Dev: how far (rad) the hood is propped open: high enough to look in, short of its hinge's limit. */
+const HOOD_PROPPED = 1.1;
 
 export class Car {
   /**
@@ -1875,6 +1877,30 @@ export class Car {
       else this.oilLeft = this.cfg.damage.oilCapacity;
     }
     return this.opened[kind];
+  }
+
+  /** Dev: opens the hood and props it up, or shuts it again; returns its state ('gone' if there's none to open). */
+  toggleHood(): CarPiece['state'] {
+    const hood = this.piece('hood');
+    if (hood.state === 'hinged') this.panels.shut(hood, this.model.root);
+    else if (hood.state === 'closed') {
+      this.unlatchHood(hood);
+      this.panels.prop(hood, HOOD_PROPPED);
+    }
+    return hood.state;
+  }
+
+  /** Dev: takes the hood off and throws it to the car's right, clear of the engine. */
+  detachHood(): void {
+    const hood = this.piece('hood');
+    if (hood.state === 'gone') return;
+    if (hood.state === 'closed') this.unlatchHood(hood);
+    this.panels.takeOff(hood, new THREE.Vector3(4, 4, 0).applyQuaternion(this.currQuat));
+  }
+
+  private unlatchHood(hood: CarPiece): void {
+    this.snapRootToPhysics();
+    this.panels.hinge(hood, hood.hinge!, hood.origin, (p) => this.pointVelocity(p), looseBoxes(hood));
   }
 
   /**

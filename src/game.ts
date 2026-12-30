@@ -953,6 +953,15 @@ export class Game {
       if (this.input.consume('Digit7')) this.hud.toast(this.car.toggleLeak('coolant') ? 'Coolant leak: on' : 'Coolant leak: off');
       if (this.input.consume('Digit8')) this.hud.toast(this.car.toggleLeak('oil') ? 'Oil leak: on' : 'Oil leak: off');
     }
+    // Dev: open or shut the hood (9), or take it off (Shift+9; N brings a new car).
+    if (this.devMode && this.input.consume('shift:Digit9')) {
+      this.input.consume('Digit9');
+      this.car.detachHood();
+      this.hud.toast('Hood: off (N: new car)');
+    }
+    if (this.devMode && this.input.consume('Digit9')) {
+      this.hud.toast({ hinged: 'Hood: open', closed: 'Hood: shut', gone: 'Hood: off (N: new car)' }[this.car.toggleHood()]);
+    }
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
       const colliders = this.colliderView.toggle();
