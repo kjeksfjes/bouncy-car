@@ -37,6 +37,8 @@ const PHOTO = {
    * about two thirds of each move in this time and eases out the rest. 0 follows instantly.
    */
   ease: 0.09,
+  /** A move with less than this left to make (m, rad) is done: easing alone never quite ends. */
+  done: 1e-4,
   /**
    * Scrolling moves towards (or away from) the point under the mouse, by a share of the way there
    * per scroll unit (a wheel notch is ≈100, which goes ≈14 % of the way). The distance it takes a
@@ -72,6 +74,8 @@ const PHOTO = {
    */
   centreFrom: 0.5,
   centreTime: 1.2,
+  /** Let go of a car it was fixed to (see PhotoLock), the camera levels out: about two thirds of the way in this time (s). */
+  levelTime: 0.25,
 };
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -81,6 +85,9 @@ const _forward = new THREE.Vector3();
 const _offset = new THREE.Vector3();
 const _hit = new THREE.Vector3();
 const _point = new THREE.Vector3();
+const _axis = new THREE.Vector3();
+const _turned = new THREE.Quaternion();
+const _euler = new THREE.Euler();
 const _ray = new THREE.Raycaster();
 
 /** A camera move still to be made: what update eases through. */
@@ -103,18 +110,22 @@ interface Move {
 const still = (): Move => ({ yaw: 0, pitch: 0, across: 0, over: 0, right: 0, up: 0, forward: 0, ahead: 0, zoom: 0 });
 
 /**
- * What the camera keeps to (keys 1, 2, 3 in photo mode):
+ * What the camera keeps to (keys 1 to 4 in photo mode):
  * - `free`: stays where it's left.
  * - `look`: stands where it is and turns to keep the car where it is in the frame, bringing it in
  *   to the middle as it moves.
  * - `follow`: moves with the car, keeping its distance and direction to it (and so the frame).
- * Locked (look or follow), a drag orbits the car and scrolling moves toward it; whatever the mouse
- * and keys change is kept to from then on.
+ * - `fixed`: sits on the car as if bolted to it, turning, tipping and rolling with it.
+ * To look or follow, a drag orbits the car and scrolling moves toward it; free or fixed, they go by
+ * the point under the mouse. Whatever the mouse and keys change is kept to from then on.
  */
-export type PhotoLock = 'free' | 'look' | 'follow';
+export type PhotoLock = 'free' | 'look' | 'follow' | 'fixed';
+
+/** What's being photographed: the car's place and turn. */
+type Subject = Pick<THREE.Object3D, 'position' | 'quaternion'>;
 
 /**
- * Photo mode's free camera, used while paused: it takes over from wherever the camera is, orbits
+ * Photo mode's free camera, paused or playing: it takes over from wherever the camera is, orbits
  * the point under the mouse (drag), looks round from where it stands (right-drag or Option+drag,
  * or Shift+arrow keys), pans (Shift+drag, keeping the grabbed point under the mouse, or the left
  * and right arrow keys), moves towards and away from the point under the mouse (scroll) or along
@@ -124,9 +135,13 @@ export type PhotoLock = 'free' | 'look' | 'follow';
  * rather than jumping with each mouse event. The field of view is put back on leaving.
  */
 export class PhotoCamera {
-  /** Which way the camera looks: turned about the vertical, then tilted (rad; no roll). */
+  /**
+   * Which way the camera looks: turned about the vertical, then tilted (rad). Fixed to the car these
+   * are in the car's own frame, with whatever roll it had against the car then.
+   */
   private yaw = 0;
   private pitch = 0;
+  private roll = 0;
   private fov = 60;
   /** The field of view before photo mode, put back on leaving. */
   private normalFov = 60;
@@ -153,12 +168,15 @@ export class PhotoCamera {
   private readonly step = still();
   /** What the camera keeps to (see PhotoLock). */
   lock: PhotoLock = 'free';
-  /** Locked: where the car lies in the view (as a look's yaw and pitch, rad), and the camera's offset from it (m). */
+  /** Locked: where the car lies in the view (as a look's yaw and pitch, rad), and the camera's offset from it (m; fixed to it, in its own frame). */
   private aimYaw = 0;
   private aimPitch = 0;
   private readonly offset = new THREE.Vector3();
-  /** Where the car was last frame, for how fast it moves. */
+  /** Where the car was last frame, for how fast it moves, and how it was turned. */
   private readonly lastSubject = new THREE.Vector3();
+  private readonly lastTurn = new THREE.Quaternion();
+  /** The frame the camera turns in: the car's while fixed to it, else the world's. */
+  private readonly frame = new THREE.Quaternion();
 
   /**
    * @param surfaceAt the first surface under a screen point, or null for open sky (see Stage.surfaceAt)
@@ -181,12 +199,22 @@ export class PhotoCamera {
     this.pending = still();
     this.dollyAt.set(Infinity, Infinity, Infinity);
     this.lock = 'free';
+    this.frame.identity();
+    this.roll = 0;
   }
 
   /** Keeps the camera to the car from here on as `lock` says, starting from the shot as it is. */
-  setLock(lock: PhotoLock, subject: THREE.Vector3): void {
+  setLock(lock: PhotoLock, subject: Subject): void {
     this.lock = lock;
-    this.keep(subject);
+    if (lock === 'fixed') this.frame.copy(subject.quaternion);
+    else this.frame.identity();
+    // The same view, told in the new frame.
+    _turned.copy(this.frame).invert().multiply(this.camera.quaternion);
+    _euler.setFromQuaternion(_turned, 'YXZ');
+    [this.pitch, this.yaw, this.roll] = [_euler.x, _euler.y, _euler.z];
+    this.lastSubject.copy(subject.position);
+    this.lastTurn.copy(subject.quaternion);
+    this.keep(subject.position);
   }
 
   /** Puts the field of view back. */
@@ -200,15 +228,22 @@ export class PhotoCamera {
    * @param turn left/right from the keys (−1..1, left is +1: pans left)
    * @param tilt up/down from the keys (−1..1, up is +1: moves forward)
    * @param shift Shift held: the keys look round instead (left looks left, up looks up)
-   * @param subject what's being photographed (the car): the keys' pan and move speed up with
+   * @param car what's being photographed: the keys' pan and move speed up with
    *   distance from it, and a grab of open sky takes its distance
    */
-  update(dt: number, turn: number, tilt: number, shift: boolean, subject: THREE.Vector3): void {
+  update(dt: number, turn: number, tilt: number, shift: boolean, car: Subject): void {
+    const subject = car.position;
     const P = PHOTO;
     const cam = this.camera;
     const input = this.pointer.take(dt);
     // Keep to the car where it has gone since: carried along with it, or turned to it.
-    const locked = this.lock !== 'free';
+    const locked = this.lock === 'look' || this.lock === 'follow';
+    const fixed = this.lock === 'fixed';
+    if (fixed) this.ride(car);
+    else if (this.roll !== 0) {
+      this.roll *= Math.exp(-dt / P.levelTime);
+      if (Math.abs(this.roll) < 1e-4) this.roll = 0;
+    }
     // Lifted clear of the ground first, so the turn to the car makes up for it.
     if (this.lock === 'follow') {
       cam.position.copy(subject).add(this.offset);
@@ -220,6 +255,7 @@ export class PhotoCamera {
       this.aimPitch -= this.aimPitch * share;
     }
     this.lastSubject.copy(subject);
+    this.lastTurn.copy(car.quaternion);
     if (locked) this.aim(subject);
     // New grabs, of the scene as it stood when the mouse went down: how deep a pan grabbed, and the
     // point an orbit turns round (open sky: as far off as the car, along the mouse's ray).
@@ -291,7 +327,7 @@ export class PhotoCamera {
     const share = P.ease > 0 ? 1 - Math.exp(-dt / P.ease) : 1;
     const d = this.step;
     for (const key of Object.keys(m) as (keyof Move)[]) {
-      d[key] = m[key] * share;
+      d[key] = Math.abs(m[key]) < P.done ? m[key] : m[key] * share;
       m[key] -= d[key];
     }
     this.yaw += d.yaw;
@@ -307,14 +343,29 @@ export class PhotoCamera {
     this.place();
     // Moved by hand: that's the shot to keep from now on. (Not otherwise, so the frame doesn't
     // creep with what aim leaves over, and the ground lifting the camera clear doesn't stick.)
-    if (locked && Object.values(d).some((v) => v !== 0)) this.keep(subject);
+    if ((locked || fixed) && Object.values(d).some((v) => v !== 0)) this.keep(subject);
   }
 
   /** Locked: takes the shot as it now is as the one to keep (where the car lies in it, and the offset). */
   private keep(subject: THREE.Vector3): void {
     this.place();
-    this.offset.subVectors(this.camera.position, subject);
+    this.offset.subVectors(this.camera.position, subject).applyQuaternion(_turned.copy(this.frame).invert());
     [this.aimYaw, this.aimPitch] = this.lookOf(subject);
+  }
+
+  /** Fixed to the car: goes where it has gone and turns as it has turned, with the points the mouse holds on to. */
+  private ride(car: Subject): void {
+    const cam = this.camera;
+    // How it has turned since the last frame.
+    _turned.copy(this.lastTurn).invert().premultiply(car.quaternion);
+    this.orbitAt.sub(this.lastSubject).applyQuaternion(_turned).add(car.position);
+    // (Nothing scrolled at yet: it's nowhere.)
+    if (Number.isFinite(this.dollyAt.x)) this.dollyAt.sub(this.lastSubject).applyQuaternion(_turned).add(car.position);
+    this.dollyDir.applyQuaternion(_turned);
+    this.frame.copy(car.quaternion);
+    cam.position.copy(this.offset).applyQuaternion(this.frame).add(car.position);
+    this.keepAboveGround();
+    this.place();
   }
 
   /**
@@ -332,9 +383,13 @@ export class PhotoCamera {
     this.place();
   }
 
-  /** Where `point` lies in the view, as the yaw and pitch (rad) of the camera's own look at it. */
+  /**
+   * Where `point` lies in the view, as the yaw and pitch (rad) of the camera's own look at it, held
+   * level: what's left of a roll (see PHOTO.levelTime) spins the view about its middle, no more.
+   */
   private lookOf(point: THREE.Vector3): [number, number] {
-    const v = this.camera.worldToLocal(_point.copy(point)).normalize();
+    _turned.setFromEuler(_euler.set(this.pitch, this.yaw, 0, 'YXZ')).invert();
+    const v = _point.subVectors(point, this.camera.position).applyQuaternion(_turned).normalize();
     return [Math.atan2(-v.x, -v.z), Math.asin(THREE.MathUtils.clamp(v.y, -1, 1))];
   }
 
@@ -399,13 +454,15 @@ export class PhotoCamera {
   /** Where swinging round `orbitAt` by `turn` and `lean` (rad) takes the camera (in _point). */
   private swung(turn: number, lean: number): THREE.Vector3 {
     _offset.subVectors(this.camera.position, this.orbitAt);
-    _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    _offset.applyAxisAngle(_right, lean).applyAxisAngle(UP, turn);
+    _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).applyQuaternion(this.frame);
+    _axis.copy(UP).applyQuaternion(this.frame);
+    _offset.applyAxisAngle(_right, lean).applyAxisAngle(_axis, turn);
     return _point.addVectors(this.orbitAt, _offset);
   }
 
   private place(): void {
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    this.camera.rotation.set(this.pitch, this.yaw, this.roll, 'YXZ');
+    this.camera.quaternion.premultiply(this.frame);
     if (this.camera.fov !== this.fov) {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();

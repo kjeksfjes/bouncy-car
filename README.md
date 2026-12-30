@@ -52,9 +52,10 @@ crunches. There's no goal and no way to fail. You drive, you crash, you press N 
 | P | Autopilot |
 | M | Mute |
 | H | Hide the controls card |
-| Esc | Pause; right-drag or Shift+drag from there for photo mode |
+| Esc | Pause |
 
-Drag the mouse to swing the camera round the car and scroll to zoom.
+Drag the mouse to swing the camera round the car and scroll to zoom. Shift+drag or right-drag, driving
+or paused, starts photo mode; C goes back.
 
 ## Running it
 

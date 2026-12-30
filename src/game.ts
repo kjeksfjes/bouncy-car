@@ -366,7 +366,7 @@ export class Game {
   private stillFor = 0;
   private readonly stillAt = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), fov: 0, aspect: 0, zoom: 0 };
   private stirred = false;
-  /** Photo mode (while paused, from a right-drag, Shift+drag or Option+drag): a free camera and no UI. */
+  /** Photo mode (from a right-drag, Shift+drag or Option+drag): a free camera and no UI. */
   private photoMode = false;
   /** T toggles slow motion; ' and Shift+' pick its speed from SLOW_SPEEDS. timeScale eases toward it. */
   private slowMotion = false;
@@ -829,12 +829,12 @@ export class Game {
       this.keepDev({ enginesOff });
       this.hud.toast(enginesOff ? 'ENGINES OFF' : 'ENGINES ON');
     }
-    // Photo mode: 1, 2 and 3 set what the camera keeps to (see PhotoLock).
-    const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : null;
+    // Photo mode: 1 to 4 set what the camera keeps to (see PhotoLock).
+    const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : this.photoMode && this.input.consume('Digit4') ? 'fixed' : null;
     if (lock && this.photoMode && lock !== this.photo.lock) {
-      this.photo.setLock(lock, this.car.position);
+      this.photo.setLock(lock, this.car.model.root);
       this.hud.setPhotoLock(lock);
-      this.hud.toast(lock === 'free' ? 'FREE CAMERA' : lock === 'look' ? 'LOOKING AT THE CAR' : 'FOLLOWING THE CAR');
+      this.hud.toast(lock === 'free' ? 'FREE CAMERA' : lock === 'look' ? 'LOOKING AT THE CAR' : lock === 'follow' ? 'FOLLOWING THE CAR' : 'FIXED TO THE CAR');
     }
     // C cycles the cameras; in photo mode it goes back to the one you had.
     if (this.input.consume('KeyC')) {
@@ -1010,7 +1010,7 @@ export class Game {
       else if (this.photoMode) {
         const keys = this.input.car();
         this.holdTurning();
-        this.photo.update(dt, keys.steer, keys.throttle - keys.brake, this.input.shift, this.car.position);
+        this.photo.update(dt, keys.steer, keys.throttle - keys.brake, this.input.shift, this.car.model.root);
       } else {
         (this.cameraMode === 'orbit' ? this.orbit : this.heli).update(dt, this.car.model.root, this.car.velocity, true);
       }
@@ -1103,11 +1103,11 @@ export class Game {
     const pos = this.car.position;
     this.terrain.update(this.streamCenters(), STREAM_BUDGET);
     frameTimes.part('cameras');
-    // With the autopilot driving, a right-drag, Shift+drag or Option+drag hands the camera to photo
-    // mode at once, following the car (paused, the same drag starts it free, see above).
-    if (this.autopilot && !this.photoMode && !this.mapView && this.pointer.freeLook) {
+    // While driving, a right-drag, Shift+drag or Option+drag hands the camera to photo mode at once,
+    // following the car (paused, the same drag starts it free, see above).
+    if (!this.photoMode && !this.mapView && this.pointer.freeLook) {
       this.setPhotoMode(true);
-      this.photo.setLock('follow', pos);
+      this.photo.setLock('follow', this.car.model.root);
       this.hud.setPhotoLock('follow');
     }
     this.foreseeCrash();
@@ -1115,7 +1115,7 @@ export class Game {
     if (this.photoMode) {
       // While the action runs, the keys drive the car as usual; the photo camera takes the mouse.
       this.holdTurning();
-      this.photo.update(dt, 0, 0, false, this.car.position);
+      this.photo.update(dt, 0, 0, false, this.car.model.root);
     } else if (this.mapView) {
       this.updateMapView(dt);
     } else if (this.crashFor !== null) {
@@ -1854,7 +1854,7 @@ export class Game {
   }
 
   /**
-   * Photo mode on (from the pause): the free camera takes over from the view as it is, and the UI
+   * Photo mode on: the free camera takes over from the view as it is, and the UI
    * hides. Off (C): the camera you had, its field of view and the UI come back. The game can run on
    * in photo mode (Esc, see tick).
    */
