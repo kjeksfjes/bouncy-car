@@ -105,6 +105,8 @@ const APRON = {
   from: -1.9,
   tower: { x: 0.66, z: -1.505, radius: 0.14, top: 0.85 },
 };
+/** The two wires between the voltage regulator and the alternator: ignition and field. Only their colours are used (see byColour). */
+const WIRES = ['#2b4c96', '#2f7a40'].map((color) => new THREE.MeshStandardMaterial({ color }));
 /** Segments round a spring tower: its foot's arc starts and ends on the drum's edges. */
 const TOWER_SEGMENTS = 16;
 
@@ -886,8 +888,52 @@ export function engineParts(
   drum(0.013, 0.02, 8, mat.dark, 0.62, 0.8, wall - 0.008);
   tube([[squirt.x, APRON.top + 0.04, nozzle + 0.004], [squirt.x + 0.004, APRON.top + 0.036, nozzle + 0.03], [-loomX, A.top + 0.009, nozzle + 0.09], [-loomX, A.top + 0.009, -1.3], [-loomX, A.top + 0.009, -1.0], [-loomX - 0.02, A.top + 0.014, wall - 0.12], [0.68, 0.8, wall - 0.045], [0.62, 0.8, wall - 0.005]], 0.006, mat.dark);
   for (const z of [-1.05, -1.4]) put(box(0.02, 0.018, 0.014), mat.steel, -loomX, A.top + 0.009, z);
-  put(new THREE.BoxGeometry(0.09, 0.04, 0.06), mat.dark, 0.72, A.top + 0.02, wall - 0.12);
-  put(new THREE.BoxGeometry(0.03, 0.02, 0.03), mat.plate, 0.72, A.top + 0.05, wall - 0.12);
+  // The voltage regulator, after a 1970 electronic one: a flat metal box with cooling ribs, on a plate
+  // bolted down by its two ears (it's grounded through them), and a plug with two wires on its front.
+  const reg = { x: 0.72, z: wall - 0.12, w: 0.074, h: 0.022, l: 0.056 };
+  const regTop = A.top + 0.003 + reg.h;
+  put(box(0.114, 0.003, 0.034), mat.alloy, reg.x, A.top + 0.0015, reg.z);
+  put(chamfered(reg.w, reg.h, reg.l, 0.003, 0.8), mat.alloy, reg.x, regTop - reg.h / 2, reg.z);
+  for (let i = 0; i < 6; i++) put(box(0.0035, 0.008, reg.l - 0.012), mat.alloy, reg.x + (i - 2.5) * 0.0115, regTop + 0.003, reg.z);
+  for (const side of [-1, 1]) put(new THREE.CylinderGeometry(0.0075, 0.0075, 0.007, 6), mat.steel, reg.x + side * 0.047, A.top + 0.006, reg.z);
+  const plugZ = reg.z - reg.l / 2 - 0.008;
+  put(box(0.026, 0.014, 0.02), mat.dark, reg.x, A.top + 0.013, plugZ);
+  // The wires, taped together a little way out, run beside the washer hose, round the front of the tower
+  // (close between it and the washer tank) and off the deck's edge over to the alternator.
+  const lane = -loomX - 0.024;
+  const roundTower = (degrees: number): Point => {
+    const a = (degrees * Math.PI) / 180;
+    const r = A.tower.radius + 0.0075;
+    return [A.tower.x + r * Math.cos(a), A.top + 0.008, A.tower.z - r * Math.sin(a)];
+  };
+  const taped: Point = [reg.x + 0.045, A.top + 0.009, plugZ - 0.04];
+  WIRES.forEach((wire, i) => {
+    const dx = (i - 0.5) * 0.012;
+    bending(() => 0, () => tube([[reg.x + dx, A.top + 0.013, plugZ - 0.006], [reg.x + dx, A.top + 0.012, plugZ - 0.022], [reg.x + dx * 0.5 + 0.018, A.top + 0.01, plugZ - 0.037], [taped[0] + 0.006, taped[1], taped[2]]], 0.0024, wire, 0.008));
+  });
+  const off: Point = [A.edge - 0.012, A.top + 0.013, A.tower.z - 0.146];
+  tube([taped, [lane - 0.04, A.top + 0.008, plugZ - 0.055], [lane, A.top + 0.008, plugZ - 0.11], [lane, A.top + 0.008, -1.2], [lane, A.top + 0.008, -1.45], [lane - 0.02, A.top + 0.008, -1.53], roundTower(32), roundTower(50), roundTower(70), roundTower(90), roundTower(105), off], 0.0055, mat.dark, 0.02);
+  put(box(0.018, 0.016, 0.014), mat.steel, lane, A.top + 0.008, -1.25);
+  // On the alternator's side: two flat terminals for them, and the stud its thick charging wire goes
+  // from to the battery.
+  const onCase = (degrees: number, r: number, z: number): Point => {
+    const a = (degrees * Math.PI) / 180;
+    return [alternator.x + Math.cos(a) * r, alternator.h + Math.sin(a) * r, z];
+  };
+  const parted: Point = [alternator.x + 0.105, alternator.h + 0.085, altZ + 0.022];
+  bending(from(1), () => tube([off, [A.edge - 0.05, A.top + 0.012, off[2] - 0.012], [0.46, 0.758, altZ + 0.06], parted], 0.0055, mat.dark, 0.02));
+  WIRES.forEach((wire, i) => {
+    const angle = 48 - i * 20;
+    onEngine(() => rod(onCase(angle, 0.056, altZ + 0.0005), onCase(angle, 0.07, altZ + 0.0005), 0.004, 6, mat.alloy));
+    bending(() => 1, () => tube([[parted[0] + 0.004, parted[1] + 0.003, parted[2] + 0.001], [parted[0] - 0.012, parted[1] - 0.012 - i * 0.004, altZ + 0.014], onCase(angle, 0.084, altZ + 0.002), onCase(angle, 0.066, altZ + 0.0005)], 0.0024, wire, 0.008));
+  });
+  onEngine(() => {
+    rod(onCase(-8, 0.056, altZ + 0.0005), onCase(-8, 0.076, altZ + 0.0005), 0.004, 6, mat.steel);
+    rod(onCase(-8, 0.066, altZ + 0.0005), onCase(-8, 0.071, altZ + 0.0005), 0.0085, 6, mat.steel);
+  });
+  bending(from(0), () => tube([
+    onCase(-8, 0.072, altZ + 0.0005), onCase(-2, 0.095, altZ - 0.004), [0.4, 0.685, altZ - 0.035], [0.5, 0.755, -1.915], [0.565, 0.765, -1.985], [bx + 0.03, batteryTop + 0.03, rz - 0.014], [bx + 0.055, batteryTop + 0.018, rz - 0.02],
+  ], 0.0045, mat.dark, 0.02));
   // Over the blades, facing both ways; it stands still, being the same all round.
   const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
   turnAbout(blur, 0, 0, 0);
