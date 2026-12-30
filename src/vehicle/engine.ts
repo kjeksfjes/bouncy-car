@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { BOTTLES, fillBottle, type Bottle } from './bottleFluid';
 import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
 import { rockAbout, runningBelt, turnAbout } from './engineMotion';
@@ -26,12 +27,11 @@ export interface EngineMaterials {
   valveCover: THREE.Material;
   aluminium: THREE.Material;
   header: THREE.Material;
-  coolantTank: THREE.Material;
-  /** Radiator frame, tanks and fins. */
+  /** Radiator frame, tanks and fins; bare cast iron: the brakes' master cylinder. */
   radiator: THREE.Material;
-  /** Bare cast metal: the master cylinder. */
+  /** Bare cast and plated metal. */
   alloy: THREE.Material;
-  /** White plastic: brake fluid reservoir, washer bottle. */
+  /** White plastic: the bottles' necks. */
   plate: THREE.Material;
   steel: THREE.Material;
   dark: THREE.Material;
@@ -194,18 +194,19 @@ function byColour(parts: Part[]): THREE.BufferGeometry {
  * The engine itself (`engine`: a rigid lump the crush moves as a whole, see CarPiece.rigid), what
  * turns on it (`moving`, and `blur`, a disc over the fan's blades: see EngineMotion), what joins it
  * to the car and bends as it rocks about the crankshaft at `crank` (`hoses`: hoses, cables, its mounts
- * and the exhaust's joint), and what's around it (`front`: radiator, battery, aprons and what's on the
- * firewall, crumpling with the nose).
+ * and the exhaust's joint), what's around it (`front`: radiator, battery, aprons and what's on the
+ * firewall, crumpling with the nose) and the two bottles with fluid in them (`bottles`, see BottleFluid).
  */
 export function engineParts(
   cfg: CarConfig,
   mat: EngineMaterials,
-): { engine: Part[]; front: Part[]; moving: THREE.BufferGeometry; blur: THREE.BufferGeometry; hoses: THREE.BufferGeometry; crank: THREE.Vector2 } {
+): { engine: Part[]; front: Part[]; moving: THREE.BufferGeometry; blur: THREE.BufferGeometry; hoses: THREE.BufferGeometry; bottles: THREE.BufferGeometry; crank: THREE.Vector2 } {
   const gy = cfg.blueprint.groundY;
   const engine: Part[] = [];
   const front: Part[] = [];
   const moving: Part[] = [];
   const hoses: Part[] = [];
+  const bottles: THREE.BufferGeometry[] = [];
   let parts = engine;
   const v = (x: number, h: number, z: number) => new THREE.Vector3(x, h + gy, z);
   /** A primitive placed at (x, h, z), turned about Z (a bank's lean), then X. */
@@ -213,6 +214,12 @@ export function engineParts(
     parts.push([geo.rotateZ(rotZ).rotateX(rotX).translate(x, h + gy, z), m]);
   };
   const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
+  /** A see-through plastic bottle with rounded edges, its middle at (x, h, z). */
+  const bottle = (name: Bottle, round: number, x: number, h: number, z: number) => {
+    const { half } = BOTTLES[name];
+    const geo = indexed(new RoundedBoxGeometry(2 * half.x, 2 * half.y, 2 * half.z, 2, round));
+    bottles.push(fillBottle(geo, name).translate(x, h + gy, z));
+  };
   /** A disc or drum facing forward (its axis along Z). */
   const drum = (radius: number, depth: number, segments: number, m: THREE.Material, x: number, h: number, z: number) =>
     put(new THREE.CylinderGeometry(radius, radius, depth, segments), m, x, h, z, 0, Math.PI / 2);
@@ -639,18 +646,33 @@ export function engineParts(
   const booster = { x: -0.4, h: 0.72 };
   drum(0.14, 0.12, 14, mat.engineBlock, booster.x, booster.h, wall - 0.06);
   drum(0.145, 0.012, 14, mat.steel, booster.x, booster.h, wall - 0.06);
-  // The master cylinder bolted to the booster's face by its flange, and the reservoir seated on it.
-  put(new THREE.BoxGeometry(0.1, 0.1, 0.012), mat.alloy, booster.x, booster.h, wall - 0.126);
-  drum(0.042, 0.22, 8, mat.alloy, booster.x, booster.h, wall - 0.24);
-  put(new THREE.BoxGeometry(0.075, 0.05, 0.11), mat.plate, booster.x, booster.h + 0.055, wall - 0.25);
-  for (const dz of [-0.03, 0.03]) put(new THREE.CylinderGeometry(0.016, 0.016, 0.014, 8), mat.dark, booster.x, booster.h + 0.087, wall - 0.25 + dz);
+  // The master cylinder bolted to the booster's face by its flange, after a 1970 one: cast iron, the
+  // cylinder and the box for the fluid on it in one piece. The box is two chambers (front and rear
+  // brakes) with a waist between; over both a pressed steel lid, held down by a wire that snaps over it
+  // from an ear on either side.
+  put(chamfered(0.1, 0.1, 0.014, 0.004, 0.5), mat.radiator, booster.x, booster.h, wall - 0.127);
+  for (const side of [-1, 1]) rod([booster.x + side * 0.036, booster.h - 0.036, wall - 0.134], [booster.x + side * 0.036, booster.h - 0.036, wall - 0.146], 0.009, 6, mat.steel);
+  drum(0.032, 0.2, 12, mat.radiator, booster.x, booster.h, wall - 0.23);
+  drum(0.038, 0.016, 12, mat.radiator, booster.x, booster.h, wall - 0.322);
+  drum(0.016, 0.014, 6, mat.steel, booster.x, booster.h, wall - 0.336);
+  const fluid = { z: wall - 0.262, foot: booster.h + 0.012, top: booster.h + 0.072, half: 0.065 };
+  const fluidMid = (fluid.foot + fluid.top) / 2;
+  for (const dz of [-0.034, 0.034]) put(box(0.08, fluid.top - fluid.foot, 0.062), mat.radiator, booster.x, fluidMid, fluid.z + dz);
+  put(box(0.066, fluid.top - fluid.foot, 0.02), mat.radiator, booster.x, fluidMid, fluid.z);
+  put(box(0.09, 0.006, 2 * fluid.half + 0.01), mat.aluminium, booster.x, fluid.top + 0.003, fluid.z);
+  for (const dz of [-0.034, 0.034]) put(chamfered(0.066, 0.006, 0.05, 0.006, 0.2), mat.aluminium, booster.x, fluid.top + 0.009, fluid.z + dz);
+  const hook = fluid.top - 0.03;
+  for (const side of [-1, 1]) rod([booster.x + side * 0.03, hook, fluid.z], [booster.x + side * 0.05, hook, fluid.z], 0.007, 6, mat.radiator);
+  const wire: Point[] = [[-0.047, hook], [-0.05, fluid.top - 0.004], [-0.046, fluid.top + 0.009], [0, fluid.top + 0.0085], [0.046, fluid.top + 0.009], [0.05, fluid.top - 0.004], [0.047, hook]].map(([x, h]) => [booster.x + x, h, fluid.z]);
+  for (let i = 1; i < wire.length; i++) rod(wire[i - 1], wire[i], 0.0022, 5, mat.steel);
   // Lines off the brake booster side: the two brake lines from the master cylinder out over the
   // left apron to the proportioning valve on its deck, and the vacuum hose from a fitting at the
   // back of the intake to the booster.
   const valve = { x: -0.75, h: APRON.top + 0.02, z: wall - 0.17 };
   put(box(0.06, 0.04, 0.09), mat.alloy, valve.x, valve.h, valve.z);
   for (const dz of [-0.03, 0.03]) {
-    tube([[booster.x - 0.034, booster.h, wall - 0.2 + dz], [-0.52, 0.76, wall - 0.19 + dz], [-0.62, APRON.top + 0.025, valve.z + dz], [valve.x + 0.03, valve.h, valve.z + dz]], 0.0045, mat.steel);
+    rod([booster.x - 0.028, booster.h, wall - 0.2 + dz], [booster.x - 0.046, booster.h, wall - 0.2 + dz], 0.0085, 6, mat.steel);
+    tube([[booster.x - 0.04, booster.h, wall - 0.2 + dz], [-0.52, 0.76, wall - 0.19 + dz], [-0.62, APRON.top + 0.025, valve.z + dz], [valve.x + 0.03, valve.h, valve.z + dz]], 0.0045, mat.steel);
   }
   const vacuum = REAR - 0.075;
   onEngine(() => {
@@ -666,9 +688,14 @@ export function engineParts(
 
   // Washer fluid reservoir lying on the right apron in front of the spring tower: a low, wide tank
   // with rounded edges, long along the car, a round cap with its neck near the front end, and two
-  // straps across it holding it down.
-  const washer = { x: 0.8, base: APRON.top, z: -1.785, width: 0.18, height: 0.085, length: 0.25 };
-  put(indexed(new RoundedBoxGeometry(washer.width, washer.height, washer.length, 2, 0.025)), mat.plate, washer.x, washer.base + washer.height / 2, washer.z);
+  // straps across it holding it down. Its little electric pump stands on the deck against its back
+  // end (the hose from there: see the loom).
+  const [washerWidth, washerHeight, washerLength] = BOTTLES.washer.half.toArray().map((half) => 2 * half);
+  const washer = { x: 0.8, base: APRON.top, z: -1.785, width: washerWidth, height: washerHeight, length: washerLength };
+  bottle('washer', 0.025, washer.x, washer.base + washer.height / 2, washer.z);
+  const squirt = { x: 0.845, z: washer.z + washer.length / 2 + 0.013, top: APRON.top + 0.058 };
+  put(new THREE.CylinderGeometry(0.016, 0.016, 0.05, 10), mat.dark, squirt.x, APRON.top + 0.025, squirt.z);
+  put(new THREE.CylinderGeometry(0.011, 0.016, 0.008, 10), mat.dark, squirt.x, squirt.top - 0.004, squirt.z);
   const capAt = { x: washer.x - 0.02, z: washer.z - washer.length / 2 + 0.06 };
   put(new THREE.CylinderGeometry(0.022, 0.026, 0.02, 10), mat.plate, capAt.x, washer.base + washer.height + 0.008, capAt.z);
   put(new THREE.CylinderGeometry(0.03, 0.03, 0.018, 10), mat.dark, capAt.x, washer.base + washer.height + 0.026, capAt.z);
@@ -692,11 +719,10 @@ export function engineParts(
   for (let i = 0; i < 3; i++) put(box(0.03, 0.012, 0.03), mat.steel, bx - 0.05 + i * 0.05, batteryTop + 0.005, rz + 0.06);
   // Coolant reservoir on the other side, a bottle with rounded edges, its cap, and the spout the
   // overflow hose slips onto beside it.
-  const bottleTop = 0.705;
-  put(indexed(new RoundedBoxGeometry(0.1, bottleTop - trayTop, 0.11, 2, 0.02)), mat.coolantTank, -bx, (bottleTop + trayTop) / 2, rz + 0.02);
+  bottle('coolant', 0.02, -bx, trayTop + BOTTLES.coolant.half.y, rz + 0.02);
   put(new THREE.CylinderGeometry(0.025, 0.025, 0.025, 8), mat.dark, -bx, 0.716, rz + 0.04);
   const spout = { x: -bx + 0.025, z: rz - 0.012 };
-  put(new THREE.CylinderGeometry(0.0045, 0.0045, 0.03, 6), mat.coolantTank, spout.x, 0.712, spout.z);
+  put(new THREE.CylinderGeometry(0.0045, 0.0045, 0.03, 6), mat.plate, spout.x, 0.712, spout.z);
   // Its overflow hose from the nipple on the radiator's filler neck, along the top tank, down onto
   // the bottle's spout.
   // It keeps clear of the top tank (and its end post) until past the radiator's end, then drops.
@@ -808,18 +834,28 @@ export function engineParts(
   drum(0.02, 0.02, 8, mat.dark, -0.62, 0.8, wall - 0.008);
   tube([[-0.62, 0.8, wall - 0.005], [-0.68, 0.8, wall - 0.05], [loomX, A.top + 0.02, wall - 0.12], [loomX, A.top + 0.013, -1.3], [loomX, A.top + 0.013, -1.7], [loomX, A.top + 0.015, A.from + 0.02], [-0.74, 0.765, rz - 0.06], [horn.x - 0.02, horn.h, horn.z + 0.05], [horn.x, horn.h, horn.z + 0.012]], 0.011, mat.dark);
   for (const z of [-1.1, -1.75]) put(new THREE.BoxGeometry(0.025, 0.025, 0.03), mat.dark, loomX, A.top + 0.012, z);
+  // On the right deck the washer hose runs as the loom does: from the pump back past the tower and
+  // through a grommet in the firewall, to the nozzles in front of the windshield; two clips hold it.
+  const nozzle = squirt.z + 0.012;
+  rod([squirt.x, APRON.top + 0.04, squirt.z], [squirt.x, APRON.top + 0.04, nozzle + 0.012], 0.0045, 6, mat.dark);
+  drum(0.013, 0.02, 8, mat.dark, 0.62, 0.8, wall - 0.008);
+  tube([[squirt.x, APRON.top + 0.04, nozzle + 0.004], [squirt.x + 0.004, APRON.top + 0.036, nozzle + 0.03], [-loomX, A.top + 0.009, nozzle + 0.09], [-loomX, A.top + 0.009, -1.3], [-loomX, A.top + 0.009, -1.0], [-loomX - 0.02, A.top + 0.014, wall - 0.12], [0.68, 0.8, wall - 0.045], [0.62, 0.8, wall - 0.005]], 0.006, mat.dark);
+  for (const z of [-1.05, -1.4]) put(box(0.02, 0.018, 0.014), mat.steel, -loomX, A.top + 0.009, z);
   put(new THREE.BoxGeometry(0.09, 0.04, 0.06), mat.dark, 0.72, A.top + 0.02, wall - 0.12);
   put(new THREE.BoxGeometry(0.03, 0.02, 0.03), mat.plate, 0.72, A.top + 0.05, wall - 0.12);
   // Over the blades, facing both ways; it stands still, being the same all round.
   const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
   turnAbout(blur, 0, 0, 0);
   blur.setAttribute('color', new THREE.BufferAttribute(new Float32Array(blur.getAttribute('position').count * 3).fill(1), 3));
+  const filled = mergeGeometries(bottles);
+  if (!filled) throw new Error('Bottles failed to merge');
   return {
     engine: byMaterial(engine),
     front: byMaterial(front),
     moving: byColour(moving),
     blur: blur.translate(pump.x, pump.h + gy, FAN.z),
     hoses: byColour(hoses),
+    bottles: filled,
     crank: new THREE.Vector2(crank.x, crank.h + gy),
   };
 }

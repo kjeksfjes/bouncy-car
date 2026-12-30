@@ -23,6 +23,7 @@ import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { bodyTop, sample } from './blueprint';
 import { Smoke } from '../render/smoke';
+import { FeltPull } from './feltPull';
 import { buildFreshener, FreshenerSwing } from './freshener';
 import { Afterfire } from './afterfire';
 import { addHeadBeams, HEAD_BEAM_DIR } from './headBeams';
@@ -370,6 +371,8 @@ export class Car {
   private readonly lights: CarLights;
   /** Pops and flames out of the exhaust on lifting off from high revs. */
   private readonly afterfire: Afterfire;
+  /** What loose things in the car feel: the freshener, the fluid in the bay's bottles. */
+  private readonly felt = new FeltPull();
   /** The air freshener on the rear-view mirror, if it has one (see hangFreshener). */
   private freshener: FreshenerSwing | null = null;
   /** Where the freshener hangs from: its group, its place on an undamaged car, and the mirror housing's corners (vertices of the roof). */
@@ -1692,7 +1695,9 @@ export class Car {
     this.prevPos.copy(this.currPos);
     this.prevQuat.copy(this.currQuat);
     this.lights.teleport();
+    this.felt.reset();
     this.freshener?.reset();
+    this.model.bottleFluid.reset();
     this.afterfire.reset();
   }
 
@@ -1836,10 +1841,10 @@ export class Car {
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
     this.panels.sync(alpha, root, frameDt);
-    if (this.freshener) {
-      const v = this.body.linvel();
-      this.freshener.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
-    }
+    const v = this.body.linvel();
+    this.felt.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
+    this.freshener?.update(frameDt, this.felt.pull);
+    this.model.bottleFluid.update(frameDt, this.felt.pull);
     this.turnEngine(frameDt);
     this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive);
     this.leak(frameDt);
@@ -2222,6 +2227,7 @@ export class Car {
     for (const beam of this.headBeams) (beam.material as THREE.Material).dispose();
     this.glareMaterial.dispose();
     this.model.engineMotion.dispose();
+    this.model.bottleFluid.dispose();
     for (const material of [...this.model.dustyFixtures.front, ...this.model.dustyFixtures.back, ...this.model.dustyUnder]) material.dispose();
     for (const material of new Set(this.model.lampGlows.map(({ glow }) => glow.material))) material.dispose();
     for (const material of this.model.lampInsides) material.dispose();

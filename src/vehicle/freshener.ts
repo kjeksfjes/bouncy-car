@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import { GRAVITY } from '../constants';
 import FRESHENER_SVG from './freshener.svg?raw';
 
 /**
@@ -9,7 +8,7 @@ import FRESHENER_SVG from './freshener.svg?raw';
  * label left white), on a thread through a hole near its tip. `height` m tall, `thick` m thick;
  * the hole `hole.at` of the height down from the tip; the thread hangs `below` m past what it
  * clears (the mirror's housing). It swings as a pendulum on the thread, pulled by gravity and the
- * car's own acceleration (felt from its velocity, smoothed over `smoothing` s), damped by
+ * car's own acceleration (see FeltPull), damped by
  * `damping` (1/s), never more than `maxSwing` (rad) from hanging straight down the car (or it
  * would swing through the glass). Sizes by eye after the real thing; damping a feel value.
  */
@@ -26,7 +25,6 @@ const FRESHENER = {
   threadRadius: 0.0005,
   /** How far (m) above the card's tip the thread parts into the loop's two strands. */
   knot: 0.012,
-  smoothing: 0.05,
   damping: 1.2,
   maxSwing: (60 * Math.PI) / 180,
   green: new THREE.Color('#00643e'),
@@ -152,9 +150,7 @@ function threadLoop(knot: number, tip: number, holeTop: number): THREE.BufferGeo
 }
 
 const DOWN = new THREE.Vector3(0, -1, 0);
-const _acc = new THREE.Vector3();
 const _g = new THREE.Vector3();
-const _inverse = new THREE.Quaternion();
 const _horizontal = new THREE.Vector3();
 
 /** Swings the freshener (see FRESHENER): a spherical pendulum in the car's own frame. */
@@ -162,10 +158,6 @@ export class FreshenerSwing {
   /** Which way it hangs from the pivot, car-local (unit), and how its card moves (m/s). */
   private readonly hang = DOWN.clone();
   private readonly speed = new THREE.Vector3();
-  /** The car's acceleration, smoothed (world, m/s²), and its velocity last frame. */
-  private readonly accel = new THREE.Vector3();
-  private readonly lastVelocity = new THREE.Vector3();
-  private primed = false;
 
   constructor(
     private readonly pivot: THREE.Object3D,
@@ -176,25 +168,15 @@ export class FreshenerSwing {
   reset(): void {
     this.hang.copy(DOWN);
     this.speed.set(0, 0, 0);
-    this.accel.set(0, 0, 0);
-    this.primed = false;
     this.pivot.quaternion.identity();
   }
 
-  /** One frame of `dt` s, the car moving at `velocity` (world) and turned by `quaternion`. */
-  update(dt: number, velocity: THREE.Vector3, quaternion: THREE.Quaternion): void {
+  /** One frame of `dt` s, pulled by `pull` (car-local, see FeltPull). */
+  update(dt: number, pull: THREE.Vector3): void {
     if (dt <= 0) return;
     const F = FRESHENER;
     dt = Math.min(dt, 1 / 30);
-    if (!this.primed) {
-      this.lastVelocity.copy(velocity);
-      this.primed = true;
-    }
-    _acc.subVectors(velocity, this.lastVelocity).divideScalar(dt);
-    this.lastVelocity.copy(velocity);
-    this.accel.lerp(_acc, 1 - Math.exp(-dt / F.smoothing));
-    // What it feels in the car: gravity, less the car's acceleration, in the car's frame.
-    _g.set(0, -GRAVITY, 0).sub(this.accel).applyQuaternion(_inverse.copy(quaternion).invert());
+    _g.copy(pull);
     // Only the pull across the thread swings it; the thread takes the rest.
     _g.addScaledVector(this.hang, -_g.dot(this.hang)).addScaledVector(this.speed, -F.damping);
     this.speed.addScaledVector(_g, dt);

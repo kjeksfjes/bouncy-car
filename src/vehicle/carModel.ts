@@ -5,6 +5,7 @@ import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, ty
 import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
+import { BottleFluid } from './bottleFluid';
 import { EngineMotion } from './engineMotion';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
@@ -359,6 +360,8 @@ export interface CarModel {
   linkage: Linkage;
   /** Turns the fan, pulleys and belts, and rocks the engine on its mounts. */
   engineMotion: EngineMotion;
+  /** Moves the fluid in the coolant bottle and the washer tank. */
+  bottleFluid: BottleFluid;
 }
 
 interface CarMaterials {
@@ -399,14 +402,13 @@ interface CarMaterials {
   brokenTail: THREE.Material;
   brokenMarker: THREE.Material;
   brokenSignal: THREE.Material;
-  /** Engine: cast-iron block and oil pan, painted valve covers, bare aluminium (intake, air cleaner, alternator), heat-bleached headers, the coolant tank's plastic. */
+  /** Engine: cast-iron block and oil pan, painted valve covers, bare aluminium (intake, air cleaner, alternator), heat-bleached headers. */
   engineBlock: THREE.Material;
   valveCover: THREE.Material;
   aluminium: THREE.Material;
   /** The air cleaner's paper filter. */
   filterPaper: THREE.Material;
   header: THREE.Material;
-  coolantTank: THREE.Material;
   radiator: THREE.Material;
   upholstery: THREE.Material;
   plate: THREE.Material;
@@ -595,7 +597,6 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       valveCover: std('#df6328', { roughness: 0.45, metalness: 0.15 }),
       aluminium: std('#b7bdc4', { roughness: 0.45, metalness: 0.5 }),
       header: std('#d6d0c6', { roughness: 0.55, metalness: 0.3 }),
-      coolantTank: std('#d9cfb5', { roughness: 0.7 }),
       radiator: std('#5c5f63', { roughness: 0.6, metalness: 0.4 }),
       upholstery: std('#5a2e24', { roughness: 0.75 }),
       filterPaper: std('#dcc794', { roughness: 0.95, metalness: 0 }),
@@ -613,7 +614,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
     m.upholstery.userData.dustVeil = 0.55;
     withSnow(m.surround as THREE.MeshStandardMaterial, false);
     // The cabin's, the engine bay's and the boot's own: dust gets in once they're open (see DustCover).
-    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank, m.filterPaper]) {
+    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.filterPaper]) {
       withSnow(inside as THREE.MeshStandardMaterial, false);
     }
     materialCache.set(cfg, m);
@@ -1472,6 +1473,10 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   // Its shadow would stand still.
   pieces[pieces.length - 1].mesh.castShadow = false;
   add('engine-hoses', bay.hoses, turningMat);
+  const bottleMat = std('#ffffff', { roughness: 0.5 });
+  withSnow(bottleMat, false);
+  const bottleFluid = new BottleFluid(bottleMat);
+  add('engine-bottles', bay.bottles, bottleMat);
   const rocking = pieces.filter((p) => p.rigid).map((p) => p.mesh);
   const engineMotion = new EngineMotion(turningMat, blurMat, rocking, bay.crank);
 
@@ -1583,6 +1588,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     lampGlows,
     linkage,
     engineMotion,
+    bottleFluid,
   };
 }
 
