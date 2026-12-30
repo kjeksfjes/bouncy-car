@@ -1462,6 +1462,7 @@ export class Car {
       .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2))
       .setDensity(300)
       .setFriction(0.9);
+    wheel.visual.well.leave();
     this.release(wheel.visual.pivot, [collider]);
     this.events?.clank(this, wheel.visual.pivot.position.clone(), 1);
   }
@@ -1836,6 +1837,7 @@ export class Car {
       w.visual.pivot.position.y = w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha);
       w.visual.pivot.rotation.y = w.front ? steer : 0;
       w.visual.spin.rotation.x -= w.spinSpeed * frameDt;
+      w.visual.well.follow(w.visual.pivot, w.visual.spin);
     }
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
@@ -2233,7 +2235,7 @@ export class Car {
     this.model.number.map!.dispose();
     this.model.number.dispose();
     // Each wheel's own materials (see WheelVisual.dusty).
-    for (const wheel of this.model.wheels) for (const material of wheel.dusty) material.dispose();
+    for (const wheel of this.model.wheels) for (const material of [...wheel.dusty, wheel.well.shadow]) material.dispose();
   }
 
   private captureTransform(): void {

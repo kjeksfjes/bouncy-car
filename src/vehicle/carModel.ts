@@ -10,6 +10,7 @@ import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
 import { addDustAttribute, addSnowAttributes, withSnow } from './snowCover';
+import { TyreWell } from './tyreWell';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
@@ -321,6 +322,8 @@ export interface WheelVisual {
   hubcap: THREE.Mesh;
   /** This wheel's own tyre, steel and hubcap materials, for the dust on them (see withWheelDust). */
   dusty: THREE.Material[];
+  /** Keeps its tyre from showing through its housing. */
+  well: TyreWell;
 }
 
 export interface CarModel {
@@ -1540,6 +1543,8 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
       withWheelDust(lugMat, 'lug');
       // Per-wheel geometry: a lost wheel takes (and later disposes) its own buffers.
       const tire = new THREE.Mesh(new THREE.CylinderGeometry(W.radius, W.radius, W.width, 16).rotateZ(Math.PI / 2), tireMat);
+      const well = new TyreWell(cfg.blueprint, z, tireMat);
+      tire.customDepthMaterial = well.shadow;
       const steel = new THREE.Mesh(
         new THREE.CylinderGeometry(W.radius * 0.6, W.radius * 0.6, W.width + 0.01, 10).rotateZ(Math.PI / 2),
         steelMat,
@@ -1559,7 +1564,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
       spin.traverse((o) => (o.castShadow = true));
       pivot.add(spin);
       root.add(pivot);
-      wheels.push({ pivot, spin, hubcap, dusty: [tireMat, steelMat, capMat, lugMat] });
+      wheels.push({ pivot, spin, hubcap, dusty: [tireMat, steelMat, capMat, lugMat], well });
     }
   }
 
