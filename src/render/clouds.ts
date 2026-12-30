@@ -119,6 +119,9 @@ const LIGHT = {
  * `under` of the light is left on their undersides. Hardly any sun gets through heavy weather: the
  * lumps hanging lowest from it are darker, those highest up lighter (`lumps` × a tone).
  *
+ * Falling snow veils them: the tones run together into the middle one, leaving (1 − how hard it
+ * snows)^`veil` of the difference between them.
+ *
  * The shapes are evened out over `round` texels of the map (near the horizon more: the wide ones
  * too, up to `high` rad), so they have no crumbs along their edges; each of `round` a half and a
  * whole number, which cancels the march's uneven starts, differing from one texel to the next. Feel
@@ -135,6 +138,7 @@ const PAINT = {
   soft: 0.26,
   under: 0.4,
   lumps: [0.84, 1.08] as const,
+  veil: 2,
   round: [1.5, 3.5] as const,
   high: 0.4,
 };
@@ -159,6 +163,8 @@ export const cloudSky = {
   cloudMovedTo: { value: new THREE.Vector3() },
   /** How heavy the weather is (0..1). */
   cloudHeavy: { value: 0 },
+  /** How much of the difference between their tones is seen through the falling snow (0..1: see PAINT.veil). */
+  cloudContrast: { value: 1 },
   cloudSun: { value: new THREE.Color() },
   cloudAmbient: { value: new THREE.Color() },
 };
@@ -193,6 +199,7 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
   uniform float cloudOver;
   uniform float cloudUnder;
   uniform float cloudHeavy;
+  uniform float cloudContrast;
   uniform vec3 cloudMovedFrom;
   uniform vec3 cloudMovedTo;
   ${BENT_GLSL}
@@ -231,6 +238,7 @@ export const CLOUD_SKY_GLSL = /* glsl */ `
     tone = mix(tone, ${tone(1)}, smoothstep(steps.x - w, steps.x + w, sunlit));
     tone = mix(tone, ${tone(2)}, smoothstep(steps.y - w, steps.y + w, sunlit));
     tone *= mix(1.0, ${`mix(${f(PAINT.lumps[0])}, ${f(PAINT.lumps[1])}, high)`}, cloudHeavy);
+    tone = mix(${tone(1)}, tone, cloudContrast);
     return vec3(tone, 1.0) * shows * cloudShown * clear * smoothstep(${f(LOW)}, ${f(LOW + 0.08)}, up);
   }
   vec3 withClouds(vec3 sky, vec3 d, vec3 toSun) {
@@ -585,6 +593,7 @@ export class Clouds {
     cloudSky.cloudOver.value = Math.max(0, eye.y - this.level - C.slope * (eye.z - car.z));
     this.at.set(eye.x - this.drift.x, eye.y - this.level, eye.z - this.drift.y);
     cloudSky.cloudHeavy.value = this.heavy;
+    cloudSky.cloudContrast.value = Math.pow(1 - overcast, PAINT.veil);
     cloudSky.cloudSun.value.copy(LIGHT.sun).lerp(LIGHT.heavySun, this.heavy);
     cloudSky.cloudAmbient.value.copy(LIGHT.sky).lerp(LIGHT.heavySky, this.heavy);
     if (fresh) {
