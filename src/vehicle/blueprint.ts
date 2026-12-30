@@ -602,8 +602,32 @@ export function buildPanels(bp: CarBlueprint): Panels {
     return THREE.MathUtils.lerp(deckAt(from, Math.abs(x)), deckAt(to, Math.abs(x)), (z - from) / (to - from)) + gy;
   };
   for (const [mat, triangles] of scoopSolids(bp, hoodAt, stations)) target(panels, 'hood', mat).push(...triangles);
+  target(panels, 'hood', 'dark').push(...strikerSolid(bp, (x, z) => hoodAt(x, z) - THICKNESS.paint));
 
   return panels;
+}
+
+/**
+ * Where the hood latches (z, on the radiator support's bar) and the height (over the ground line) of
+ * the latch's hook, which the striker under the hood hangs round (see engineParts for the latch).
+ */
+export const HOOD_LATCH = { z: -2.14, catch: 0.885 };
+
+/** The latch's striker under the hood's front: a plate against its underside (`under`, car-local) and a loop down round the latch's hook. */
+function strikerSolid(bp: CarBlueprint, under: (x: number, z: number) => number): number[] {
+  const { z } = HOOD_LATCH;
+  const hook = HOOD_LATCH.catch + bp.groundY;
+  const top = under(0, z) + 0.004;
+  /** A box between two corners (y from, to; z from, to), `half` wide to either side. */
+  const box = (half: number, y0: number, y1: number, z0: number, z1: number) => [
+    ...new THREE.BoxGeometry(2 * half, y1 - y0, z1 - z0).toNonIndexed().translate(0, (y0 + y1) / 2, (z0 + z1) / 2).getAttribute('position').array,
+  ];
+  return [
+    ...box(0.04, top - 0.012, top, z - 0.03, z + 0.03),
+    ...box(0.004, hook - 0.012, top, z - 0.018, z - 0.01),
+    ...box(0.004, hook - 0.012, top, z + 0.01, z + 0.018),
+    ...box(0.004, hook - 0.014, hook - 0.006, z - 0.018, z + 0.018),
+  ];
 }
 
 /**

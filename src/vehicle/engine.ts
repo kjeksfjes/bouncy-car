@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { sideHalfWidth } from './blueprint';
+import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
 
 /**
@@ -201,6 +201,13 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     const curve = new THREE.CatmullRomCurve3(points.map(([x, h, z]) => v(x, h, z)), false, 'centripetal');
     parts.push([new THREE.TubeGeometry(curve, Math.max(6, Math.ceil(curve.getLength() / 0.04)), radius, 6), m]);
   };
+  /** A straight rod between two points (x, h, z), closed at its ends. */
+  const rod = (from: Point, to: Point, radius: number, segments: number, m: THREE.Material) => {
+    const [a, b] = [v(...from), v(...to)];
+    const turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+    const middle = a.clone().lerp(b, 0.5);
+    parts.push([new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), segments).applyQuaternion(turn).translate(middle.x, middle.y, middle.z), m]);
+  };
   /** A flat bar between two points across the car, `w` wide and `d` deep along Z. */
   const strip = (x0: number, h0: number, x1: number, h1: number, z: number, w: number, d: number, m: THREE.Material) =>
     put(box(Math.hypot(x1 - x0, h1 - h0), w, d), m, (x0 + x1) / 2, (h0 + h1) / 2, z, Math.atan2(h1 - h0, x1 - x0));
@@ -232,11 +239,21 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     putOnBank(chamfered(0.125, cover - head, BLOCK.length - 0.065, 0.02, 0.55), mat.valveCover, side, (head + cover) / 2, -inset, BLOCK.z);
     putOnBank(new THREE.CylinderGeometry(0.022, 0.022, 0.03, 8), mat.dark, side, cover + 0.013, -0.028, BLOCK.z + 0.13);
 
+    // The cover's bolts, each through a tab on its lip, in line with the ports (clear of the plug wires).
+    for (const z of ports) {
+      for (const across of [-0.074, 0.074]) {
+        putOnBank(box(0.022, 0.009, 0.02), mat.valveCover, side, head + 0.0045, -inset + across, z);
+        putOnBank(new THREE.CylinderGeometry(0.006, 0.006, 0.007, 6), mat.steel, side, head + 0.012, -inset + across, z);
+      }
+    }
+
     // Headers: a flange bolted along the head's outer face, and a pipe from each of the bank's
     // four ports curling down the side into a collector running back to where the exhaust starts.
     putOnBank(box(0.012, 0.044, BLOCK.length - 0.06), mat.header, side, 0.232, half + 0.004, BLOCK.z);
     const collector = { x: 0.36, h: 0.475 };
     for (const z of ports) {
+      const bolt = z - 0.03;
+      rod(onBank(side, 0.232, half + 0.008, bolt), onBank(side, 0.232, half + 0.016, bolt), 0.007, 6, mat.steel);
       tube([
         onBank(side, 0.232, half, z), [side * 0.262, 0.58, z], [side * 0.325, 0.568, z + 0.002],
         [side * 0.357, 0.53, z + 0.01], [side * collector.x, collector.h, z + 0.025],
@@ -290,7 +307,7 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   put(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 8), mat.steel, 0, top + 0.002, cleanerZ);
   put(new THREE.BoxGeometry(0.045, 0.012, 0.006), mat.steel, 0, top + 0.01, cleanerZ);
   // Water outlet at the front of the intake, with the neck the upper hose slips onto.
-  const outlet = { h: 0.778, z: BLOCK.z - 0.205 };
+  const outlet = { h: 0.778, z: BLOCK.z - 0.196 };
   put(box(0.06, 0.055, 0.045), mat.aluminium, 0, outlet.h - 0.004, outlet.z);
   drum(0.026, 0.05, 8, mat.aluminium, 0, outlet.h, outlet.z - 0.045);
 
@@ -330,11 +347,37 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     });
   }
 
+  // The tower in the cap's middle, for the wire from the ignition coil.
+  put(new THREE.CylinderGeometry(0.009, 0.009, 0.022, 6), mat.dark, 0, dist.cap + 0.01, dist.z);
+
+  // Low on the block's left side: the oil filter hanging from its boss at the back, and the dipstick's
+  // tube rising between two header pipes to the ring of its handle, beside the valve cover.
+  const filterAt = { x: -0.207, z: REAR - 0.08 };
+  put(box(0.1, 0.03, 0.06), mat.engineBlock, filterAt.x + 0.02, 0.455, filterAt.z);
+  put(new THREE.CylinderGeometry(0.04, 0.037, 0.095, 12), mat.valveCover, filterAt.x, 0.395, filterAt.z);
+  const stick = ports[2] - 0.0325;
+  tube([[-0.155, 0.48, stick], [-0.235, 0.515, stick], [-0.292, 0.59, stick], [-0.31, 0.68, stick], [-0.31, 0.745, stick]], 0.006, mat.steel);
+  put(new THREE.TorusGeometry(0.013, 0.003, 5, 10), mat.steel, -0.31, 0.759, stick);
+
+  // Fuel: the pump on the block's right side, fed by a hose from the pipe in the frame rail, and the
+  // line up in front of the alternator's bracket, in behind its strap (clear of the belt), and through a
+  // filter to the carburettor's front bowl.
+  const fuel = { x: 0.193, h: 0.5, z: FRONT + 0.07 };
+  put(new THREE.CylinderGeometry(0.033, 0.036, 0.065, 12), mat.alloy, fuel.x, fuel.h, fuel.z, -Math.PI / 2);
+  tube([[0.2, fuel.h - 0.025, fuel.z], [0.255, 0.428, fuel.z], [0.35, 0.42, fuel.z], [0.42, 0.43, fuel.z]], 0.008, mat.dark);
+  const [filterFrom, filterTo]: Point[] = [[0.1, 0.803, -1.685], [0.068, 0.818, -1.635]];
+  tube([
+    [fuel.x, 0.515, fuel.z - 0.028], [0.189, 0.522, fuel.z - 0.055], [0.168, 0.542, -1.742], [0.163, 0.57, -1.758], [0.163, 0.64, -1.758],
+    [0.163, 0.675, -1.742], [0.163, 0.725, -1.74], [0.145, 0.77, -1.732], filterFrom, filterTo, [0.035, 0.822, cleanerZ - 0.095], [0.03, 0.822, cleanerZ - 0.08],
+  ], 0.0055, mat.steel);
+  rod(filterFrom, filterTo, 0.013, 10, mat.aluminium);
+
   // Front: the timing cover, the water pump on it with an arm to either bank and the lower hose's
   // inlet, and the damper on the crankshaft.
   put(slab(mirrored([[0.1, 0.4], [0.115, 0.475], [0.09, 0.6]]), 0.02), mat.alloy, 0, 0, FRONT - 0.01);
   const { crank, pump, alternator, steering } = DRIVE;
   const pumpFront = FRONT - 0.075;
+  for (const side of [-1, 1]) for (const [x, h] of [[0.09, 0.415], [0.103, 0.475], [0.093, 0.535]]) drum(0.0065, 0.008, 6, mat.steel, side * x, h, FRONT - 0.023);
   drum(0.05, FRONT - pumpFront, 10, mat.aluminium, pump.x, pump.h, (FRONT + pumpFront) / 2);
   for (const side of [-1, 1]) strip(0, pump.h, side * 0.12, pump.h + 0.015, FRONT - 0.018, 0.055, 0.04, mat.aluminium);
   const inlet: Point = [0.095, 0.565, FRONT - 0.05];
@@ -364,8 +407,13 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   // bank's front face.
   const face = FRONT + 0.012;
   const altZ = DRIVE.z + 0.06;
-  drum(0.06, 0.08, 12, mat.aluminium, alternator.x, alternator.h, altZ);
-  for (const dz of [-0.025, 0.012]) drum(0.063, 0.008, 12, mat.steel, alternator.x, alternator.h, altZ + dz);
+  drum(0.06, 0.065, 12, mat.aluminium, alternator.x, alternator.h, altZ + 0.0075);
+  for (const dz of [-0.014, 0.012]) drum(0.063, 0.008, 12, mat.steel, alternator.x, alternator.h, altZ + dz);
+  // Its cooling fan, behind the pulley on the same shaft: a plate with straight fins on its back.
+  drum(0.042, 0.002, 16, mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0145);
+  for (let i = 0; i < 10; i++) {
+    put(box(0.003, 0.028, 0.012).translate(0, 0.04, 0), mat.steel, alternator.x, alternator.h, DRIVE.z + 0.0205, (i * 2 * Math.PI) / 10);
+  }
   shaft(alternator, 0.012, DRIVE.z, altZ);
   strip(0.13, 0.6, alternator.x + 0.02, alternator.h, face - 0.018, 0.05, 0.028, mat.steel);
   // The strap that keeps the alternator's belt tight: bolted to the head through a spacer beside the
@@ -397,6 +445,13 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     const blade = box(0.062, length, 0.006).rotateY(0.4).translate(0, 0.03 + length / 2, 0);
     put(blade, mat.radiator, pump.x, pump.h, FAN.z, (i * 2 * Math.PI) / FAN.blades);
   }
+
+  // The bolts that hold them on the hub, and the one in the crankshaft's end.
+  for (let i = 0; i < 4; i++) {
+    const a = ((i + 0.5) * Math.PI) / 2;
+    drum(0.006, 0.008, 6, mat.steel, pump.x + Math.cos(a) * 0.026, pump.h + Math.sin(a) * 0.026, FAN.z - 0.021);
+  }
+  drum(0.013, 0.01, 6, mat.alloy, crank.x, crank.h, DRIVE.second - 0.022);
 
   // Behind the block: the bellhousing, dropping from the crankshaft's height onto the gearbox in
   // the floor's tunnel, and the starter low on the right with its solenoid on top.
@@ -475,6 +530,15 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     put(new THREE.CylinderGeometry(0.012, 0.012, 0.04, 8), mat.steel, x, 0.755, z);
     tube([[x, 0.762, z], [x + 0.006, 0.785, z + 0.02], [x + 0.03, 0.795, z + 0.08], [end - 0.03, 0.785, wall - 0.19], [end, 0.75, wall - 0.075]], 0.015, mat.dark);
   }
+  // The ignition coil between them, upright in a clamp on the firewall, with the thick wire to the
+  // distributor cap's middle and the thin one that switches it to the distributor's side.
+  const coil = { x: -0.07, h: 0.8, z: wall - 0.034 };
+  put(new THREE.CylinderGeometry(0.024, 0.024, 0.1, 12), mat.steel, coil.x, coil.h, coil.z);
+  put(new THREE.CylinderGeometry(0.0265, 0.0265, 0.022, 12), mat.alloy, coil.x, coil.h, coil.z);
+  put(box(0.075, 0.022, 0.012), mat.alloy, coil.x, coil.h, wall - 0.006);
+  put(new THREE.CylinderGeometry(0.01, 0.022, 0.026, 10), mat.dark, coil.x, coil.h + 0.063, coil.z);
+  tube([[coil.x, coil.h + 0.07, coil.z], [coil.x, coil.h + 0.095, coil.z - 0.02], [-0.05, 0.885, -0.95], [-0.012, 0.872, dist.z + 0.06], [0, dist.cap + 0.03, dist.z + 0.008], [0, dist.cap + 0.015, dist.z]], 0.007, mat.dark);
+  tube([[coil.x + 0.016, coil.h + 0.056, coil.z], [coil.x + 0.03, coil.h + 0.05, coil.z - 0.03], [-0.03, 0.8, -1.0], [-0.028, 0.77, dist.z + 0.05], [-0.015, 0.765, dist.z + 0.02]], 0.0035, mat.dark);
   const booster = { x: -0.4, h: 0.72 };
   drum(0.14, 0.12, 14, mat.engineBlock, booster.x, booster.h, wall - 0.06);
   drum(0.145, 0.012, 14, mat.steel, booster.x, booster.h, wall - 0.06);
@@ -542,7 +606,7 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
     [0.45, 0.56, -1.27], [0.4, 0.56, -1.185], [0.31, 0.54, -1.16], [0.245, 0.51, -1.175], [starter.x + 0.025, starter.h + 0.055, starter.z + 0.07],
   ], 0.011, mat.taillight);
   tube([
-    [bx - 0.065, batteryTop + 0.02, rz - 0.02], [bx - 0.07, batteryTop + 0.05, rz + 0.05], [0.43, 0.72, -1.88], [0.36, 0.6, -1.79], [0.26, 0.535, -1.74], [0.15, 0.52, FRONT + 0.01],
+    [bx - 0.065, batteryTop + 0.02, rz - 0.02], [bx - 0.07, batteryTop + 0.05, rz + 0.05], [0.43, 0.72, -1.88], [0.36, 0.59, -1.79], [0.27, 0.505, -1.745], [0.15, 0.475, FRONT + 0.01],
   ], 0.011, mat.dark);
 
   // Steering box on the left frame rail, and the two hoses to it from the power steering pump.
@@ -554,11 +618,21 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
 
   // Radiator support: the painted frame the radiator hangs in, a top bar across the bay just
   // ahead of it and a post either side. Subdivided across to bend with the nose.
-  const supportZ = rz - R.depth / 2 - 0.06;
+  const supportZ = HOOD_LATCH.z;
   const barH = R.top + 0.035;
   const barHalf = sideHalfWidth(cfg.blueprint, supportZ, barH) - 0.05;
   put(across(2 * barHalf, 0.05, 0.07), mat.bay, 0, barH, supportZ);
   for (const side of [-1, 1]) put(box(0.05, barH - 0.38, 0.06), mat.bay, side * APRON.rail.x, (barH + 0.38) / 2, supportZ);
+  // The hood's latch on the bar's middle: a plate, two cheeks the hood's striker drops between, the
+  // hook across them that catches it, and the lever that lets it go.
+  const barTop = barH + 0.025;
+  put(box(0.12, 0.006, 0.055), mat.steel, 0, barTop + 0.002, supportZ);
+  for (const side of [-1, 1]) {
+    put(box(0.005, 0.032, 0.04), mat.steel, side * 0.013, barTop + 0.02, supportZ);
+    put(new THREE.CylinderGeometry(0.007, 0.007, 0.006, 6), mat.alloy, side * 0.045, barTop + 0.007, supportZ);
+  }
+  put(box(0.034, 0.007, 0.007), mat.alloy, 0, HOOD_LATCH.catch, supportZ);
+  put(box(0.05, 0.006, 0.012), mat.alloy, 0.036, barTop + 0.022, supportZ - 0.012);
   // The horn, on a bracket under the bar's left end, facing forward.
   const horn = { x: -0.62, h: 0.76, z: supportZ - 0.07 };
   drum(0.045, 0.035, 10, mat.dark, horn.x, horn.h, horn.z);
