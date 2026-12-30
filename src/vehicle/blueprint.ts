@@ -236,6 +236,12 @@ const PILLAR_BLEND = 0.3;
 const SILL_INSIDE = 0.02;
 /** Firewall and rear bulkhead are scaled down by this much to sit inside the skin. */
 const INNER_WALL_SCALE = 0.93;
+/**
+ * The floor's ends stop this far (m) short of the nose and tail panels' outer faces (less where the
+ * end shapes set them back: see endShift), inside the panels' thickness: carried on to the faces,
+ * its thickness would lie in the nose's own plane and flicker through it, over the plate too.
+ */
+const FLOOR_SHORT = 0.042;
 
 const within = (z: number, range: readonly [number, number]) => z >= range[0] && z <= range[1];
 const sideName = (side: number) => (side > 0 ? 'right' : 'left');
@@ -390,10 +396,12 @@ export function buildPanels(bp: CarBlueprint): Panels {
       for (const side of [1, -1]) {
         const slot = lowerPart(zm, j, side);
         if (!slot) continue;
+        const from = j < LIP && z0 === bp.front ? z0 + FLOOR_SHORT : z0;
+        const to = j < LIP && z1 === bp.rear ? z1 - FLOOR_SHORT : z1;
         quad(
           slot[0], slot[1],
-          v(side * s0[j][0], s0[j][1], z0), v(side * s1[j][0], s1[j][1], z1),
-          v(side * s1[j + 1][0], s1[j + 1][1], z1), v(side * s0[j + 1][0], s0[j + 1][1], z0),
+          v(side * s0[j][0], s0[j][1], from), v(side * s1[j][0], s1[j][1], to),
+          v(side * s1[j + 1][0], s1[j + 1][1], to), v(side * s0[j + 1][0], s0[j + 1][1], from),
           j < LIP ? wellRef : ref,
         );
       }
