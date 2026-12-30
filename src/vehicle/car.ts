@@ -847,7 +847,8 @@ export class Car {
     this.tyreLoad = loadSum / (cfg.mass * GRAVITY);
     if (grounded > 0) this.sampleTyreGround();
     this.settleIntoSand(grounded, dt);
-    this.bellyIn = grounded > 0 ? this.sink - clearance / grounded : 0;
+    // In the air the belly is at least as far up as with the wheels hanging and just reaching the ground.
+    this.bellyIn = this.sink - (grounded > 0 ? clearance / grounded : Su.restLength + radius - (cfg.wheels.mountY - belly));
     this.placeHull();
 
     this.rideOnRoof(dt);
@@ -2063,7 +2064,7 @@ export class Car {
    * of the body dragging: the underside's four corners, while it's more than BELLY_IN m in.
    */
   private ploughBelly(): void {
-    if (this.bellyIn < BELLY_IN) return;
+    if (this.groundedWheels === 0 || this.bellyIn < BELLY_IN) return;
     const { center, half } = this.lowerHull;
     const touch = this.bellyTouch;
     for (let i = 0; i < 4; i++) {
@@ -2073,7 +2074,7 @@ export class Car {
     touch.count = 4;
   }
 
-  /** How far the belly is drawn down in the sand or snow (m; negative: clear of it), and its touch (see ploughBelly). */
+  /** How far the belly is drawn down in the sand or snow (m; negative: clear of it, in the air by at least that), and its touch (see ploughBelly). */
   private bellyIn = 0;
   private readonly bellyTouch = { key: {}, points: Array.from({ length: 4 }, () => new THREE.Vector3()), count: 0 };
 
