@@ -1,6 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CAR_BODY } from '../world/collisionGroups';
 import type { EngineTune } from '../audio/engineTunes';
+import type { HoodMove } from '../audio/hood';
 import { hullRoles, terrainMeshes } from '../world/hullHooks';
 import * as THREE from 'three';
 import { GRAVITY, PHYSICS_STEP } from '../constants';
@@ -149,6 +150,8 @@ export interface CarEvents {
   land(car: Car, at: THREE.Vector3, strength: number): void;
   /** Its body knocking against `other`'s, at `dv` m/s (from BUMP_DV: far gentler than what dents, see impact). */
   bump?(car: Car, other: Car, dv: number): void;
+  /** Its hood opened or shut by hand (dev: see toggleHood). */
+  hood?(car: Car, move: HoodMove): void;
   /** An afterfire pop out of its exhaust tip on `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
   afterfire?(car: Car, side: number, strength: number): void;
 }
@@ -464,6 +467,7 @@ export class Car {
     this.body.userData = { car: this };
 
     this.panels = new HingedPanels(world, scene, debris, this.body, cfg.damage);
+    this.panels.onHand = (_hood, move) => this.events?.hood?.(this, move);
     this.panels.onTear = (piece) => this.events?.clank(this, piece.mesh.position.clone(), 1);
     this.smoke = new Smoke();
     this.bodyTop = (x, z) => bodyTop(bp, x, z);
@@ -1907,15 +1911,20 @@ export class Car {
     return this.opened[kind];
   }
 
-  /** Dev: opens the hood and props it up, or shuts it again; returns its state ('gone' if there's none to open). */
-  toggleHood(): CarPiece['state'] {
+  /** Dev: opens the hood and props it up, or shuts it again (also halfway); returns which ('gone' if there's none). */
+  toggleHood(): 'open' | 'shut' | 'gone' {
     const hood = this.piece('hood');
-    if (hood.state === 'hinged') this.panels.shut(hood, this.model.root);
-    else if (hood.state === 'closed') {
-      this.unlatchHood(hood);
-      this.panels.prop(hood, HOOD_PROPPED);
+    if (hood.state === 'gone') return 'gone';
+    if (hood.state === 'hinged' && !this.panels.closing(hood)) {
+      this.panels.close(hood, this.model.root);
+      return 'shut';
     }
-    return hood.state;
+    if (hood.state === 'closed') {
+      this.unlatchHood(hood);
+      this.events?.hood?.(this, 'unlatched');
+    }
+    this.panels.open(hood, HOOD_PROPPED);
+    return 'open';
   }
 
   /** Dev: takes the hood off and throws it to the car's right, clear of the engine. */

@@ -961,7 +961,7 @@ export class Game {
       this.hud.toast('Hood: off (N: new car)');
     }
     if (this.devMode && this.input.consume('Digit9')) {
-      this.hud.toast({ hinged: 'Hood: open', closed: 'Hood: shut', gone: 'Hood: off (N: new car)' }[this.car.toggleHood()]);
+      this.hud.toast({ open: 'Hood: open', shut: 'Hood: shut', gone: 'Hood: off (N: new car)' }[this.car.toggleHood()]);
     }
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
@@ -2290,6 +2290,7 @@ function fanOut(...targets: Partial<CarEvents>[]): CarEvents {
     clank: (...args) => targets.forEach((t) => t.clank?.(...args)),
     land: (...args) => targets.forEach((t) => t.land?.(...args)),
     bump: (...args) => targets.forEach((t) => t.bump?.(...args)),
+    hood: (...args) => targets.forEach((t) => t.hood?.(...args)),
     afterfire: (...args) => targets.forEach((t) => t.afterfire?.(...args)),
   };
 }

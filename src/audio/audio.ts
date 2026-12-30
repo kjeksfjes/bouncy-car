@@ -3,6 +3,7 @@ import type { Car, CarEvents, ContactSurface, TyreState } from '../vehicle/car';
 import { caw, wingFlutter } from './birdSounds';
 import { cactusBreak, cactusKnock, cactusLand, type CactusLanding } from './cactus';
 import { deadWoodKnock, deadWoodLand, deadWoodSnap, type DeadWoodLanding } from './deadWood';
+import { HOOD_SECONDS, hoodSound, type HoodMove } from './hood';
 import { glassBreak, prepareGlass } from './glass';
 import { holdHorn, honk, hornTones, type HeldHorn, type Honk, type HonkPattern, type Press } from './horn';
 import { THUNDER, echoShare, thunderBuffer, thunderEcho, type Strike } from './thunder';
@@ -62,6 +63,8 @@ const MIX = {
   duck: 0.6,
   glass: 0.6,
   clank: 0.5,
+  /** The hood opened and shut by hand (see hood.ts). */
+  hood: 0.8,
   thud: 0.8,
   /** Rocks: knocked loose, clacking on each other, landing. */
   rock: 0.7,
@@ -544,6 +547,10 @@ export class GameAudio implements CarEvents {
 
   clank(car: Car, at: THREE.Vector3, size: number): void {
     this.engine?.clank(car, at, size);
+  }
+
+  hood(car: Car, move: HoodMove): void {
+    this.engine?.hood(car, move);
   }
 
   land(car: Car, at: THREE.Vector3, strength: number): void {
@@ -1048,6 +1055,11 @@ class AudioEngine {
     this.tone(out, 'triangle', 200 + Math.random() * 120, 0.5, 0.35);
     this.tone(out, 'triangle', 430 + Math.random() * 200, 0.3, 0.25);
     this.noiseBurst(out, 'bandpass', 1500, 1.5, 0.5, 0.12);
+  }
+
+  /** It goes along with the car, which may be driving. */
+  hood(car: Car, move: HoodMove): void {
+    hoodSound(this.ctx, this.followOut(car.position, MIX.hood, HOOD_SECONDS), move, this.pitch);
   }
 
   land(car: Car, at: THREE.Vector3, strength: number): void {

@@ -25,6 +25,14 @@ interface HingedPanel {
   prevAngle: number;
   currAngle: number;
   drawnAngle: number;
+  /** Swung by hand (see open, close): how far it is along, or null left to itself. */
+  hand: { path: Swing; t: number; root: THREE.Object3D | null } | null;
+}
+
+/** A swing by hand: how far open it is (rad) and how fast it goes (rad/s) `t` s in, and how long it takes (s). */
+interface Swing {
+  at(t: number): [angle: number, speed: number];
+  time: number;
 }
 
 /**
@@ -35,6 +43,14 @@ const SWING_EASE = 0.05;
 
 /** How firmly a propped panel is pulled to its angle (1/s²), and what stops it swinging past (1/s; just enough: 2·√stiffness). */
 const PROP = { stiffness: 2000, damping: 90 };
+
+/**
+ * A lid opened and shut by hand. Up in `lift` s: it springs off its latch, fastest at once, and slows
+ * toward the top. Down: pulled shut, faster by `pull` rad/s every second all the way (from the prop
+ * about 0.4 s). It counts as shut within `latch` rad, or `patience` s late (something's in its way:
+ * it's put shut anyway). Feel values.
+ */
+const HAND = { lift: 0.7, pull: 14, latch: 0.015, patience: 0.5 };
 
 const _m = new THREE.Matrix4();
 const _rel = new THREE.Matrix4();
@@ -53,6 +69,8 @@ export class HingedPanels {
   private readonly bodies = new Set<number>();
   /** Called when a panel tears off its hinge (mesh already in world space). */
   onTear?: (piece: CarPiece) => void;
+  /** Called when a panel opened by hand is all the way up, and when one is shut again. */
+  onHand?: (piece: CarPiece, move: 'propped' | 'shut') => void;
 
   constructor(
     private readonly world: RAPIER.World,
@@ -101,18 +119,31 @@ export class HingedPanels {
     swing.applyQuaternion(_q.set(r.x, r.y, r.z, r.w)).normalize().multiplyScalar(hinge.max > 0 ? 1 : -1);
     body.applyImpulse(swing.multiplyScalar(hinge.mass * 2), true);
 
-    this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), prevAngle: 0, currAngle: 0, drawnAngle: 0 });
+    this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), prevAngle: 0, currAngle: 0, drawnAngle: 0, hand: null });
     this.bodies.add(body.handle);
   }
 
-  /** Dev: swings a hanging panel to `angle` (rad) and keeps it there, as on a prop. */
-  prop(piece: CarPiece, angle: number): void {
-    (this.panelOf(piece).joint as RAPIER.RevoluteImpulseJoint).configureMotorPosition(angle, PROP.stiffness, PROP.damping);
+  /** Dev: lifts a hanging lid to `angle` (rad) by hand and keeps it there, as on a prop. */
+  open(piece: CarPiece, angle: number): void {
+    const panel = this.panelOf(piece);
+    panel.hand = { path: lifted(panel.currAngle, angle), t: 0, root: null };
   }
 
-  /** Dev: puts a hanging panel back shut on the car (`root`), where it was when it came loose. */
-  shut(piece: CarPiece, root: THREE.Object3D): void {
+  /** Dev: pulls a hanging lid shut by hand on the car (`root`), where it was when it came loose. */
+  close(piece: CarPiece, root: THREE.Object3D): void {
     const panel = this.panelOf(piece);
+    // All the way: hanging loose, its limit stops it ajar.
+    (panel.joint as RAPIER.RevoluteImpulseJoint).setLimits(0, piece.hinge!.max);
+    panel.hand = { path: lowered(panel.currAngle), t: 0, root };
+  }
+
+  /** Whether a panel is on its way shut by hand. */
+  closing(piece: CarPiece): boolean {
+    return this.panelOf(piece).hand?.root != null;
+  }
+
+  private shut(panel: HingedPanel, root: THREE.Object3D): void {
+    const { piece } = panel;
     this.panels.splice(this.panels.indexOf(panel), 1);
     this.bodies.delete(panel.body.handle);
     // Takes the joint with it.
@@ -137,8 +168,14 @@ export class HingedPanels {
     return panel;
   }
 
-  /** Air drag on every hanging panel. Call before world.step(). */
+  /** Air drag on every hanging panel, and the hand on those opened or shut. Call before world.step(). */
   step(dt: number): void {
+    for (const { hand, joint } of this.panels) {
+      if (!hand) continue;
+      hand.t += dt;
+      const [angle, speed] = hand.path.at(Math.min(hand.t, hand.path.time));
+      (joint as RAPIER.RevoluteImpulseJoint).configureMotor(angle, speed, PROP.stiffness, PROP.damping);
+    }
     for (const { body } of this.panels) {
       const v = body.linvel();
       const k = -Math.hypot(v.x, v.y, v.z) * this.tuning.panelAeroDrag * dt;
@@ -154,8 +191,25 @@ export class HingedPanels {
       const a = p.body.angvel();
       const swing = Math.hypot(a.x - w.x, a.y - w.y, a.z - w.z);
       if (p.piece.hp <= -this.tuning.tearHp || swing > this.tuning.tearSwingSpeed) this.tear(i);
-      else this.capture(p);
+      else {
+        this.capture(p);
+        this.handDone(p);
+      }
     }
+  }
+
+  /** Ends a swing by hand that has got there: up, held as on a prop; or down, shut. */
+  private handDone(p: HingedPanel): void {
+    const { hand, piece } = p;
+    if (!hand || hand.t < hand.path.time) return;
+    if (hand.root) {
+      if (p.currAngle > HAND.latch && hand.t < hand.path.time + HAND.patience) return;
+      this.shut(p, hand.root);
+    } else {
+      (p.joint as RAPIER.RevoluteImpulseJoint).configureMotorPosition(hand.path.at(hand.path.time)[0], PROP.stiffness, PROP.damping);
+      p.hand = null;
+    }
+    this.onHand?.(piece, hand.root ? 'shut' : 'propped');
   }
 
   /**
@@ -167,6 +221,8 @@ export class HingedPanels {
   sync(alpha: number, root: THREE.Object3D, dt: number): void {
     const ease = 1 - Math.exp(-dt / SWING_EASE);
     for (const p of this.panels) {
+      // By hand it goes on at the hand's speed meanwhile, so it doesn't lag behind when it lands.
+      if (p.hand && p.hand.t < p.hand.path.time) p.drawnAngle += p.hand.path.at(p.hand.t)[1] * dt;
       p.drawnAngle += (THREE.MathUtils.lerp(p.prevAngle, p.currAngle, alpha) - p.drawnAngle) * ease;
       const { position, quaternion } = p.piece.mesh;
       quaternion.setFromAxisAngle(p.axis, p.drawnAngle);
@@ -290,6 +346,25 @@ export function createPanelBody(
     );
   }
   return body;
+}
+
+/** Lifting a lid from `from` to `to` (rad; see HAND). */
+function lifted(from: number, to: number): Swing {
+  const time = HAND.lift;
+  return {
+    time,
+    at: (t) => {
+      const u = t / time;
+      return [from + (to - from) * u * (2 - u), ((to - from) * 2 * (1 - u)) / time];
+    },
+  };
+}
+
+/** Pulling a lid shut from `from` (rad; see HAND). */
+function lowered(from: number): Swing {
+  const { pull } = HAND;
+  const top = Math.max(0, from);
+  return { time: Math.sqrt((2 * top) / pull), at: (t) => [top - (pull * t * t) / 2, -pull * t] };
 }
 
 /** The same hinge at the opposite end (bumpers can break loose at either end). */
