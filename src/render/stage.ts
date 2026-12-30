@@ -333,7 +333,8 @@ export class Stage {
     installFogFade();
     installCloudShadow();
     this.clearHaze = { scale: fogThick.scale.value, reach: fogThick.reach.value };
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // The stencil marks where a car is drawn (see cabinLid).
+    const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(pixelRatio());
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;

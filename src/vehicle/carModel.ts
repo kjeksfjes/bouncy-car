@@ -14,7 +14,7 @@ import { TyreWell } from './tyreWell';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
-import { CABIN_LID_ORDER } from '../render/groundOrder';
+import { CABIN_LID_ORDER, CAR_MARK } from '../render/groundOrder';
 
 /**
  * The glow round a lit lamp (there's no bloom to give one): light falling on the body round the
@@ -328,8 +328,6 @@ export interface WheelVisual {
 
 export interface CarModel {
   root: THREE.Group;
-  /** The cabin's lid (see cabinLid): the car shows it only while sunk deep enough to need it. */
-  cabinLid: THREE.Mesh;
   /** Its license plates' own material. */
   number: THREE.MeshStandardMaterial;
   /** The exhaust tips' mouths, left then right (car-local), and the way each points (unit). */
@@ -1456,8 +1454,6 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     [put(new THREE.CylinderGeometry(0.025, 0.025, 0.35, 6), -0.42, 0.9, -0.52, Math.PI / 2 - 0.45), mat.dark],
   );
   assemble('interior', cabin);
-  const lid = cabinLid(bp);
-  root.add(lid);
 
   // Engine bay: a V8 and what's in front of it, after the user's reference (09.11.2026). See engineParts.
   const bay = engineParts(cfg, mat);
@@ -1568,9 +1564,10 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     }
   }
 
+  markCar(root);
+  root.add(cabinLid(bp));
   return {
     root,
-    cabinLid: lid,
     number: mat.number,
     exhaustMouths,
     pieces,
@@ -1590,24 +1587,50 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
 }
 
 /**
- * The cabin's lid: an unseen sheet across the cabin just under the window line, the car's footprint
- * there (firewall to rear deck, inside the sills). It draws no colour, only depth, and after the car
- * but before the ground (see CABIN_LID_ORDER): a car sunk into deep snow or sand has its floor below
- * the ground's surface, and this keeps that ground from showing inside it through the windows.
- * It's only shown while the car is sunk that deep (see Car's LID_FROM): otherwise it would blank
- * out the ground seen down through a missing door's opening.
+ * The cabin's lid: an unseen box over the cabin and trunk, open below: its top just under the window
+ * line, its sides just inside the doors' skins. It draws no colour, only depth, after the car but
+ * before the ground (see CABIN_LID_ORDER): ground that comes up through the floor (a crest between
+ * the wheels, deep snow or sand) lies behind it and doesn't show inside. It works only where a solid
+ * part of the car is drawn (see markCar), so the ground seen out through a missing door's opening stays.
+ * Heights and z as in the blueprint: `below` the window line, `half` its width (the skins stand
+ * 0.93 out at the bottom), `front` to `back` (short of the tail panel). Not over the engine bay: its
+ * spinning belts are see-through, drawn after the ground, and the lid would hide them.
  */
-const CABIN_LID = { below: 0.04, inside: 0.04, front: -0.74, back: 1.5 };
-const LID_MATERIAL = new THREE.MeshBasicMaterial({ colorWrite: false });
+const CABIN_LID = { below: 0.04, half: 0.92, front: -0.74, back: 2.3 };
+const LID_MATERIAL = new THREE.MeshBasicMaterial({
+  colorWrite: false,
+  stencilWrite: true,
+  stencilRef: CAR_MARK,
+  stencilFunc: THREE.EqualStencilFunc,
+});
 
 function cabinLid(bp: CarBlueprint): THREE.Mesh {
   const L = CABIN_LID;
-  const width = 2 * (bp.greenhouse.sillHalf - L.inside);
-  const length = L.back - L.front;
   // The window line is lowest at the windshield's foot: the lid stays under it all along.
-  const sill = Math.min(sample(bp.deck, L.front), sample(bp.deck, L.back), sample(bp.deck, 0));
-  const lid = new THREE.Mesh(new THREE.PlaneGeometry(width, length).rotateX(-Math.PI / 2), LID_MATERIAL);
-  lid.position.set(0, bp.groundY + sill - L.below, (L.front + L.back) / 2);
+  const top = Math.min(sample(bp.deck, L.front), sample(bp.deck, L.back), sample(bp.deck, 0)) - L.below + bp.groundY;
+  const parts = [new THREE.PlaneGeometry(2 * L.half, L.back - L.front).rotateX(-Math.PI / 2).translate(0, top, (L.front + L.back) / 2)];
+  // The sides only along the doors: further back they'd hide the ground in front of the rear wheels.
+  const [from, to] = [L.front, bp.door[1]];
+  const floor = sample(bp.rocker, 0) + bp.groundY;
+  for (const side of [-1, 1]) {
+    parts.push(new THREE.PlaneGeometry(to - from, top - floor).rotateY((side * Math.PI) / 2).translate(side * L.half, (top + floor) / 2, (from + to) / 2));
+  }
+  const geometry = mergeGeometries(parts);
+  if (!geometry) throw new Error('Cabin lid failed to merge');
+  const lid = new THREE.Mesh(geometry, LID_MATERIAL);
   lid.renderOrder = CABIN_LID_ORDER;
   return lid;
+}
+
+/** The car's solid parts leave CAR_MARK in the stencil where they're drawn, for its lid (see cabinLid). */
+function markCar(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const material of [o.material].flat() as THREE.Material[]) {
+      if (material.transparent) continue;
+      material.stencilWrite = true;
+      material.stencilRef = CAR_MARK;
+      material.stencilZPass = THREE.ReplaceStencilOp;
+    }
+  });
 }
