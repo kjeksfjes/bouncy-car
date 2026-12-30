@@ -29,6 +29,8 @@ export interface EngineMaterials {
   header: THREE.Material;
   /** Radiator frame, tanks and fins; bare cast iron: the brakes' master cylinder. */
   radiator: THREE.Material;
+  /** Brass: the brakes' valve block. */
+  brass: THREE.Material;
   /** Bare cast and plated metal. */
   alloy: THREE.Material;
   /** White plastic: the bottles' necks. */
@@ -223,11 +225,11 @@ export function engineParts(
   /** A disc or drum facing forward (its axis along Z). */
   const drum = (radius: number, depth: number, segments: number, m: THREE.Material, x: number, h: number, z: number) =>
     put(new THREE.CylinderGeometry(radius, radius, depth, segments), m, x, h, z, 0, Math.PI / 2);
-  /** A bent pipe or hose through car-local points (x, h, z). */
+  /** A bent pipe or hose through car-local points (x, h, z), a ring every `step` m: finer to follow tight bends. */
   type Point = [number, number, number];
-  const tube = (points: Point[], radius: number, m: THREE.Material) => {
+  const tube = (points: Point[], radius: number, m: THREE.Material, step = 0.04) => {
     const curve = new THREE.CatmullRomCurve3(points.map(([x, h, z]) => v(x, h, z)), false, 'centripetal');
-    parts.push([new THREE.TubeGeometry(curve, Math.max(6, Math.ceil(curve.getLength() / 0.04)), radius, 6), m]);
+    parts.push([new THREE.TubeGeometry(curve, Math.max(6, Math.ceil(curve.getLength() / step)), radius, 6), m]);
   };
   /** A straight rod between two points (x, h, z), closed at its ends. */
   const rod = (from: Point, to: Point, radius: number, segments: number, m: THREE.Material) => {
@@ -665,15 +667,56 @@ export function engineParts(
   for (const side of [-1, 1]) rod([booster.x + side * 0.03, hook, fluid.z], [booster.x + side * 0.05, hook, fluid.z], 0.007, 6, mat.radiator);
   const wire: Point[] = [[-0.047, hook], [-0.05, fluid.top - 0.004], [-0.046, fluid.top + 0.009], [0, fluid.top + 0.0085], [0.046, fluid.top + 0.009], [0.05, fluid.top - 0.004], [0.047, hook]].map(([x, h]) => [booster.x + x, h, fluid.z]);
   for (let i = 1; i < wire.length; i++) rod(wire[i - 1], wire[i], 0.0022, 5, mat.steel);
-  // Lines off the brake booster side: the two brake lines from the master cylinder out over the
-  // left apron to the proportioning valve on its deck, and the vacuum hose from a fitting at the
-  // back of the intake to the booster.
-  const valve = { x: -0.75, h: APRON.top + 0.02, z: wall - 0.17 };
-  put(box(0.06, 0.04, 0.09), mat.alloy, valve.x, valve.h, valve.z);
-  for (const dz of [-0.03, 0.03]) {
-    rod([booster.x - 0.028, booster.h, wall - 0.2 + dz], [booster.x - 0.046, booster.h, wall - 0.2 + dz], 0.0085, 6, mat.steel);
-    tube([[booster.x - 0.04, booster.h, wall - 0.2 + dz], [-0.52, 0.76, wall - 0.19 + dz], [-0.62, APRON.top + 0.025, valve.z + dz], [valve.x + 0.03, valve.h, valve.z + dz]], 0.0045, mat.steel);
+  // The brakes' valve block on the left apron's deck: a brass barrel along the car with a square middle,
+  // in a bracket bolted to the deck. The two lines from the master cylinder come in on its engine
+  // side; three go out, from its ends (left front wheel, rear axle) and its middle (right front
+  // wheel), each held by a nut: side by side down the apron's slope under a clip, over the frame rail
+  // and round under it. On top the switch for the brake warning light, its wire to the loom.
+  const valve = { x: -0.75, h: APRON.top + 0.028, z: wall - 0.17, half: 0.036 };
+  drum(0.0125, 2 * valve.half, 10, mat.brass, valve.x, valve.h, valve.z);
+  put(box(0.027, 0.03, 0.026), mat.brass, valve.x, valve.h, valve.z);
+  put(box(0.004, 0.044, 0.05), mat.steel, valve.x - 0.0145, APRON.top + 0.022, valve.z);
+  put(box(0.036, 0.004, 0.05), mat.steel, valve.x - 0.03, APRON.top + 0.002, valve.z);
+  put(new THREE.CylinderGeometry(0.008, 0.008, 0.007, 6), mat.steel, valve.x - 0.034, APRON.top + 0.007, valve.z);
+  const LINE = 0.0045;
+  const NUT = 0.0078;
+  for (const side of [-1, 1]) {
+    const [z, start] = [valve.z + side * 0.024, wall - 0.2 + side * 0.03];
+    rod([booster.x - 0.028, booster.h, start], [booster.x - 0.046, booster.h, start], 0.0085, 6, mat.steel);
+    rod([valve.x + 0.008, valve.h, z], [valve.x + 0.028, valve.h, z], NUT, 6, mat.steel);
+    tube([[booster.x - 0.04, booster.h, start], [-0.52, 0.76, start + 0.01], [-0.62, APRON.top + 0.04, z], [valve.x + 0.05, valve.h + 0.002, z], [valve.x + 0.024, valve.h, z]], LINE, mat.steel);
   }
+  // A spot on the slope's face, `t` of the way down it, where a line lies on it: the slope runs from
+  // the deck's edge to the rail's outer top corner (see the aprons below).
+  const deckEdge = new THREE.Vector2(-APRON.edge, APRON.top - APRON.thickness / 2);
+  const railEdge = new THREE.Vector2(-APRON.rail.x - APRON.rail.half, APRON.rail.top);
+  const slopeOut = railEdge.clone().sub(deckEdge).rotateAround(new THREE.Vector2(), Math.PI / 2).setLength(APRON.thickness / 2 + LINE + 0.0005);
+  const onSlope = (t: number, z: number): Point => {
+    const p = deckEdge.clone().lerp(railEdge, t).add(slopeOut);
+    return [p.x, p.y, z];
+  };
+  // Round the edge between them: the slope's sheet stands 3 mm over the deck there.
+  const brow: Point[] = [[-0.625, APRON.top + 0.0098], [-0.6125, APRON.top + 0.0098], [-0.6015, APRON.top + 0.0083]].map(([x, h]) => [x, h, 0]);
+  const rail = { inner: -APRON.rail.x + APRON.rail.half + LINE + 0.003, top: APRON.rail.top + LINE + 0.003, under: APRON.rail.top - 0.1 - LINE - 0.003 };
+  const spread = 0.02;
+  for (const k of [-1, 0, 1]) {
+    const z = valve.z + k * spread;
+    const end = valve.z + k * valve.half;
+    if (k === 0) rod([valve.x + 0.01, valve.h, z], [valve.x + 0.03, valve.h, z], NUT, 6, mat.steel);
+    else rod([valve.x, valve.h, end - k * 0.004], [valve.x, valve.h, end + k * 0.012], NUT, 6, mat.steel);
+    const out: Point[] = k === 0
+      ? [[valve.x + 0.026, valve.h, z], [valve.x + 0.045, valve.h - 0.005, z]]
+      : [[valve.x, valve.h, end + k * 0.008], [valve.x + 0.003, valve.h - 0.002, end + k * 0.022], [valve.x + 0.02, valve.h - 0.009, end + k * 0.03], [valve.x + 0.05, valve.h - 0.016, end + k * 0.022]];
+    tube([
+      ...out, [-0.655, APRON.top + 0.009, z], ...brow.map(([x, h]): Point => [x, h, z]), onSlope(0.04, z), onSlope(0.14, z), onSlope(0.5, z), onSlope(0.88, z),
+      [-APRON.rail.x - 0.02, rail.top + 0.002, z], [rail.inner - 0.012, rail.top + 0.001, z], [rail.inner, rail.top - 0.012, z], [rail.inner, rail.under + 0.012, z], [rail.inner - 0.012, rail.under, z], [-APRON.rail.x + 0.01, rail.under, z], [-APRON.rail.x, APRON.rail.top - 0.098, z],
+    ], LINE, mat.steel, 0.012);
+  }
+  const [clipX, clipH] = onSlope(0.5, valve.z);
+  put(box(0.02, 2 * LINE + 0.003, 2 * spread + 0.03), mat.alloy, clipX, clipH, valve.z, slopeOut.angle() - Math.PI / 2);
+  const plug = valve.h + 0.015;
+  put(new THREE.CylinderGeometry(0.007, 0.009, 0.014, 8), mat.dark, valve.x, plug + 0.006, valve.z);
+  // The vacuum hose from a fitting at the back of the intake to the booster.
   const vacuum = REAR - 0.075;
   onEngine(() => {
     rod([-0.08, 0.735, vacuum], [-0.086, 0.772, vacuum + 0.03], 0.009, 8, mat.steel);
@@ -834,6 +877,8 @@ export function engineParts(
   drum(0.02, 0.02, 8, mat.dark, -0.62, 0.8, wall - 0.008);
   tube([[-0.62, 0.8, wall - 0.005], [-0.68, 0.8, wall - 0.05], [loomX, A.top + 0.02, wall - 0.12], [loomX, A.top + 0.013, -1.3], [loomX, A.top + 0.013, -1.7], [loomX, A.top + 0.015, A.from + 0.02], [-0.74, 0.765, rz - 0.06], [horn.x - 0.02, horn.h, horn.z + 0.05], [horn.x, horn.h, horn.z + 0.012]], 0.011, mat.dark);
   for (const z of [-1.1, -1.75]) put(new THREE.BoxGeometry(0.025, 0.025, 0.03), mat.dark, loomX, A.top + 0.012, z);
+  // The brake warning switch's wire (see the valve block) joins it at its clip.
+  tube([[valve.x, plug + 0.01, valve.z], [valve.x, plug + 0.022, valve.z], [valve.x - 0.03, plug + 0.02, valve.z - 0.015], [loomX + 0.06, A.top + 0.012, valve.z - 0.08], [loomX + 0.03, A.top + 0.01, -1.08], [loomX + 0.006, A.top + 0.012, -1.1]], 0.0028, mat.dark, 0.015);
   // On the right deck the washer hose runs as the loom does: from the pump back past the tower and
   // through a grommet in the firewall, to the nozzles in front of the windshield; two clips hold it.
   const nozzle = squirt.z + 0.012;

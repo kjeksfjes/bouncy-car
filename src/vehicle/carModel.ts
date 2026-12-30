@@ -412,6 +412,8 @@ interface CarMaterials {
   radiator: THREE.Material;
   upholstery: THREE.Material;
   plate: THREE.Material;
+  /** The brakes' valve block. */
+  brass: THREE.Material;
   /** Unpainted cast and galvanised metal: gearbox, differential, fuel tank. */
   alloy: THREE.Material;
   /** The license plates, with this car's own number (see licensePlate). */
@@ -602,6 +604,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       filterPaper: std('#dcc794', { roughness: 0.95, metalness: 0 }),
       plate: std('#e6e1cc', { roughness: 0.6 }),
       alloy: std('#8b8e91', { roughness: 0.45, metalness: 0.5 }),
+      brass: std('#b08a45', { roughness: 0.45, metalness: 0.4 }),
     };
     // Snow settles on the outside's other surfaces too (the paint has it built in).
     for (const outside of [m.glass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
@@ -614,7 +617,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
     m.upholstery.userData.dustVeil = 0.55;
     withSnow(m.surround as THREE.MeshStandardMaterial, false);
     // The cabin's, the engine bay's and the boot's own: dust gets in once they're open (see DustCover).
-    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.filterPaper]) {
+    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.brass, m.filterPaper]) {
       withSnow(inside as THREE.MeshStandardMaterial, false);
     }
     materialCache.set(cfg, m);
