@@ -38,6 +38,8 @@ export interface CarBlueprint {
   /** Cut lines (Z ranges) of detachable panels. */
   hood: readonly [number, number];
   trunk: readonly [number, number];
+  /** The height the trunk lid folds down to over the tail panel. */
+  trunkLip: number;
   door: readonly [number, number];
   greenhouse: {
     /** Roof height; its first and last Z are where the greenhouse meets the deck. */
@@ -89,8 +91,8 @@ export interface CarBlueprint {
   bumpers: { front: Bumper; rear: Bumper };
   /** The front license plate, centred, on a bracket from the panel under the bumper: its face `proud` m in front of it. */
   frontPlate: Plate & { proud: number };
-  /** Fuel filler cap on the tail panel: x, height and radius. */
-  fillerCap: { x: number; h: number; radius: number };
+  /** The trunk's lock on the tail panel: x, height and radius, in a round dish pressed into the paint. */
+  trunkLock: { x: number; h: number; radius: number; dish: { radius: number; depth: number } };
   /** Twin exhaust under the floor, mirrored to both sides. Heights as for the body. */
   exhaust: {
     /** Pipe centre line on the right side, [x, height, z], from the manifold to the tip. */
@@ -250,6 +252,8 @@ const PILLAR = 0.065;
 const PILLAR_BLEND = 0.3;
 /** Where the body is narrower than the window line, the sill line keeps this far (m) inside the deck edge. */
 const SILL_INSIDE = 0.02;
+/** The same beside the trunk lid, whose sides run along the sill line: the strip of body left outside it. */
+const TRUNK_INSIDE = 0.06;
 /** The parts that open, with a gap round them (see cutGap), and those of the body they meet. */
 const OPENING_PARTS = ['hood', 'trunk', 'door-left', 'door-right'];
 const FIXED_PARTS = ['shell', 'roof'];
@@ -327,7 +331,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
     bp.front, bp.rear, ...bp.hood, ...bp.trunk, ...bp.door, ghFrom, ghTo, gh.windshieldTo, gh.rearGlassFrom,
     ...gh.doorGlass, ...gh.quarterGlass, ...bp.arches.flatMap((a) => [a.z - a.radius, a.z, a.z + a.radius]),
   ];
-  const stations = [...marks];
+  const stations = [...new Set(marks)];
   for (let z = bp.front; z < bp.rear; z += bp.station) {
     if (marks.every((m) => Math.abs(m - z) > bp.station * 0.3)) stations.push(z);
   }
@@ -350,7 +354,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
     const [edgeX] = side[side.length - 1];
     // Toward the tips the body narrows inside the window line: there the sill line keeps inside
     // the deck edge, or the deck would run out past it and fold back.
-    const sillX = Math.min(gh.sillHalf, edgeX - SILL_INSIDE);
+    const sillX = Math.min(gh.sillHalf, edgeX - (z >= bp.trunk[0] ? TRUNK_INSIDE : SILL_INSIDE));
     return { side, sillX, sill: deck + bp.crown * (1 - sillX / edgeX), centre: deck + bp.crown };
   };
   /** The deck's height at `z`, `x` out from the centre line (as lower builds it). */
@@ -390,7 +394,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
     if (seg <= DECK_EDGE && within(zm, bp.door)) return [`door-${sideName(side)}`, 'paint'];
     if (seg < DECK_EDGE - 1) return ['shell', 'paint'];
     if (seg >= DECK_EDGE && within(zm, bp.hood)) return ['hood', 'paint'];
-    if (seg >= DECK_EDGE && within(zm, bp.trunk)) return ['trunk', 'paint'];
+    if (seg > DECK_EDGE && within(zm, bp.trunk)) return ['trunk', 'paint'];
     // Between the sills the cabin opens up into the greenhouse; only a beltline ledge remains.
     if (seg > DECK_EDGE && zm > ghFrom && zm < ghTo) return null;
     return ['shell', 'paint'];
@@ -437,12 +441,28 @@ export function buildPanels(bp: CarBlueprint): Panels {
     { z: ghTo, inward: -1, mat: 'lining' },
   ] as const;
   for (const { z, inward, mat } of walls) {
-    const s = lower(z);
+    let s = lower(z);
     const mid = (sample(bp.rocker, z) + sample(bp.deck, z)) / 2;
     // Interior walls shrink toward their centre so their edges stay inside the skin
     // (an edge lying in the outer surface flickers against the paint).
     const k = mat === 'lining' ? INNER_WALL_SCALE : 1;
     const at = (x: number, h: number) => v(x * k, mid + (h - mid) * k, z);
+    if (z === bp.rear) {
+      // The trunk lid folds down over the top of the tail panel, which stops at the lid's lower edge.
+      const top = s.slice(DECK_EDGE + 1);
+      const lip = top.map(([x]): [number, number] => [x, bp.trunkLip]);
+      for (let i = 0; i < top.length - 1; i++) {
+        for (const side of [1, -1]) {
+          quad(
+            'trunk', 'paint',
+            v(side * top[i][0], top[i][1], z), v(side * lip[i][0], lip[i][1], z),
+            v(side * lip[i + 1][0], lip[i + 1][1], z), v(side * top[i + 1][0], top[i + 1][1], z),
+            v(0, mid, z + inward * 0.2),
+          );
+        }
+      }
+      s = [...s.slice(0, DECK_EDGE + 2), ...lip];
+    }
     const ring = [...s.map(([x, h]) => at(x, h)), ...s.slice(1, -1).reverse().map(([x, h]) => at(-x, h))];
     const center = v(0, mid, z);
     const ref = v(0, mid, z + inward * 0.2);
@@ -732,6 +752,9 @@ const RECESS_INSET = 0.003;
  */
 const RECESS_START = 0.006;
 
+/** A dish's flat floor, as a share of its radius (see Opening.dish). */
+const DISH_FLOOR = 0.6;
+
 interface Opening {
   /** (x, y) outline in car-local coordinates. */
   outline: THREE.Vector2[];
@@ -741,6 +764,8 @@ interface Opening {
   lining?: 'recess' | 'surround';
   /** The recess's depth (m), where it isn't the openings' shared one. */
   depth?: number;
+  /** Not cut out but pressed in: a shallow dish of the panel's own paint, this deep (m). */
+  dish?: number;
 }
 
 const rect = (cx: number, cy: number, width: number, height: number) => [
@@ -794,6 +819,8 @@ function panelOpenings(bp: CarBlueprint, end: 'front' | 'rear'): Opening[] {
     const { plate } = L;
     const m = plate.margin;
     openings.push({ outline: roundedRect(0, plate.h + gy, plate.width + 2 * m, plate.height + 2 * m, plate.radius + m) });
+    const { trunkLock: lock } = bp;
+    openings.push({ outline: circle(lock.x, lock.h + gy, lock.dish.radius, 16), dish: lock.dish.depth });
     const { x, h, width, height, radius } = L.tail;
     for (const side of [-1, 1]) openings.push({ outline: roundedRect(side * x, h + gy, width, height, radius) });
   }
@@ -1008,12 +1035,25 @@ function capWithOpenings(
   const panel = triangulateFine(contour, outlines, END_PANEL_INNER);
   const points = panel.points.map((p) => new THREE.Vector3(p.x, p.y, z));
   for (const [a, b, c] of panel.tris) tri('shell', 'paint', points[a], points[b], points[c], ref);
-  for (const outline of outlines) for (const p of outline) pinStraight(new THREE.Vector3(p.x, p.y, z));
+  for (const [n, outline] of outlines.entries()) if (!openings[n].dish) for (const p of outline) pinStraight(new THREE.Vector3(p.x, p.y, z));
 
-  for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess', depth = sharedDepth }] of openings.entries()) {
+  for (const [n, { outline: sparse, hole: sparseHole, lining = 'recess', depth = sharedDepth, dish }] of openings.entries()) {
     // The centre from the outline as drawn: the added points would pull it toward long edges.
     const centre = sparse.reduce((sum, p) => sum.add(p), new THREE.Vector2()).divideScalar(sparse.length);
     const opening = outlines[n];
+    if (dish) {
+      // Sloping in from the panel's own edge to a flat floor, all one skin with it.
+      const floor = opening.map((p) => p.clone().sub(centre).multiplyScalar(DISH_FLOOR).add(centre));
+      const inside = new THREE.Vector3(centre.x, centre.y, z + inward * 0.2);
+      const on = (p: THREE.Vector2, deep: number) => new THREE.Vector3(p.x, p.y, z + inward * deep);
+      for (let i = 0; i < opening.length; i++) {
+        const j = (i + 1) % opening.length;
+        tri('shell', 'paint', on(opening[i], 0), on(opening[j], 0), on(floor[j], dish), inside);
+        tri('shell', 'paint', on(opening[i], 0), on(floor[j], dish), on(floor[i], dish), inside);
+        tri('shell', 'paint', on(centre, dish), on(floor[i], dish), on(floor[j], dish), inside);
+      }
+      continue;
+    }
     const hole = sparseHole && densify(sparseHole, END_PANEL_EDGE);
     // Inset across and up alike (a long slot's walls too), then a front ring (at the panel) and a back ring (at depth).
     const inset = (d: number) => Math.sign(d) * Math.max(0, Math.abs(d) - RECESS_INSET);

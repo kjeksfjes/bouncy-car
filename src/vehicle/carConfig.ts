@@ -321,7 +321,9 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     { z: 1.335, h: 0.31, radius: 0.42 },
   ],
   hood: [-2.33, -0.8],
-  trunk: [1.56, 2.36],
+  // Right to the back edge, and ≈7 cm down over the tail panel, after a Plymouth Barracuda's.
+  trunk: [1.56, 2.44],
+  trunkLip: 0.92,
   door: [-0.76, 0.64],
   greenhouse: {
     roof: [[-0.77, 1.04], [-0.3, 1.39], [-0.18, 1.44], [0.7, 1.44], [0.9, 1.4], [1.2, 1.25], [1.53, 1.07]],
@@ -341,7 +343,7 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     head: { x: [0.57, 0.765], h: 0.7, radius: 0.066 },
     surround: { h: 0.7, width: 1.72, height: 0.2, radius: 0.05 },
     // Rear view: two separate rounded taillights in the outer thirds of the tail panel, with the
-    // plate and the filler cap between them; heights placed by their share of
+    // plate and the trunk's lock between them; heights placed by their share of
     // the tail panel, since that view is drawn out of proportion vertically.
     tail: { x: 0.628, h: 0.795, width: 0.565, height: 0.13, radius: 0.035 },
     // Between the guards, after a Dodge Challenger's; the plate's bracket is bolted on above and below it.
@@ -378,8 +380,8 @@ const COUPE_BLUEPRINT: CarBlueprint = {
   },
   // Its bottom level with the panel's, its top up in the bumper's notch, after a Dodge Challenger's.
   frontPlate: { h: 0.385, width: 0.3, height: 0.15, radius: 0.015, proud: 0.035 },
-  // Midway between the plate and the right taillight.
-  fillerCap: { x: 0.254, h: 0.795, radius: 0.03 },
+  // Midway between the plate and the right taillight, after a Plymouth Barracuda's.
+  trunkLock: { x: 0.254, h: 0.795, radius: 0.015, dish: { radius: 0.034, depth: 0.012 } },
   // Front and rear views: bumpers wrap round the corners and back along the sides, each with two
   // vertical guards reaching ≈10 cm below it; the front one rises over the plate. Heights from
   // those views (the side view draws both ≈10 cm higher). The returns end just outside the sides.

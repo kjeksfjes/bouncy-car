@@ -458,7 +458,7 @@ function planarProjection(geometry: THREE.BufferGeometry): GlassPane {
 /** Body parts that can be knocked off. Everything else stays on and only dents. */
 /** Small trim that gets knocked clean off: fewer hit points, light debris. */
 const TRIM = new Set([
-  'grille', 'plate-front', 'mirror-left', 'mirror-right', 'exhaust-tip-left', 'exhaust-tip-right', 'plate-rear', 'filler-cap',
+  'grille', 'plate-front', 'mirror-left', 'mirror-right', 'exhaust-tip-left', 'exhaust-tip-right', 'plate-rear', 'trunk-lock',
 ]);
 const DETACHABLE = new Set(['hood', 'trunk', 'door-left', 'door-right', 'bumper-front', 'bumper-rear', ...TRIM]);
 const PANEL_MASS = 20;
@@ -1328,7 +1328,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   assemble('grille', grilleParts);
 
   // License plates (the front one on a bracket from the panel under the bumper, the rear one in its
-  // recess between the taillights) and the fuel filler cap beside it; all small trim that can be knocked off.
+  // recess between the taillights) and the trunk's lock beside it; all small trim that can be knocked off.
   const plateAt = (plate: Plate, place: (g: THREE.BufferGeometry) => THREE.BufferGeometry): [THREE.BufferGeometry, THREE.Material][] => {
     const { sheet, bolts } = plateSolids(plate.width, plate.height, plate.radius);
     return [
@@ -1386,15 +1386,17 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   const rearTilt = endTilt(bp.rear, 0, rear.h);
   const rearAt = onEnd(0, rear.h, bp.rear).addScaledVector(facingAt(rearTilt), -0.02);
   assemble('plate-rear', plateAt(rear, (g) => g.rotateX(rearTilt).translate(rearAt.x, rearAt.y, rearAt.z)));
-  // Half sunk into the panel: between the openings the tail panel is a few large flat
-  // triangles, which can sit a centimetre off the end shape's curve.
-  const cap = bp.fillerCap;
-  const capTilt = endTilt(bp.rear, cap.x, cap.h);
-  const capAt = onEnd(cap.x, cap.h, bp.rear);
-  const capTop = capAt.clone().addScaledVector(facingAt(capTilt), 0.012);
-  assemble('filler-cap', [
-    [new THREE.CylinderGeometry(cap.radius, cap.radius, 0.02, 10).rotateX(Math.PI / 2 + capTilt).translate(capAt.x, capAt.y, capAt.z), mat.chrome],
-    [new THREE.CylinderGeometry(cap.radius * 0.6, cap.radius * 0.6, 0.01, 10).rotateX(Math.PI / 2 + capTilt).translate(capTop.x, capTop.y, capTop.z), mat.chrome],
+  // The lock: a chrome barrel up from its dish's floor, a rim round its face, level with the panel,
+  // and a dark keyhole.
+  const lock = bp.trunkLock;
+  const lockTilt = endTilt(bp.rear, lock.x, lock.h);
+  const lockAt = onEnd(lock.x, lock.h, bp.rear);
+  const onLock = (g: THREE.BufferGeometry) => g.rotateX(lockTilt).translate(lockAt.x, lockAt.y, lockAt.z);
+  const barrel = lock.dish.depth + 0.003;
+  assemble('trunk-lock', [
+    [onLock(new THREE.CylinderGeometry(lock.radius, lock.radius, barrel, 14).rotateX(Math.PI / 2).translate(0, 0, -barrel / 2)), mat.chrome],
+    [onLock(new THREE.TorusGeometry(lock.radius, 0.0025, 6, 14)), mat.chrome],
+    [onLock(new THREE.BoxGeometry(0.003, lock.radius * 0.9, 0.002)), mat.dark],
   ]);
 
   /** Primitive placed at (x, height above ground, z), optionally tilted about X then Z. */
