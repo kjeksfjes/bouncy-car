@@ -87,7 +87,9 @@ const AI = {
    * tip the car (sideways tilt from `tiltFrom` to `tiltFull`, as the sine of the angle), and
    * ground rising above where the car is by more than its speed carries it up (v²/2g), full cost at
    * `climbFull` m more: a hill on the way down that a slow car (just landed, or getting going)
-   * would have to grind up. A new route has to beat the current one by `routeKeep` to replace it.
+   * would have to grind up. The highest hill on the way costs up to `costRouteHill` more whatever
+   * the speed, by how far it rises above the lowest ground before it (from `hill[0]` to `hill[1]` m),
+   * so it goes round by the valley, also where a dip hides the hill. A new route has to beat the current one by `routeKeep` to replace it.
    */
   routeEvery: 0.4,
   routeRange: 180,
@@ -102,6 +104,8 @@ const AI = {
   costRouteTilt: 2.5,
   costRouteClimb: 3,
   climbFull: 4,
+  costRouteHill: 1.5,
+  hill: [3, 12],
   tiltFrom: 0.3,
   tiltFull: 0.55,
   /**
@@ -1623,7 +1627,7 @@ export class AiDriver {
   /**
    * What heading `yaw` runs through out to `range` m (nearer counts more): forest, bare rock face,
    * side slopes that tip the car, ground rising more than `carry` m above where it is (see
-   * AI.climbFull); and how far along the first rock face or tipping slope is.
+   * AI.climbFull) and the highest hill (AI.hill); and how far along the first rock face or tipping slope is.
    */
   private pathCost(from: THREE.Vector3, yaw: number, range: number, carry: number): { cost: number; hazard: number; parts: PathParts } {
     const A = this.A;
@@ -1633,6 +1637,8 @@ export class AiDriver {
     const ground = this.field.quickHeight(from.x, from.z) + carry;
     let weights = 0;
     let hazard = Infinity;
+    let lowest = ground - carry;
+    let hill = 0;
     for (let d = A.routeStep; d <= range; d += A.routeStep) {
       const x = from.x + dx * d;
       const z = from.z + dz * d;
@@ -1649,7 +1655,10 @@ export class AiDriver {
       parts.trees += w * (trees / 3) * A.costRouteTrees;
       parts.rock += w * rock * A.costRouteRock;
       parts.tilt += w * tilt * A.costRouteTilt;
-      parts.climb += w * THREE.MathUtils.smoothstep(this.field.quickHeight(x, z) - ground, 0, A.climbFull) * A.costRouteClimb;
+      const height = this.field.quickHeight(x, z);
+      parts.climb += w * THREE.MathUtils.smoothstep(height - ground, 0, A.climbFull) * A.costRouteClimb;
+      lowest = Math.min(lowest, height);
+      hill = Math.max(hill, w * THREE.MathUtils.smoothstep(height - lowest, A.hill[0], A.hill[1]));
       weights += w;
     }
     if (weights > 0) {
@@ -1658,6 +1667,7 @@ export class AiDriver {
       parts.tilt /= weights;
       parts.climb /= weights;
     }
+    parts.climb += hill * A.costRouteHill;
     return { cost: parts.trees + parts.rock + parts.tilt + parts.climb, hazard, parts };
   }
 
