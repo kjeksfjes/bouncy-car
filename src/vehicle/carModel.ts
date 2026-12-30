@@ -356,7 +356,7 @@ export interface CarModel {
   lampGlows: { glow: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; lens: THREE.Mesh; lamp: THREE.Material; brake: boolean; opacity: number }[];
   /** Axle, driveshaft and A-arms that follow the wheels (see Linkage). */
   linkage: Linkage;
-  /** Turns the fan, pulleys and belts. */
+  /** Turns the fan, pulleys and belts, and rocks the engine on its mounts. */
   engineMotion: EngineMotion;
 }
 
@@ -1467,12 +1467,14 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   turningMat.userData.dustVeil = 0.6;
   withSnow(turningMat, false);
   const blurMat = std('#5c5f63', { transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const engineMotion = new EngineMotion(turningMat, blurMat);
   const turningGeo = mergeGeometries([bay.moving, bay.blur], true);
   if (!turningGeo) throw new Error('Turning engine parts failed to merge');
   add('engine-moving', turningGeo.translate(-engineAt.x, -engineAt.y, -engineAt.z), [turningMat, blurMat], engineAt);
   // Its shadow would stand still.
   pieces[pieces.length - 1].mesh.castShadow = false;
+  add('engine-hoses', bay.hoses, turningMat);
+  const rocking = pieces.filter((p) => p.rigid).map((p) => p.mesh);
+  const engineMotion = new EngineMotion(turningMat, blurMat, rocking, bay.crank);
 
   // Underbody (frame, floor ribs, drivetrain, fuel tank) and the suspension parts that follow
   // the wheels, from the underside drawing.

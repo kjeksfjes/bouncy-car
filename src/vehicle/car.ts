@@ -1864,9 +1864,10 @@ export class Car {
       throttle: held?.throttle ?? this.drivingPedal,
       grounded: this.groundedWheels > 0,
       neutral: held?.neutral ?? false,
+      reverse: this.drivingPedal > this.lastInput.throttle || (held?.throttle != null && this.forwardSpeed < -0.5),
       alive: this.engineAlive,
     });
-    this.model.engineMotion.update(dt, held?.rpm ?? this.drivetrain.rpm);
+    this.model.engineMotion.update(dt, held?.rpm ?? this.drivetrain.rpm, this.drivetrain.twist, this.piece('hood').state === 'closed');
   }
 
   /** How far `eye` is from the edge of this car's nearest smoke puff (m), or null with none (see Smoke.nearest). */

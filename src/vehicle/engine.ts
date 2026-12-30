@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
-import { runningBelt, turnAbout } from './engineMotion';
+import { rockAbout, runningBelt, turnAbout } from './engineMotion';
 
 /**
  * The engine bay: a small-block V8 after the user's reference (an AI-generated low-poly render,
@@ -177,7 +177,7 @@ function byMaterial(parts: Part[]): Part[] {
   });
 }
 
-/** The turning parts as one geometry, each part's own colour in its vertices: they share a material (see EngineMotion). */
+/** The turning or bending parts as one geometry, each part's own colour in its vertices: they share a material (see EngineMotion). */
 function byColour(parts: Part[]): THREE.BufferGeometry {
   for (const [geo, m] of parts) {
     const { r, g, b } = (m as THREE.MeshStandardMaterial).color;
@@ -185,25 +185,27 @@ function byColour(parts: Part[]): THREE.BufferGeometry {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: count }, () => [r, g, b]).flat(), 3));
   }
   const merged = mergeGeometries(parts.map(([geo]) => geo));
-  if (!merged) throw new Error('Turning engine parts failed to merge');
+  if (!merged) throw new Error('Moving engine parts failed to merge');
   parts.forEach(([geo]) => geo.dispose());
   return merged;
 }
 
 /**
  * The engine itself (`engine`: a rigid lump the crush moves as a whole, see CarPiece.rigid), what
- * turns on it (`moving`, and `blur`, a disc over the fan's blades: see EngineMotion) and what's
- * around it (`front`: radiator, hoses, battery, aprons and what's on the firewall, crumpling with
- * the nose).
+ * turns on it (`moving`, and `blur`, a disc over the fan's blades: see EngineMotion), what joins it
+ * to the car and bends as it rocks about the crankshaft at `crank` (`hoses`: hoses, cables, its mounts
+ * and the exhaust's joint), and what's around it (`front`: radiator, battery, aprons and what's on the
+ * firewall, crumpling with the nose).
  */
 export function engineParts(
   cfg: CarConfig,
   mat: EngineMaterials,
-): { engine: Part[]; front: Part[]; moving: THREE.BufferGeometry; blur: THREE.BufferGeometry } {
+): { engine: Part[]; front: Part[]; moving: THREE.BufferGeometry; blur: THREE.BufferGeometry; hoses: THREE.BufferGeometry; crank: THREE.Vector2 } {
   const gy = cfg.blueprint.groundY;
   const engine: Part[] = [];
   const front: Part[] = [];
   const moving: Part[] = [];
+  const hoses: Part[] = [];
   let parts = engine;
   const v = (x: number, h: number, z: number) => new THREE.Vector3(x, h + gy, z);
   /** A primitive placed at (x, h, z), turned about Z (a bank's lean), then X. */
@@ -238,6 +240,27 @@ export function engineParts(
     const along = v(...off).sub(v(...on));
     const at = (d: number): Point => { const q = v(...on).addScaledVector(along, d / along.length()); return [q.x, q.y - gy, q.z]; };
     rod(at(0.005), at(0.013), radius + 0.0025, 10, mat.steel);
+  };
+  /** What `build` adds joins the engine to the car: it follows the engine's rocking by `share` (0..1) at each vertex. */
+  const bending = (share: (geo: THREE.BufferGeometry, vertex: number) => number, build: () => void) => {
+    const fixed = parts;
+    parts = [];
+    build();
+    for (const [geo] of parts) rockAbout(geo, 0, BLOCK.crank + gy, (i) => share(geo, i));
+    hoses.push(...parts);
+    parts = fixed;
+  };
+  /** A tube's share of the rocking, the engine at its `end` (its first point 0, its last 1): a short way in at either end it's still held. */
+  const from = (end: 0 | 1) => (geo: THREE.BufferGeometry, i: number) => {
+    const u = geo.getAttribute('uv').getX(i);
+    return THREE.MathUtils.smoothstep(end ? u : 1 - u, 0.1, 0.9);
+  };
+  /** What `build` adds sits on the engine itself. */
+  const onEngine = (build: () => void) => {
+    const fixed = parts;
+    parts = engine;
+    build();
+    parts = fixed;
   };
   /** A flat bar between two points across the car, `w` wide and `d` deep along Z. */
   const strip = (x0: number, h0: number, x1: number, h1: number, z: number, w: number, d: number, m: THREE.Material) =>
@@ -290,15 +313,20 @@ export function engineParts(
         [side * 0.357, 0.53, z + 0.01], [side * collector.x, collector.h, z + 0.025],
       ], 0.019, mat.header);
     }
-    tube([
+    // Its end stays with the exhaust, and bends over the last 8 cm.
+    bending((geo, i) => THREE.MathUtils.smoothstep(exhaust[2] - geo.getAttribute('position').getZ(i), 0.005, 0.08), () => tube([
       [side * collector.x, collector.h, ports[0] - 0.005], [side * collector.x, collector.h, BLOCK.z],
       [side * collector.x, collector.h, ports[3] + 0.02], [side * exhaust[0], exhaust[1], exhaust[2]],
-    ], 0.03, mat.header);
+    ], 0.03, mat.header));
     drum(0.03, 0.006, 6, mat.header, side * collector.x, collector.h, ports[0] - 0.006);
 
-    // Engine mounts: an arm from the block, under the collector, to a rubber block on the frame rail.
-    strip(side * 0.14, 0.42, side * 0.4, 0.42, BLOCK.z - 0.09, 0.03, 0.05, mat.steel);
-    put(box(0.05, 0.045, 0.07), mat.dark, side * 0.39, 0.42, BLOCK.z - 0.09);
+    // Engine mounts: an arm from the block, under the collector, to a rubber block on the frame rail,
+    // which gives. Low enough that the collector clears it as the engine leans.
+    const mount = { in: 0.135, out: 0.4, h: 0.405 };
+    bending((geo, i) => THREE.MathUtils.clamp((mount.out - Math.abs(geo.getAttribute('position').getX(i))) / (mount.out - mount.in), 0, 1), () => {
+      strip(side * mount.in, mount.h, side * mount.out, mount.h, BLOCK.z - 0.09, 0.03, 0.05, mat.steel);
+      put(box(0.05, 0.045, 0.07), mat.dark, side * 0.39, mount.h, BLOCK.z - 0.09);
+    });
   }
 
   // Intake manifold filling the V, with a runner from the plenum to each cylinder, and the
@@ -395,7 +423,7 @@ export function engineParts(
   // filter to the carburettor's front bowl.
   const fuel = { x: 0.193, h: 0.5, z: FRONT + 0.07 };
   put(new THREE.CylinderGeometry(0.033, 0.036, 0.065, 12), mat.alloy, fuel.x, fuel.h, fuel.z, -Math.PI / 2);
-  tube([[0.2, fuel.h - 0.025, fuel.z], [0.255, 0.428, fuel.z], [0.35, 0.42, fuel.z], [0.42, 0.43, fuel.z]], 0.008, mat.dark);
+  bending(from(0), () => tube([[0.2, fuel.h - 0.025, fuel.z], [0.255, 0.428, fuel.z], [0.35, 0.42, fuel.z], [0.42, 0.43, fuel.z]], 0.008, mat.dark));
   const [filterFrom, filterTo]: Point[] = [[0.1, 0.803, -1.685], [0.068, 0.818, -1.635]];
   tube([
     [fuel.x, 0.515, fuel.z - 0.028], [0.189, 0.522, fuel.z - 0.055], [0.168, 0.542, -1.742], [0.163, 0.57, -1.758], [0.163, 0.64, -1.758],
@@ -567,19 +595,19 @@ export function engineParts(
   const upper = { x: -0.22, h: R.top - 0.03 };
   drum(0.021, 0.05, 8, mat.radiator, upper.x, upper.h, back + 0.02);
   cuff([upper.x, upper.h, back + 0.022], [upper.x, upper.h, back + 0.057], 0.027, true);
-  cuff([0, outlet.h, outlet.z - 0.04], [0, outlet.h, outlet.z - 0.082], 0.027, true);
-  tube([
+  onEngine(() => cuff([0, outlet.h, outlet.z - 0.04], [0, outlet.h, outlet.z - 0.082], 0.027, true));
+  bending(from(1), () => tube([
     [upper.x, upper.h, back + 0.05], [upper.x, upper.h, back + 0.075], [-0.19, 0.782, back + 0.13],
     [-0.055, 0.791, outlet.z - 0.125], [-0.004, outlet.h + 0.001, outlet.z - 0.098], [0, outlet.h, outlet.z - 0.075],
-  ], 0.024, mat.dark);
+  ], 0.024, mat.dark));
   const lower = { x: 0.24, h: R.bottom + 0.03 };
   drum(0.022, 0.05, 8, mat.radiator, lower.x, lower.h, back + 0.02);
   cuff([lower.x, lower.h, back + 0.022], [lower.x, lower.h, back + 0.057], 0.029, true);
-  cuff([inlet[0] - 0.012, inlet[1] + 0.007, inlet[2]], [inlet[0] + 0.02, inlet[1] - 0.0117, inlet[2]], 0.029, true);
-  tube([
+  onEngine(() => cuff([inlet[0] - 0.012, inlet[1] + 0.007, inlet[2]], [inlet[0] + 0.02, inlet[1] - 0.0117, inlet[2]], 0.029, true));
+  bending(from(1), () => tube([
     [lower.x, lower.h, back + 0.05], [lower.x + 0.003, lower.h, back + 0.075], [0.235, 0.435, -1.86], [0.175, 0.515, inlet[2] - 0.005],
     [inlet[0] + 0.012, inlet[1] - 0.007, inlet[2]],
-  ], 0.026, mat.dark);
+  ], 0.026, mat.dark));
 
   // On the firewall: the heater box (right) with the two pipes the heater hoses run onto (through
   // to the heater core in the cabin), both coming from fittings at the back of the intake; and the
@@ -590,12 +618,14 @@ export function engineParts(
   for (const [x, z, end] of [[0.07, REAR - 0.075, 0.24], [0.112, REAR - 0.1, 0.36]]) {
     drum(0.012, 0.05, 8, mat.steel, end, 0.75, wall - 0.065);
     cuff([end, 0.75, wall - 0.066], [end, 0.75, wall - 0.102], 0.017, true);
-    rod([x, 0.735, z], [x + 0.004, 0.772, z + 0.03], 0.012, 8, mat.steel);
-    cuff([x + 0.0015, 0.75, z + 0.012], [x + 0.005, 0.781, z + 0.037], 0.017, true);
-    tube([
+    onEngine(() => {
+      rod([x, 0.735, z], [x + 0.004, 0.772, z + 0.03], 0.012, 8, mat.steel);
+      cuff([x + 0.0015, 0.75, z + 0.012], [x + 0.005, 0.781, z + 0.037], 0.017, true);
+    });
+    bending(from(0), () => tube([
       [x + 0.0045, 0.7775, z + 0.034], [x + 0.008, 0.79, z + 0.046], [x + 0.03, 0.797, z + 0.085],
       [end - 0.025, 0.783, wall - 0.19], [end, 0.752, wall - 0.12], [end, 0.75, wall - 0.095],
-    ], 0.015, mat.dark);
+    ], 0.015, mat.dark));
   }
   // The ignition coil between them, upright in a clamp on the firewall, with the thick wire to the
   // distributor cap's middle and the thin one that switches it to the distributor's side.
@@ -604,8 +634,8 @@ export function engineParts(
   put(new THREE.CylinderGeometry(0.0265, 0.0265, 0.022, 12), mat.alloy, coil.x, coil.h, coil.z);
   put(box(0.075, 0.022, 0.012), mat.alloy, coil.x, coil.h, wall - 0.006);
   put(new THREE.CylinderGeometry(0.01, 0.022, 0.026, 10), mat.dark, coil.x, coil.h + 0.063, coil.z);
-  tube([[coil.x, coil.h + 0.07, coil.z], [coil.x, coil.h + 0.095, coil.z - 0.02], [-0.05, 0.885, -0.95], [-0.012, 0.872, dist.z + 0.06], [0, dist.cap + 0.03, dist.z + 0.008], [0, dist.cap + 0.015, dist.z]], 0.007, mat.dark);
-  tube([[coil.x + 0.016, coil.h + 0.056, coil.z], [coil.x + 0.03, coil.h + 0.05, coil.z - 0.03], [-0.03, 0.8, -1.0], [-0.028, 0.77, dist.z + 0.05], [-0.015, 0.765, dist.z + 0.02]], 0.0035, mat.dark);
+  bending(from(1), () => tube([[coil.x, coil.h + 0.07, coil.z], [coil.x, coil.h + 0.095, coil.z - 0.02], [-0.05, 0.885, -0.95], [-0.012, 0.872, dist.z + 0.06], [0, dist.cap + 0.03, dist.z + 0.008], [0, dist.cap + 0.015, dist.z]], 0.007, mat.dark));
+  bending(from(1), () => tube([[coil.x + 0.016, coil.h + 0.056, coil.z], [coil.x + 0.03, coil.h + 0.05, coil.z - 0.03], [-0.03, 0.8, -1.0], [-0.028, 0.77, dist.z + 0.05], [-0.015, 0.765, dist.z + 0.02]], 0.0035, mat.dark));
   const booster = { x: -0.4, h: 0.72 };
   drum(0.14, 0.12, 14, mat.engineBlock, booster.x, booster.h, wall - 0.06);
   drum(0.145, 0.012, 14, mat.steel, booster.x, booster.h, wall - 0.06);
@@ -623,14 +653,16 @@ export function engineParts(
     tube([[booster.x - 0.034, booster.h, wall - 0.2 + dz], [-0.52, 0.76, wall - 0.19 + dz], [-0.62, APRON.top + 0.025, valve.z + dz], [valve.x + 0.03, valve.h, valve.z + dz]], 0.0045, mat.steel);
   }
   const vacuum = REAR - 0.075;
-  rod([-0.08, 0.735, vacuum], [-0.086, 0.772, vacuum + 0.03], 0.009, 8, mat.steel);
-  cuff([-0.0824, 0.75, vacuum + 0.012], [-0.0875, 0.781, vacuum + 0.037], 0.014);
+  onEngine(() => {
+    rod([-0.08, 0.735, vacuum], [-0.086, 0.772, vacuum + 0.03], 0.009, 8, mat.steel);
+    cuff([-0.0824, 0.75, vacuum + 0.012], [-0.0875, 0.781, vacuum + 0.037], 0.014);
+  });
   drum(0.009, 0.03, 8, mat.steel, -0.36, 0.8, wall - 0.13);
   cuff([-0.36, 0.8, wall - 0.128], [-0.36, 0.8, wall - 0.157], 0.014);
-  tube([
+  bending(from(0), () => tube([
     [-0.087, 0.7775, vacuum + 0.034], [-0.091, 0.789, vacuum + 0.045], [-0.12, 0.802, REAR + 0.04], [-0.26, 0.83, -0.985],
     [-0.335, 0.815, wall - 0.198], [-0.359, 0.802, wall - 0.17], [-0.36, 0.8, wall - 0.15],
-  ], 0.012, mat.dark);
+  ], 0.012, mat.dark));
 
   // Washer fluid reservoir lying on the right apron in front of the spring tower: a low, wide tank
   // with rounded edges, long along the car, a round cap with its neck near the front end, and two
@@ -677,19 +709,19 @@ export function engineParts(
   ], 0.006, mat.dark);
   // Battery cables: the positive (red) back along the apron, over the exhaust behind the last
   // header pipe and down to the starter's solenoid, the negative to the block's front corner.
-  tube([
+  bending(from(1), () => tube([
     [bx + 0.065, batteryTop + 0.02, rz - 0.02], [bx + 0.065, batteryTop + 0.05, rz + 0.05], [0.565, 0.735, rz + 0.17], [0.5, 0.62, -1.72], [0.468, 0.565, -1.5],
     [0.45, 0.56, -1.27], [0.4, 0.56, -1.185], [0.31, 0.54, -1.16], [0.245, 0.51, -1.175], [starter.x + 0.025, starter.h + 0.055, starter.z + 0.07],
-  ], 0.011, mat.taillight);
-  tube([
+  ], 0.011, mat.taillight));
+  bending(from(1), () => tube([
     [bx - 0.065, batteryTop + 0.02, rz - 0.02], [bx - 0.07, batteryTop + 0.05, rz + 0.05], [0.43, 0.72, -1.88], [0.36, 0.59, -1.79], [0.27, 0.505, -1.745], [0.15, 0.475, FRONT + 0.01],
-  ], 0.011, mat.dark);
+  ], 0.011, mat.dark));
 
   // Steering box on the left frame rail, and the two hoses to it from the power steering pump.
   put(chamfered(0.1, 0.11, 0.13, 0.015, 0.6), mat.engineBlock, -0.37, 0.475, -1.79);
   for (const [dz, dh] of [[0.02, 0], [-0.015, -0.02]]) {
     const z = pumpZ + dz;
-    tube([[steering.x - 0.04, steering.h + 0.012 + dh, z], [-0.315, steering.h + 0.04 + dh, z], [-0.355, steering.h + 0.02 + dh, z], [-0.365, 0.522, z]], 0.011, mat.dark);
+    bending(from(0), () => tube([[steering.x - 0.04, steering.h + 0.012 + dh, z], [-0.315, steering.h + 0.04 + dh, z], [-0.355, steering.h + 0.02 + dh, z], [-0.365, 0.522, z]], 0.011, mat.dark));
   }
 
   // Radiator support: the painted frame the radiator hangs in, a top bar across the bay just
@@ -782,5 +814,12 @@ export function engineParts(
   const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
   turnAbout(blur, 0, 0, 0);
   blur.setAttribute('color', new THREE.BufferAttribute(new Float32Array(blur.getAttribute('position').count * 3).fill(1), 3));
-  return { engine: byMaterial(engine), front: byMaterial(front), moving: byColour(moving), blur: blur.translate(pump.x, pump.h + gy, FAN.z) };
+  return {
+    engine: byMaterial(engine),
+    front: byMaterial(front),
+    moving: byColour(moving),
+    blur: blur.translate(pump.x, pump.h + gy, FAN.z),
+    hoses: byColour(hoses),
+    crank: new THREE.Vector2(crank.x, crank.h + gy),
+  };
 }

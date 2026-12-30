@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 
 /**
- * What turns on the engine: the crankshaft's pulleys, the fan, the alternator, the power steering
- * pump and the belts between them. It's one piece of the car (`engine-moving`), turned in the vertex
- * shader about each part's own shaft, so the crush, dents and dust treat it as they do the rest.
+ * How the engine moves. What turns on it (the crankshaft's pulleys, the fan, the alternator, the
+ * power steering pump and the belts between them) is one piece of the car (`engine-moving`), turned
+ * in the vertex shader about each part's own shaft, so the crush, dents and dust treat it as they do
+ * the rest. The engine with all that on it rocks on its mounts, about the crankshaft, and what joins
+ * it to the car (`engine-hoses`: hoses, cables, mounts) bends along in the same shader.
  */
 
 /**
@@ -23,12 +25,37 @@ const TURNING = {
 /** The maker's print on a belt: how many along it, how much of the way each one covers, and its colour: worn, just lighter than the rubber (#1c1d20). By eye. */
 const PRINT = { count: 3, share: 0.35, colour: '#3a3b3e' };
 
+/**
+ * The engine leaning on its rubber mounts (radians, + as the crankshaft turns): against the
+ * crankshaft by up to `most`, flat out in first gear, less in the higher ones (see Drivetrain.twist).
+ * With the hood shut it's `shut` of that: the hood's collar closes on the air cleaner, which mustn't
+ * swing out through it. It swings there on a spring of `hertz`, `damping` of the way to not swinging
+ * past. Idling it shakes by `idle.shake`, less from `idle.from` rpm and not at all from `idle.to`,
+ * once for every two turns of the crankshaft, as a cylinder firing a little weaker shakes it. By eye.
+ */
+const ROCK = {
+  most: 0.031,
+  shut: 0.5,
+  hertz: 4.5,
+  damping: 0.3,
+  idle: { shake: 0.004, from: 1000, to: 2200 },
+};
+
 /** Makes `geo` turn about the shaft at (x, y), `ratio` times as fast as the crankshaft. */
 export function turnAbout(geo: THREE.BufferGeometry, x: number, y: number, ratio: number): void {
+  setTurn(geo, x, y, ratio, () => 0);
+}
+
+/** Makes `geo` bend along as the engine rocks about the crankshaft at (x, y): `share` (0..1) of the way, by vertex. */
+export function rockAbout(geo: THREE.BufferGeometry, x: number, y: number, share: (vertex: number) => number): void {
+  setTurn(geo, x, y, 0, share);
+}
+
+function setTurn(geo: THREE.BufferGeometry, x: number, y: number, ratio: number, share: (vertex: number) => number): void {
   const at = geo.getAttribute('position');
-  const turn = new Float32Array(at.count * 3);
-  for (let i = 0; i < at.count; i++) turn.set([at.getX(i) - x, at.getY(i) - y, ratio], i * 3);
-  geo.setAttribute('aTurn', new THREE.BufferAttribute(turn, 3));
+  const turn = new Float32Array(at.count * 4);
+  for (let i = 0; i < at.count; i++) turn.set([at.getX(i) - x, at.getY(i) - y, ratio, share(i)], i * 4);
+  geo.setAttribute('aTurn', new THREE.BufferAttribute(turn, 4));
   geo.setAttribute('aBelt', new THREE.BufferAttribute(new Float32Array(at.count * 2), 2));
 }
 
@@ -63,19 +90,33 @@ export function runningBelt(outer: THREE.Vector2[], inner: THREE.Vector2[], widt
   // Unused, but merging needs all parts alike.
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((positions.length / 3) * 2), 2));
   geo.computeVertexNormals();
-  geo.setAttribute('aTurn', new THREE.BufferAttribute(new Float32Array(positions.length), 3));
+  geo.setAttribute('aTurn', new THREE.BufferAttribute(new Float32Array((positions.length / 3) * 4), 4));
   geo.setAttribute('aBelt', new THREE.Float32BufferAttribute(belt, 2));
   return geo;
 }
 
-/** One car's engine turning. Takes over its two materials: the turning parts' own (`solid`) and the fan's disc of blur. */
+/**
+ * One car's engine moving. Takes over its two materials: the turning parts' and hoses' own (`solid`)
+ * and the fan's disc of blur. `engine` are the meshes that rock as a whole, about the crankshaft at
+ * `axis` (car-local).
+ */
 export class EngineMotion {
   private readonly turned = { value: 0 };
+  /** How far it leans, and how fast that changes (radians, /s). */
+  private lean = 0;
+  private swing = 0;
+  private readonly rocked = { value: 0 };
+  /** Where its idle shake has come to. */
+  private shake = 0;
+  private readonly engine: { mesh: THREE.Mesh; rest: THREE.Vector3 }[];
 
   constructor(
     readonly solid: THREE.MeshStandardMaterial,
     readonly blur: THREE.MeshStandardMaterial,
+    engine: THREE.Mesh[],
+    private readonly axis: THREE.Vector2,
   ) {
+    this.engine = engine.map((mesh) => ({ mesh, rest: mesh.position.clone() }));
     const before = solid.onBeforeCompile;
     const key = solid.customProgramCacheKey.bind(solid);
     const print = new THREE.Color(PRINT.colour);
@@ -84,12 +125,13 @@ export class EngineMotion {
     solid.onBeforeCompile = (shader, renderer) => {
       before.call(solid, shader, renderer);
       shader.uniforms.engineTurn = this.turned;
+      shader.uniforms.engineRock = this.rocked;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 aTurn;\nattribute vec2 aBelt;\nuniform float engineTurn;\nvarying vec2 vBelt;')
+        .replace('#include <common>', '#include <common>\nattribute vec4 aTurn;\nattribute vec2 aBelt;\nuniform float engineTurn;\nuniform float engineRock;\nvarying vec2 vBelt;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-float turnAngle = engineTurn * aTurn.z;
+float turnAngle = engineTurn * aTurn.z + engineRock * aTurn.w;
 transformed.xy += mat2( cos( turnAngle ), sin( turnAngle ), - sin( turnAngle ), cos( turnAngle ) ) * aTurn.xy - aTurn.xy;
 vBelt = vec2( aBelt.x - engineTurn * aBelt.y, aBelt.y );`,
         );
@@ -103,14 +145,42 @@ if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = 
     };
   }
 
-  /** One frame (`dt` s of game time) at `rpm`. Seen from the front it turns clockwise, as V8s do. */
-  update(dt: number, rpm: number): void {
+  /**
+   * One frame (`dt` s of game time) at `rpm`, twisting on its mounts by `twist` (see Drivetrain.twist),
+   * under a shut hood or not. Seen from the front it turns clockwise, as V8s do.
+   */
+  update(dt: number, rpm: number, twist: number, hoodShut: boolean): void {
     const T = TURNING;
     const real = rpm < T.stopped ? 0 : rpm / 60;
     const drawn = (T.most * real) / (T.most + real);
     this.turned.value = (this.turned.value + drawn * dt * 2 * Math.PI) % (T.wrap * 2 * Math.PI);
     this.blur.opacity = T.blur.most * THREE.MathUtils.clamp((rpm - T.blur.from) / (T.blur.to - T.blur.from), 0, 1);
     this.blur.visible = this.blur.opacity > 0;
+    this.rock(dt, rpm, twist, hoodShut);
+  }
+
+  private rock(dt: number, rpm: number, twist: number, hoodShut: boolean): void {
+    const R = ROCK;
+    const target = -twist * R.most * (hoodShut ? R.shut : 1);
+    const w = R.hertz * 2 * Math.PI;
+    // In steps short enough for the spring, whatever the frame rate.
+    const steps = Math.ceil(dt / 0.01);
+    for (let i = 0; i < steps; i++) {
+      this.swing += (w * w * (target - this.lean) - 2 * R.damping * w * this.swing) * (dt / steps);
+      this.lean += this.swing * (dt / steps);
+    }
+    this.shake += (rpm / 60) * Math.PI * dt;
+    const { smoothstep } = THREE.MathUtils;
+    const rough = R.idle.shake * smoothstep(rpm, 0, 300) * (1 - smoothstep(rpm, R.idle.from, R.idle.to));
+    // Never quite the same twice: a slower beat runs through it.
+    const angle = this.lean + rough * Math.sin(this.shake) * (0.7 + 0.3 * Math.sin(this.shake * 0.23));
+    this.rocked.value = angle;
+    const [c, s] = [Math.cos(angle), Math.sin(angle)];
+    for (const { mesh, rest } of this.engine) {
+      const [x, y] = [rest.x - this.axis.x, rest.y - this.axis.y];
+      mesh.position.set(this.axis.x + c * x - s * y, this.axis.y + s * x + c * y, rest.z);
+      mesh.rotation.z = angle;
+    }
   }
 
   dispose(): void {

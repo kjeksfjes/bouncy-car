@@ -40,6 +40,10 @@ const D = {
   freeLoad: 0.45,
   /** A dying engine winds down (1/s). */
   dying: 1.5,
+  /** How hard engine braking twists the engine on its mounts, against pulling flat out. */
+  held: 0.35,
+  /** Out of gear only its revs changing twist it: this fast (rpm/s) as much as pulling flat out. Full throttle from idle starts at about 21000. */
+  kick: 30000,
   /** How quickly the load comes and goes with the throttle (1/s). */
   loadUp: 10,
   loadDown: 9,
@@ -56,6 +60,8 @@ export interface DriveInput {
   grounded: boolean;
   /** Out of gear: the throttle revs the engine freely (dev: see engineLab). */
   neutral: boolean;
+  /** The pedal down drives it backwards. */
+  reverse: boolean;
   alive: boolean;
 }
 
@@ -71,13 +77,31 @@ export class Drivetrain {
   private shifted = 1;
   private since = Infinity;
   private spin = 0;
+  private reverse = false;
+  /** Out of gear, how fast its revs change (rpm/s); null in gear. */
+  private revving: number | null = null;
   /** How far the revs have drifted from the road's, off the ground (rpm). */
   private drift = 0;
+
+  /**
+   * How hard the engine twists on its mounts, against the crankshaft: 1 flat out in first gear, less
+   * in the higher ones, which turn the propeller shaft with less force; below 0 as the car drives the
+   * engine, or in reverse. Out of gear it kicks as the revs climb, the other way as they fall, and
+   * settles as they steady.
+   */
+  get twist(): number {
+    if (this.revving !== null) return this.revving / D.kick;
+    return (this.load - D.held * this.overrun) * (this.reverse ? -D.gears[0] / D.reverse : D.gears[0] / D.gears[this.gear]);
+  }
 
   update(dt: number, d: DriveInput): void {
     const ease = (rate: number) => 1 - Math.exp(-rate * dt);
     const speed = Math.abs(d.speed);
     const backing = d.speed < -0.5;
+    // Into reverse with the pedal, before the car has begun to roll back; off the pedals, by how it
+    // rolls, once the engine has stopped pulling: a car held on a steep hill goes on and off them.
+    if (d.throttle >= 0.05) this.reverse = d.reverse;
+    else if (this.load < 0.05) this.reverse = backing;
     this.since += dt;
     this.shifted = Math.min(1, this.shifted + dt / D.shift.time);
     if (backing) this.gear = this.from = 0;
@@ -102,6 +126,7 @@ export class Drivetrain {
       rate = target > this.rpm ? D.freeUp : D.freeDown;
     }
     if (!d.alive) [target, rate] = [0, D.dying];
+    this.revving = d.neutral ? (target - this.rpm) * rate : null;
     this.rpm += (target - this.rpm) * ease(rate);
 
     const dip = 1 - (1 - D.shift.ease) * Math.sin(Math.PI * t);
