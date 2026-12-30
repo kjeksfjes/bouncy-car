@@ -65,8 +65,8 @@ export function underbodyParts(cfg: CarConfig, mat: UnderbodyMaterials): Part[] 
   // Oil pan under the block (its top hides up in the engine bay): a shallow front and a deeper
   // sump well at the back, in dark steel like the rest of the underside. Then the bellhousing and
   // gearbox half sunk into the floor, as if in a tunnel.
-  block(0, 0.34, -1.4, 0.32, 0.1, 0.22, mat.steel);
-  parts.push([new THREE.CylinderGeometry(0.14, 0.12, 0.2, 6).rotateY(Math.PI / 6).scale(1, 0.75, 1.1).translate(0, 0.33 + gy, -1.17), mat.steel]);
+  block(0, 0.34, -1.53, 0.32, 0.1, 0.22, mat.steel);
+  parts.push([new THREE.CylinderGeometry(0.14, 0.12, 0.2, 6).rotateY(Math.PI / 6).scale(1, 0.75, 1.1).translate(0, 0.33 + gy, -1.31), mat.steel]);
   parts.push([new THREE.CylinderGeometry(0.09, 0.12, 0.24, 10).rotateX(Math.PI / 2).translate(0, FLOOR + gy, -0.97), mat.alloy]);
   parts.push([new THREE.CylinderGeometry(0.075, 0.085, 0.3, 8).rotateX(Math.PI / 2).translate(0, FLOOR + gy, -0.7), mat.alloy]);
   // The front U-joint at the gearbox's tail.
