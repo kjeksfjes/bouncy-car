@@ -19,7 +19,7 @@ import { HeliCamera } from './render/heliCamera';
 import { MapCamera } from './render/mapCamera';
 import { Bridges } from './world/bridges';
 import { RoadMarks } from './render/roadMarks';
-import { Clouds } from './render/clouds';
+import { CLOUD_SEEDS, Clouds } from './render/clouds';
 import { PhotoCamera } from './render/photoCamera';
 import { GroundSection } from './render/groundSection';
 import { PointerOrbit } from './render/pointerOrbit';
@@ -281,6 +281,12 @@ const _gale = new THREE.Vector3();
 /** ?snow=0..1 holds the snowfall at that strength (for looking at it). */
 const SNOW_PARAM = new URLSearchParams(location.search).get('snow');
 const SNOW_FIXED = SNOW_PARAM === null ? null : THREE.MathUtils.clamp(Number(SNOW_PARAM) || 0, 0, 1);
+/**
+ * The clouds' own seed (see Clouds): another sky each time the page loads, whatever the mountain's
+ * seed. ?sky=0..999 (dev) holds one, to see the same sky again; saved logs say which it was.
+ */
+const SKY_PARAM = import.meta.env.DEV ? new URLSearchParams(location.search).get('sky') : null;
+const SKY_SEED = SKY_PARAM === null ? Math.floor(Math.random() * CLOUD_SEEDS) : Number(SKY_PARAM) || 0;
 /** A dev URL parameter 0..1, or null if it isn't given. */
 const unitParam = (name: string): number | null => {
   const value = new URLSearchParams(location.search).get(name);
@@ -552,7 +558,7 @@ export class Game {
     );
     this.snowfall = new Snowfall(this.stage.scene);
     this.grit = new Snowfall(this.stage.scene, SAND_GRIT);
-    this.clouds = new Clouds(this.stage.renderer, this.field.biome, this.field.seed);
+    this.clouds = new Clouds(this.stage.renderer, this.field.biome, SKY_SEED);
     this.devils = new DustDevils(this.stage.scene, this.field, (at, out) => this.juice.dustAt(at, out));
     this.stormWall = new StormWall(this.stage.scene, (x, z) => this.field.height(x, z));
     this.nearStrike = new NearStrike(this.stage.scene, (x, z) => this.field.height(x, z));
@@ -1257,6 +1263,7 @@ export class Game {
     const log = {
       saved: new Date().toISOString(),
       address: location.search,
+      sky: SKY_SEED,
       where: this.describeWhere(),
       player: { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, autopilot: this.autopilot },
       gameTime: Math.round(this.traceClock.t * 100) / 100,

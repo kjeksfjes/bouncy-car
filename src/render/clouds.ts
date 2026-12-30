@@ -255,6 +255,9 @@ const FULLSCREEN = /* glsl */ `
     gl_Position = vec4(position.xy, 0.0, 1.0);
   }`;
 
+/** How many different skies there are: seeds go round after so many, kept low as the noise adds them to its small coordinates as floats. */
+export const CLOUD_SEEDS = 1000;
+
 /** The noise the clouds are made of, tiling: r soft heaps (Perlin's noise puffed up with Worley's), gba Worley's, ever finer. */
 const NOISE = /* glsl */ `
   varying vec2 vUv;
@@ -504,6 +507,7 @@ export class Clouds {
   /** Whole maps drawn since there was last nothing to see, up to the two it takes to show them. */
   private whole = 0;
 
+  /** @param seed which sky it is, a whole number from 0 (see CLOUD_SEEDS) */
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
     private readonly biome: Biome,
@@ -519,7 +523,7 @@ export class Clouds {
     t.generateMipmaps = true;
     this.maps = [0, 1, 2].map(() => new THREE.WebGLRenderTarget(CLOUDS.map[0], CLOUDS.map[1], { depthBuffer: false, wrapS: THREE.RepeatWrapping, scissorTest: true } as THREE.RenderTargetOptions));
     const plain = { vertexShader: FULLSCREEN, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending };
-    const making = new THREE.ShaderMaterial({ ...plain, fragmentShader: NOISE, uniforms: { slice: { value: 0 }, seed: { value: seed % 1000 } } });
+    const making = new THREE.ShaderMaterial({ ...plain, fragmentShader: NOISE, uniforms: { slice: { value: 0 }, seed: { value: seed % CLOUD_SEEDS } } });
     this.quad = new FullScreenQuad(making);
     const before = renderer.getRenderTarget();
     for (let i = 0; i < n; i++) {
