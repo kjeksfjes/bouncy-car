@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { withBreak } from './smashedLens';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, type CarBlueprint, type Panels, type Plate } from './blueprint';
+import { bendEnds, buildPanels, endShift, sample, sideHalfWidth, type Bumper, type CarBlueprint, type PanelMaterial, type Panels, type Plate } from './blueprint';
 import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
@@ -361,6 +361,8 @@ interface CarMaterials {
   paint: THREE.Material;
   /** The inside of painted panels in the engine bay and trunk: the paint in shade (see LINING). */
   lining: THREE.Material;
+  /** The inside of the hood scoop: the paint, darker the further in (see panelShade). */
+  throat: THREE.Material;
   /** The inside of painted panels round the cabin: dark trim. */
   trim: THREE.Material;
   /** Painted sheet metal in the engine bay (aprons, strut towers, radiator support): the lining's shade, evenly. */
@@ -397,6 +399,8 @@ interface CarMaterials {
   engineBlock: THREE.Material;
   valveCover: THREE.Material;
   aluminium: THREE.Material;
+  /** The air cleaner's paper filter. */
+  filterPaper: THREE.Material;
   header: THREE.Material;
   coolantTank: THREE.Material;
   radiator: THREE.Material;
@@ -481,13 +485,20 @@ function panelsFor(bp: CarBlueprint): Panels {
  */
 const LINING = { shade: 0.3, floorShade: 0.35, bayShade: 0.24, roughness: 0.7 };
 
+/** How far (m) into the hood scoop the light falls to e⁻¹ of what's outside (feel value). */
+const THROAT_FADE = 0.035;
+
 /**
- * Vertex colours for a part's surfaces, white except the lining: darker the lower it sits between
- * rocker and deck (shading the lining material, see LINING; other materials ignore them).
+ * Vertex colours for a part's surfaces, shading those whose materials use them: the lining, darker
+ * the lower it sits between rocker and deck (see LINING). The hood scoop's throat gets how far in it is
+ * (m) instead (see shadeThroat). White on the others.
  */
-function liningShade(bp: CarBlueprint, positions: number[], lining: boolean): THREE.Float32BufferAttribute {
+function panelShade(bp: CarBlueprint, positions: number[], m: PanelMaterial): THREE.Float32BufferAttribute {
   const colors = new Float32Array(positions.length).fill(1);
-  if (lining) {
+  if (m === 'throat') {
+    for (let i = 0; i < positions.length; i += 3) colors.fill(Math.max(0, positions[i + 2] - bp.hoodScoop.z[0]), i, i + 3);
+  }
+  if (m === 'lining') {
     for (let i = 0; i < positions.length; i += 3) {
       const z = positions[i + 2];
       const rocker = sample(bp.rocker, z);
@@ -506,10 +517,21 @@ function liningShade(bp: CarBlueprint, positions: number[], lining: boolean): TH
 const materialCache = new WeakMap<CarConfig, Omit<CarMaterials, PaintedMaterial>>();
 
 /** The materials whose colour is the car's paint. */
-type PaintedMaterial = 'paint' | 'lining' | 'bay' | 'gap' | 'number';
+type PaintedMaterial = 'paint' | 'lining' | 'throat' | 'bay' | 'gap' | 'number';
 
 const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
+
+/** Darkens the hood scoop's throat by how far in it is (its vertex colour, see panelShade), its shine too: no sky mirrors deep in there. */
+function shadeThroat(material: THREE.MeshStandardMaterial): void {
+  material.customProgramCacheKey = () => 'throat';
+  material.onBeforeCompile = (shader, renderer) => {
+    THREE.Material.prototype.onBeforeCompile.call(material, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <color_fragment>', '')
+      .replace('#include <opaque_fragment>', `outgoingLight *= exp(-vColor.r / ${THROAT_FADE.toFixed(4)});\n#include <opaque_fragment>`);
+  };
+}
 
 function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterials {
   // Panels are solid (see solidify), so ordinary front-face rendering is enough.
@@ -519,6 +541,8 @@ function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterial
   const gap = std(paint, { roughness: 0.4, metalness: 0.25, side: THREE.DoubleSide });
   paintWithWear(gap);
   withGapShade(gap);
+  const throat = std(paint, { roughness: 0.4, metalness: 0.25, vertexColors: true });
+  shadeThroat(throat);
   const bay = std(paint, { color: new THREE.Color(paint).multiplyScalar(LINING.bayShade), roughness: LINING.roughness, metalness: 0.1 });
   withSnow(bay, false);
   const number = std('#ffffff', { map: plateTexture(plate), roughness: 0.6 });
@@ -526,6 +550,7 @@ function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterial
   return {
     ...sharedMaterials(cfg),
     paint: paintMaterial,
+    throat,
     lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
     bay,
     gap,
@@ -569,6 +594,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       coolantTank: std('#d9cfb5', { roughness: 0.7 }),
       radiator: std('#5c5f63', { roughness: 0.6, metalness: 0.4 }),
       upholstery: std('#5a2e24', { roughness: 0.75 }),
+      filterPaper: std('#dcc794', { roughness: 0.95, metalness: 0 }),
       plate: std('#e6e1cc', { roughness: 0.6 }),
       alloy: std('#8b8e91', { roughness: 0.45, metalness: 0.5 }),
     };
@@ -583,7 +609,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
     m.upholstery.userData.dustVeil = 0.55;
     withSnow(m.surround as THREE.MeshStandardMaterial, false);
     // The cabin's, the engine bay's and the boot's own: dust gets in once they're open (see DustCover).
-    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank]) {
+    for (const inside of [m.upholstery, m.engineBlock, m.valveCover, m.header, m.aluminium, m.radiator, m.alloy, m.coolantTank, m.filterPaper]) {
       withSnow(inside as THREE.MeshStandardMaterial, false);
     }
     materialCache.set(cfg, m);
@@ -876,7 +902,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     for (const [m, positions] of byMaterial) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      g.setAttribute('color', liningShade(bp, positions, m === 'lining'));
+      g.setAttribute('color', panelShade(bp, positions, m));
       addGapAttributes(g, positions, m === 'gap');
       geos.push(g);
       materials.push(mat[m]);

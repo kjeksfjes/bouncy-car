@@ -30,6 +30,8 @@ export interface EngineMaterials {
   plate: THREE.Material;
   steel: THREE.Material;
   dark: THREE.Material;
+  /** The air cleaner's paper filter. */
+  filterPaper: THREE.Material;
   /** The battery's positive terminal and cable. */
   taillight: THREE.Material;
   /** The bay's painted sheet metal: aprons, strut towers, radiator support. */
@@ -37,6 +39,9 @@ export interface EngineMaterials {
 }
 
 type Part = [THREE.BufferGeometry, THREE.Material];
+
+/** Folds in the air filter's paper, all the way round: far fewer than a real one's, so they show. */
+const FILTER_PLEATS = 40;
 
 /** The block's middle along Z, its length, and its two banks' tilt from upright (radians). */
 const BLOCK = { z: -1.45, length: 0.7, bankTilt: 0.55 };
@@ -126,9 +131,27 @@ export function engineParts(cfg: CarConfig, mat: EngineMaterials): { engine: Par
   // wing nut. The cleaner's top stays under the hood (≈0.97 here).
   put(new THREE.BoxGeometry(0.2, 0.09, 0.5), mat.aluminium, 0, 0.77, BLOCK.z);
   put(new THREE.BoxGeometry(0.15, 0.06, 0.16), mat.aluminium, 0, 0.835, BLOCK.z - 0.02);
-  put(new THREE.CylinderGeometry(0.19, 0.19, 0.06, 14), mat.aluminium, 0, 0.895, BLOCK.z - 0.02);
-  put(new THREE.CylinderGeometry(0.15, 0.17, 0.012, 14), mat.aluminium, 0, 0.931, BLOCK.z - 0.02);
-  put(new THREE.CylinderGeometry(0.038, 0.038, 0.02, 8), mat.steel, 0, 0.94, BLOCK.z - 0.02);
+  // An open one, as under a hood scoop: a wide steel pan that the scoop's collar closes on (see
+  // SCOOP_SEAL), the pleated paper filter standing in it, and a lid on top.
+  const { z: cleanerZ, pan, lid, under, rim, top, sides } = cfg.blueprint.airCleaner;
+  const lathe = (profile: [number, number][], m: THREE.Material) =>
+    put(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), sides), m, 0, 0, cleanerZ);
+  const sheet = 0.004;
+  lathe([[0.05, under], [pan - 0.012, under], [pan, under + 0.01], [pan, rim], [pan - sheet, rim], [pan - sheet, under + 0.012], [pan - 0.014, under + sheet], [0.05, under + sheet]], mat.steel);
+  const lidEdge = top - 0.016;
+  const filter = lid - 0.012;
+  const pleats = new THREE.CylinderGeometry(filter, filter, lidEdge - under, FILTER_PLEATS * 2, 1, true);
+  const at = pleats.getAttribute('position');
+  for (let i = 0; i < at.count; i++) {
+    // Every other line of corners folded in.
+    if (Math.round((Math.atan2(at.getX(i), at.getZ(i)) / Math.PI) * FILTER_PLEATS) % 2 === 0) continue;
+    const r = (filter - 0.007) / filter;
+    at.setXYZ(i, at.getX(i) * r, at.getY(i), at.getZ(i) * r);
+  }
+  put(pleats, mat.filterPaper, 0, (lidEdge + under) / 2, cleanerZ);
+  lathe([[0.02, lidEdge], [lid, lidEdge], [lid, lidEdge + 0.005], [lid - 0.03, top - 0.003], [0.02, top]], mat.aluminium);
+  put(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 8), mat.steel, 0, top + 0.002, cleanerZ);
+  put(new THREE.BoxGeometry(0.045, 0.012, 0.006), mat.steel, 0, top + 0.01, cleanerZ);
   // Water outlet at the front of the intake, with the neck the upper hose slips onto.
   put(new THREE.BoxGeometry(0.07, 0.05, 0.07), mat.aluminium, 0, 0.74, FRONT + 0.05);
   drum(0.026, 0.04, 8, mat.aluminium, 0, 0.74, FRONT - 0.005);

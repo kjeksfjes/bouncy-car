@@ -358,7 +358,8 @@ const COUPE_BLUEPRINT: CarBlueprint = {
     depth: 0.06,
   },
   // Sized by eye against a period muscle car: on the hood's middle, open forward.
-  hoodScoop: { z: [-1.85, -1.3], halfWidth: 0.32, top: 0.75, height: 0.09, taper: 0.3, mouth: { halfWidth: 0.21, height: 0.045 } },
+  hoodScoop: { z: [-1.85, -1.15], halfWidth: 0.32, top: 0.75, height: 0.075, edge: 0.012, hole: { z: [-1.64, -1.3], halfWidth: 0.19, radius: 0.165 } },
+  airCleaner: { z: -1.47, pan: 0.235, lid: 0.17, under: 0.868, rim: 0.9, top: 0.932, sides: 24 },
   // Side view: the hood's leading edge is the tip (≈0.87 high, deck plus crown); under it the
   // face sweeps back ≈5.5 cm to the grille and headlights, and the valance under the bumper
   // recedes to ≈12 cm at its bottom edge. Top view: the corners sit ≈10 cm behind the centre.

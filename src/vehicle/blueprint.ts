@@ -79,11 +79,29 @@ export interface CarBlueprint {
     depth: number;
   };
   /**
-   * A scoop on the hood, centred: Z range, half width at its foot (`top` × that at its top, so
-   * its sides slope), height at its front, where it's open (a dark mouth of half width and
-   * height), tapering to `taper` × that at its back.
+   * A scoop on the hood, centred, feeding the air cleaner: Z range, half width at its foot (`top` ×
+   * that at its top in front, so its sides slope), and its height over the hood at its front, where
+   * it's open, running out level with the hood at its back. The mouth keeps to the scoop's own shape,
+   * `edge` m inside its top and sides, and the hood runs straight in along its bottom. Behind it a duct
+   * runs back to a `hole` through the hood: a cut-out (its Z range and half width) with a plate under
+   * it that has the round hole itself, of `radius`, over the air cleaner. A seal under the hood closes
+   * it round the air cleaner.
    */
-  hoodScoop: { z: readonly [number, number]; halfWidth: number; top: number; height: number; taper: number; mouth: { halfWidth: number; height: number } };
+  hoodScoop: {
+    z: readonly [number, number];
+    halfWidth: number;
+    top: number;
+    height: number;
+    edge: number;
+    hole: { z: readonly [number, number]; halfWidth: number; radius: number };
+  };
+  /**
+   * The round air cleaner on top of the engine, centred: its middle along Z, the radius of its pan and
+   * of the lid over the filter in it, and the heights of the pan's underside and rim and of the lid's
+   * top. The air comes down round the lid and in through the filter's side. `sides`: how many the pan
+   * has, and the collar that closes on its rim (even, so they're the same left and right).
+   */
+  airCleaner: { z: number; pan: number; lid: number; under: number; rim: number; top: number; sides: number };
   /** Shapes of the nose (a forward-leaning shark nose, a V in plan) and the tail (see EndShape). */
   nose: EndShape;
   tail: EndShape;
@@ -238,13 +256,14 @@ export function sideHalfWidth(bp: CarBlueprint, z: number, h: number): number {
  * painted like the outside but in their shade; `trim` round the cabin (doors, roof, the shell
  * between firewall and bulkhead), where real cars cover the metal. `gap` is the edges
  * rolled over into the gaps round the panels that open (see cutGap): thin, seen from both sides.
+ * `throat` is the inside of the hood scoop, painted, darker the further in.
  */
-export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround' | 'chrome' | 'gap';
+export type PanelMaterial = 'paint' | 'lining' | 'trim' | 'dark' | 'glass' | 'recess' | 'surround' | 'chrome' | 'gap' | 'throat';
 /** Body triangles (flat position arrays, car-local) grouped by part, then material. */
 export type Panels = Map<string, Map<PanelMaterial, number[]>>;
 
 /** Wall thickness per surface type (m): sheet metal reads as a visible edge, glass is thin. */
-const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005, chrome: 0.01, gap: 0 };
+const THICKNESS: Record<PanelMaterial, number> = { paint: 0.03, lining: 0.03, trim: 0.03, dark: 0.03, glass: 0.01, recess: 0.005, surround: 0.005, chrome: 0.01, gap: 0, throat: 0 };
 /** The roof's rounded edge: this share of its half width (see buildPanels' greenhouse). */
 const ROOF_EDGE = 0.2;
 /** Width (m, across the car) of the pillars beside the windshield and rear glass, and how far (m) they ease into the roof's edge. */
@@ -310,15 +329,6 @@ export function buildPanels(bp: CarBlueprint): Panels {
     tri(part, mat, a, b, c, ref);
     tri(part, mat, a, c, d, ref);
   };
-  // Closed boxes are already solid, so they skip the loft and go straight to the output.
-  const addBox = (part: string, mat: PanelMaterial, geo: THREE.BufferGeometry, center: THREE.Vector3) => {
-    const flat = geo.toNonIndexed();
-    flat.translate(center.x, center.y, center.z);
-    bendEnds(bp, flat);
-    target(panels, part, mat).push(...flat.getAttribute('position').array);
-    flat.dispose();
-    geo.dispose();
-  };
 
   const gy = bp.groundY;
   const gh = bp.greenhouse;
@@ -328,7 +338,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
 
   // Stations: every cut line exactly, plus a regular grid in between.
   const marks = [
-    bp.front, bp.rear, ...bp.hood, ...bp.trunk, ...bp.door, ghFrom, ghTo, gh.windshieldTo, gh.rearGlassFrom,
+    bp.front, bp.rear, ...bp.hood, ...bp.hoodScoop.z, ...bp.hoodScoop.hole.z, ...bp.trunk, ...bp.door, ghFrom, ghTo, gh.windshieldTo, gh.rearGlassFrom,
     ...gh.doorGlass, ...gh.quarterGlass, ...bp.arches.flatMap((a) => [a.z - a.radius, a.z, a.z + a.radius]),
   ];
   const stations = [...new Set(marks)];
@@ -340,6 +350,7 @@ export function buildPanels(bp: CarBlueprint): Panels {
   // Lower body cross-section (right half, x ≥ 0), from floor centre round to deck centre.
   // The floor and the deck between the sills are split into several strips: crumple zones
   // push the middle in further than the sides, and one wide strip would shear into slivers.
+  // Two of the deck's lines run along the hood scoop's foot and the sides of its hole.
   const DECK_STRIPS = 4;
   // Point indices: the side runs from the lower lip (LIP) to the deck edge (DECK_EDGE).
   const LIP = 5;
@@ -366,10 +377,8 @@ export function buildPanels(bp: CarBlueprint): Panels {
     const rocker = sample(bp.rocker, z);
     const { side, sillX, sill, centre } = deckSpan(z);
     const inner: [number, number][] = [];
-    for (let k = 1; k < DECK_STRIPS; k++) {
-      const f = k / DECK_STRIPS;
-      inner.push([sillX * (1 - f), sill + (centre - sill) * f]);
-    }
+    const foot = bp.hoodScoop.halfWidth;
+    for (const x of [(sillX + foot) / 2, foot, bp.hoodScoop.hole.halfWidth]) inner.push([x, sill + (centre - sill) * (1 - x / sillX)]);
     return [
       [0, rocker], // 0 floor centre
       [bp.wellHalf / 2, rocker], // 1 floor middle
@@ -393,6 +402,8 @@ export function buildPanels(bp: CarBlueprint): Panels {
     // ledge in to the sill line, so a door gone leaves the opening clear up to the glass.
     if (seg <= DECK_EDGE && within(zm, bp.door)) return [`door-${sideName(side)}`, 'paint'];
     if (seg < DECK_EDGE - 1) return ['shell', 'paint'];
+    // The innermost strip is left out where the scoop's duct goes down through the hood.
+    if (seg === DECK_EDGE + DECK_STRIPS && within(zm, bp.hoodScoop.hole.z)) return null;
     if (seg >= DECK_EDGE && within(zm, bp.hood)) return ['hood', 'paint'];
     if (seg > DECK_EDGE && within(zm, bp.trunk)) return ['trunk', 'paint'];
     // Between the sills the cabin opens up into the greenhouse; only a beltline ledge remains.
@@ -548,10 +559,17 @@ export function buildPanels(bp: CarBlueprint): Panels {
     target(panels, part, 'gap').push(...rolled.panel);
   }
 
+  /** Whether the hood's triangle at `t` is the floor of the scoop's duct, in front of the hole. */
+  const inScoop = (triangles: number[], t: number) => {
+    const middle = (axis: number) => (triangles[t + axis] + triangles[t + 3 + axis] + triangles[t + 6 + axis]) / 3;
+    return Math.abs(middle(0)) < bp.hoodScoop.halfWidth && within(middle(2), [bp.hoodScoop.z[0], bp.hoodScoop.hole.z[0]]);
+  };
   for (const [part, byMaterial] of loft) {
     for (const [mat, triangles] of byMaterial) {
       const { outer, inner } = solidify(triangles, THICKNESS[mat], part === 'shell' && mat === 'paint' ? straight : undefined);
-      target(panels, part, mat).push(...outer);
+      if (part === 'hood') {
+        for (let t = 0; t < outer.length; t += 9) target(panels, part, inScoop(outer, t) ? 'throat' : mat).push(...outer.slice(t, t + 9));
+      } else target(panels, part, mat).push(...outer);
       // A bulkhead's lining faces the bay or trunk; its other side faces the cabin.
       if (mat !== 'paint') {
         target(panels, part, mat === 'lining' ? 'trim' : mat).push(...inner);
@@ -576,28 +594,165 @@ export function buildPanels(bp: CarBlueprint): Panels {
   }
   // The rear-view mirror rides on the roof, hung under it at the windshield's top.
   for (const [mat, triangles] of rearViewSolids(bp)) target(panels, 'roof', mat).push(...triangles);
-  // The scoop sits on the hood, tilted with it, sides sloping in, lower toward the back; the mouth
-  // is a dark plate just proud of its front face.
-  const s = bp.hoodScoop;
-  const length = s.z[1] - s.z[0];
-  const sz = (s.z[0] + s.z[1]) / 2;
-  const scoopPitch = Math.atan2(sample(bp.deck, s.z[1]) - sample(bp.deck, s.z[0]), length);
-  const scoop = new THREE.BoxGeometry(s.halfWidth * 2, s.height, length, 4, 1, 4);
-  const pos = scoop.getAttribute('position');
-  for (let i = 0; i < pos.count; i++) {
-    if (pos.getY(i) <= 0) continue;
-    const back = (pos.getZ(i) + length / 2) / length;
-    pos.setY(i, -s.height / 2 + s.height * (1 - back * (1 - s.taper)));
-    pos.setX(i, pos.getX(i) * s.top);
-  }
-  scoop.computeVertexNormals();
-  const mouth = new THREE.BoxGeometry(s.mouth.halfWidth * 2, s.mouth.height, 0.01).translate(0, -s.height / 2 + s.height * 0.55, -length / 2 - 0.002);
-  // Sunk a little, so its foot stays in the hood where the crown falls away to the sides.
-  const scoopAt = v(0, sample(bp.deck, sz) + bp.crown + s.height / 2 - 0.015, sz);
-  addBox('hood', 'paint', scoop.rotateX(-scoopPitch), scoopAt);
-  addBox('hood', 'dark', mouth.rotateX(-scoopPitch), scoopAt.clone());
+  // The scoop rides on the hood, its duct going down where the hood is left out (see lowerPart).
+  // The hood is straight from station to station: the scoop stands on it as it's drawn.
+  const hoodAt = (x: number, z: number) => {
+    const i = Math.max(1, stations.findIndex((s) => s >= z));
+    const [from, to] = [stations[i - 1], stations[i]];
+    return THREE.MathUtils.lerp(deckAt(from, Math.abs(x)), deckAt(to, Math.abs(x)), (z - from) / (to - from)) + gy;
+  };
+  for (const [mat, triangles] of scoopSolids(bp, hoodAt, stations)) target(panels, 'hood', mat).push(...triangles);
 
   return panels;
+}
+
+/**
+ * The edge of the scoop's mouth, from its front in: [m outside the mouth, m behind the front]. Rolled
+ * over like the sheet metal it is. By eye.
+ */
+const SCOOP_LIP = [[0.007, 0], [0.003, 0.0015], [0.0008, 0.004], [0, 0.008]] as const;
+/** Where the duct's walls have corners on their way to the hole, as shares of it; between them they reach down into the hood. */
+const SCOOP_DUCT = [0.1, 0.5, 0.9];
+/** The duct at the hole (m): how far its top is under the scoop's, and its walls inside the hole's. */
+const SCOOP_BACK = { edge: 0.005, inset: 0.004 };
+/** The plate with the round hole (see scoopSolids): how far (m) under the hood's underside it is, and how far its hole's rim is turned down. */
+const SCOOP_PLATE = { below: 0.003, rim: 0.008 };
+/** How the duct's floor bends down over the hole's front edge: [m back from it, share of the way down through the hood]. By eye. */
+const SCOOP_BEND = [[0.01, 0.06], [0.019, 0.24], [0.026, 0.54], [0.03, 1]] as const;
+/** How far (m) the scoop goes on down into the hood under its foot (less than the paint's thickness). */
+const SCOOP_SUNK = 0.015;
+/**
+ * The round rubber collar under the hood, closing the hole against the air cleaner's pan, so the air
+ * from the scoop goes to the filter and the engine bay's hot air stays out (m): how far past the hole's
+ * corners it reaches against the hood, how far it's sunk into the hood's underside there, how far above
+ * the pan's rim it has narrowed to it (`clear` outside it, just not touching), how far it goes down
+ * over the rim, and its thickness.
+ */
+const SCOOP_SEAL = { cover: 0.012, sunk: 0.002, above: 0.006, clear: 0.0015, overlap: 0.012, thickness: 0.008 };
+
+/**
+ * The hood scoop (see CarBlueprint.hoodScoop), standing on the hood and following its crown: sides
+ * sloping in, running out into the hood at the back, open at the front, with the duct inside it and the
+ * seal under it. `hoodAt` is the hood's height (car-local Y) at x, z, and `bends` where along Z it
+ * has its corners.
+ */
+function scoopSolids(bp: CarBlueprint, hoodAt: (x: number, z: number) => number, bends: readonly number[]): Map<PanelMaterial, number[]> {
+  const s = bp.hoodScoop;
+  const [front, back] = s.z;
+  const holeHalf = s.hole.halfWidth;
+  /** How high the scoop stands over the hood at z, and how much further in its sides are per metre up. */
+  const rise = (z: number) => s.height * ((back - z) / (back - front));
+  const lean = (s.halfWidth * (1 - s.top)) / s.height;
+
+  const paint: number[] = [];
+  const duct: number[] = [];
+  const seal: number[] = [];
+  /** Adds a triangle, unless it's flat (where the scoop runs out into the hood). */
+  const put = (into: number[], a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    if (new THREE.Triangle(a, b, c).getArea() < 1e-9) return;
+    for (const p of [a, b, c]) into.push(p.x, p.y, p.z);
+  };
+
+  // Rings round the scoop at one z, along the hood from -X and back along the top.
+  const across = [-1, -0.5, 0, 0.5, 1];
+  /** The scoop's section at z, or one inside it: `edge` from its top and sides and `sill` over the hood, its sides moved in the `share` of the way to `half` from the middle. */
+  const ring = (z: number, edge = 0, sill = 0, narrow = { half: 0, share: 0 }) => {
+    const sideAt = (up: number) => THREE.MathUtils.lerp(s.halfWidth - lean * up - edge * Math.hypot(1, lean), narrow.half, narrow.share);
+    const on = (x: number, up: number) => new THREE.Vector3(x, hoodAt(x, z) + up, z);
+    const top = rise(z) - edge;
+    return [
+      ...across.map((f) => on(f * sideAt(sill), sill)),
+      ...across.map((f) => on(-f * sideAt(top), top)),
+    ];
+  };
+  /** A ring's edges along the hood, by their first corner. */
+  const FLOOR = [0, 1, 2, 3];
+  /** Joins two rings, but for the edges `open` (by their first corner), split alike left and right. */
+  const join = (into: number[], a: THREE.Vector3[], b: THREE.Vector3[], open: readonly number[] = []) => {
+    a.forEach((_, j) => {
+      if (open.includes(j)) return;
+      const k = (j + 1) % a.length;
+      if (a[j].x + a[k].x > 0) {
+        put(into, a[j], b[j], a[k]);
+        put(into, b[j], b[k], a[k]);
+      } else {
+        put(into, a[j], b[j], b[k]);
+        put(into, a[j], b[k], a[k]);
+      }
+    });
+  };
+
+  // The outside, with corners at every bend of the hood, so its foot lies on the hood all the way.
+  const outside = bends.filter((z) => z >= front && z <= back).map((z) => ring(z));
+  outside.reduce((a, b) => (join(paint, b, a, FLOOR), b));
+  // Its foot goes on down into the hood's thickness, so a dent opens no gap under it.
+  const foot = [...outside.map((r) => r[4]), ...outside[outside.length - 1].slice(0, 4).reverse(), ...outside.map((r) => r[0]).reverse().slice(1)];
+  const sunk = foot.map((p) => p.clone().setY(p.y - SCOOP_SUNK));
+  for (let i = 0; i < foot.length - 1; i++) {
+    put(paint, foot[i], foot[i + 1], sunk[i]);
+    put(paint, foot[i + 1], sunk[i + 1], sunk[i]);
+  }
+  // The mouth's edge, rolled in round its top and sides; along the bottom the hood runs straight in.
+  const lip = SCOOP_LIP.map(([out, z]) => ring(front + z, s.edge - out));
+  [outside[0], ...lip].reduce((a, b) => (join(paint, a, b, FLOOR), b));
+
+  // The duct: its walls narrow to the hole's width on their way there, then run on over it. Its floor
+  // is the hood itself (see buildPanels), and its walls go a little way down into that, for dents.
+  const [holeFrom, holeTo] = s.hole.z;
+  const inside = holeHalf - SCOOP_BACK.inset;
+  const start = front + SCOOP_LIP[SCOOP_LIP.length - 1][1];
+  const at = (share: number) => {
+    const mix = (a: number, b: number) => THREE.MathUtils.lerp(a, b, share);
+    return ring(mix(start, holeFrom), mix(s.edge, SCOOP_BACK.edge), -SCOOP_SUNK, { half: inside, share });
+  };
+  const over = [0, 1 / 3, 2 / 3, 1].map((share) =>
+    ring(THREE.MathUtils.lerp(holeFrom, holeTo - SCOOP_BACK.inset, share), SCOOP_BACK.edge, 0, { half: inside, share: 1 }),
+  );
+  [lip[lip.length - 1], ...SCOOP_DUCT.map(at), ...over].reduce((a, b) => (join(duct, a, b, FLOOR), b));
+  const end = over[over.length - 1];
+  end.forEach((p, j) => put(duct, centreOf(end), end[(j + 1) % end.length], p));
+
+  // Down through the hole: the floor bends over its front edge, and the sides and back go straight
+  // down, from the front on the right round to the front on the left.
+  const down = (points: THREE.Vector3[], by: number, on = 0) => points.map((p) => new THREE.Vector3(p.x, p.y - by, p.z + on));
+  const edge = over[0].slice(0, FLOOR.length + 1);
+  [edge, ...SCOOP_BEND.map(([on, share]) => down(edge, share * THICKNESS.paint, on))].reduce((a, b) => (join(duct, a, b, [FLOOR.length]), b));
+  const rim = [...over.map((r) => r[4]), ...end.slice(0, 4).reverse(), ...over.map((r) => r[0]).reverse().slice(1)];
+  join(duct, rim, down(rim, THICKNESS.paint), [rim.length - 1]);
+
+  // The collar, from the hood's underside round the hole in to the air cleaner's pan and down over its rim.
+  const cleaner = bp.airCleaner;
+  const rimTop = cleaner.rim + bp.groundY;
+  const loop = (radius: number, height: (x: number, z: number) => number) =>
+    Array.from({ length: cleaner.sides }, (_, i) => {
+      const angle = -Math.PI + (i / cleaner.sides) * 2 * Math.PI;
+      const [x, z] = [Math.cos(angle) * radius, cleaner.z + Math.sin(angle) * radius];
+      return new THREE.Vector3(x, height(x, z), z);
+    });
+  // Out to the hole's furthest corner, at the middle of the collar's sides, where they're closest in.
+  const corner = Math.max(...s.hole.z.map((z) => Math.hypot(holeHalf, z - cleaner.z)));
+  const widest = (corner + SCOOP_SEAL.cover) / Math.cos(Math.PI / cleaner.sides);
+  const collar = (out: number) => [
+    loop(widest + out, (x, z) => hoodAt(x, z) - THICKNESS.paint + SCOOP_SEAL.sunk),
+    loop(cleaner.pan + SCOOP_SEAL.clear + out, () => rimTop + SCOOP_SEAL.above),
+    loop(cleaner.pan + SCOOP_SEAL.clear + out, () => rimTop - SCOOP_SEAL.overlap),
+  ];
+  const lining = collar(0);
+  lining.reduce((a, b) => (join(seal, a, b), b));
+  [lining[2], ...collar(SCOOP_SEAL.thickness).reverse()].reduce((a, b) => (join(seal, a, b), b));
+
+  // The plate across the collar's top, under the hood's cut-out: painted, with a round hole in it whose
+  // rim is turned down. Black on top, where it's the bottom of the duct.
+  const under = (drop: number) => (x: number, z: number) => hoodAt(x, z) - THICKNESS.paint - drop;
+  const plate = [
+    loop(widest, under(SCOOP_PLATE.below)),
+    loop(s.hole.radius, under(SCOOP_PLATE.below)),
+    loop(s.hole.radius, under(SCOOP_PLATE.below + SCOOP_PLATE.rim)),
+  ];
+  plate.reduce((a, b) => (join(duct, a, b), b));
+  const underside: number[] = [];
+  [...plate].reverse().reduce((a, b) => (join(underside, a, b), b));
+  return new Map([['paint', paint], ['throat', duct], ['dark', seal], ['lining', underside]]);
 }
 
 /** The centre of a ring of points. */
