@@ -227,6 +227,18 @@ export function engineParts(
     const middle = a.clone().lerp(b, 0.5);
     parts.push([new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), segments).applyQuaternion(turn).translate(middle.x, middle.y, middle.z), m]);
   };
+  /**
+   * A hose's end pushed over a fitting: a straight piece along it, from `on` (on the fitting) to `off`
+   * (past its tip). The hose itself starts just inside `off` and bends only from there: bending over
+   * the fitting, its wall would cut into it. With a `clamp`, a steel band holds it.
+   */
+  const cuff = (on: Point, off: Point, radius: number, clamp = false) => {
+    rod(on, off, radius, 10, mat.dark);
+    if (!clamp) return;
+    const along = v(...off).sub(v(...on));
+    const at = (d: number): Point => { const q = v(...on).addScaledVector(along, d / along.length()); return [q.x, q.y - gy, q.z]; };
+    rod(at(0.005), at(0.013), radius + 0.0025, 10, mat.steel);
+  };
   /** A flat bar between two points across the car, `w` wide and `d` deep along Z. */
   const strip = (x0: number, h0: number, x1: number, h1: number, z: number, w: number, d: number, m: THREE.Material) =>
     put(box(Math.hypot(x1 - x0, h1 - h0), w, d), m, (x0 + x1) / 2, (h0 + h1) / 2, z, Math.atan2(h1 - h0, x1 - x0));
@@ -328,7 +340,7 @@ export function engineParts(
   // Water outlet at the front of the intake, with the neck the upper hose slips onto.
   const outlet = { h: 0.778, z: BLOCK.z - 0.196 };
   put(box(0.06, 0.055, 0.045), mat.aluminium, 0, outlet.h - 0.004, outlet.z);
-  drum(0.026, 0.05, 8, mat.aluminium, 0, outlet.h, outlet.z - 0.045);
+  drum(0.021, 0.05, 8, mat.aluminium, 0, outlet.h, outlet.z - 0.045);
 
   // Distributor at the back of the V: its body standing on the block, the cap (just under the air
   // cleaner's pan) with a tower per cylinder, and a plug wire from each tower into a loom on top of
@@ -549,20 +561,24 @@ export function engineParts(
     put(box(0.06, 0.03, 0.06), mat.steel, side * (R.width / 2 + 0.005), 0.47, rz);
     put(box(0.05, 0.022, 0.085), mat.steel, side * 0.28, R.top + 0.008, rz - 0.085);
   }
-  // Hoses: the upper one from a neck on the top tank to the water outlet's neck on the intake
-  // (a clamp round each end), over the shroud and behind the fan; the lower one from a neck on the
-  // bottom tank round the fan's right side to the water pump's inlet.
+  // Hoses: the upper one from a neck on the top tank to the water outlet's neck on the intake, over
+  // the shroud and behind the fan; the lower one from a neck on the bottom tank round the fan's right
+  // side to the water pump's inlet. A clamp round each end.
   const upper = { x: -0.22, h: R.top - 0.03 };
-  drum(0.026, 0.05, 8, mat.radiator, upper.x, upper.h, back + 0.02);
-  drum(0.027, 0.01, 8, mat.steel, upper.x, upper.h, back + 0.042);
-  drum(0.029, 0.01, 8, mat.steel, 0, outlet.h, outlet.z - 0.062);
+  drum(0.021, 0.05, 8, mat.radiator, upper.x, upper.h, back + 0.02);
+  cuff([upper.x, upper.h, back + 0.022], [upper.x, upper.h, back + 0.057], 0.027, true);
+  cuff([0, outlet.h, outlet.z - 0.04], [0, outlet.h, outlet.z - 0.082], 0.027, true);
   tube([
-    [upper.x, upper.h, back + 0.02], [upper.x, upper.h, back + 0.07], [-0.19, 0.782, back + 0.13],
-    [-0.06, 0.792, outlet.z - 0.12], [0, outlet.h, outlet.z - 0.075], [0, outlet.h, outlet.z - 0.045],
+    [upper.x, upper.h, back + 0.05], [upper.x, upper.h, back + 0.075], [-0.19, 0.782, back + 0.13],
+    [-0.055, 0.791, outlet.z - 0.125], [-0.004, outlet.h + 0.001, outlet.z - 0.098], [0, outlet.h, outlet.z - 0.075],
   ], 0.024, mat.dark);
-  drum(0.026, 0.05, 8, mat.radiator, 0.24, R.bottom + 0.03, back + 0.02);
+  const lower = { x: 0.24, h: R.bottom + 0.03 };
+  drum(0.022, 0.05, 8, mat.radiator, lower.x, lower.h, back + 0.02);
+  cuff([lower.x, lower.h, back + 0.022], [lower.x, lower.h, back + 0.057], 0.029, true);
+  cuff([inlet[0] - 0.012, inlet[1] + 0.007, inlet[2]], [inlet[0] + 0.02, inlet[1] - 0.0117, inlet[2]], 0.029, true);
   tube([
-    [0.24, R.bottom + 0.03, back + 0.02], [0.245, R.bottom + 0.028, back + 0.07], [0.235, 0.435, -1.86], [0.175, 0.515, inlet[2] - 0.005], inlet,
+    [lower.x, lower.h, back + 0.05], [lower.x + 0.003, lower.h, back + 0.075], [0.235, 0.435, -1.86], [0.175, 0.515, inlet[2] - 0.005],
+    [inlet[0] + 0.012, inlet[1] - 0.007, inlet[2]],
   ], 0.026, mat.dark);
 
   // On the firewall: the heater box (right) with the two pipes the heater hoses run onto (through
@@ -572,9 +588,14 @@ export function engineParts(
   const wall = FIREWALL_Z;
   put(box(0.26, 0.13, 0.05), mat.engineBlock, 0.3, 0.76, wall - 0.025);
   for (const [x, z, end] of [[0.07, REAR - 0.075, 0.24], [0.112, REAR - 0.1, 0.36]]) {
-    drum(0.02, 0.05, 8, mat.steel, end, 0.75, wall - 0.065);
-    put(new THREE.CylinderGeometry(0.012, 0.012, 0.04, 8), mat.steel, x, 0.755, z);
-    tube([[x, 0.762, z], [x + 0.006, 0.785, z + 0.02], [x + 0.03, 0.795, z + 0.08], [end - 0.03, 0.785, wall - 0.19], [end, 0.75, wall - 0.075]], 0.015, mat.dark);
+    drum(0.012, 0.05, 8, mat.steel, end, 0.75, wall - 0.065);
+    cuff([end, 0.75, wall - 0.066], [end, 0.75, wall - 0.102], 0.017, true);
+    rod([x, 0.735, z], [x + 0.004, 0.772, z + 0.03], 0.012, 8, mat.steel);
+    cuff([x + 0.0015, 0.75, z + 0.012], [x + 0.005, 0.781, z + 0.037], 0.017, true);
+    tube([
+      [x + 0.0045, 0.7775, z + 0.034], [x + 0.008, 0.79, z + 0.046], [x + 0.03, 0.797, z + 0.085],
+      [end - 0.025, 0.783, wall - 0.19], [end, 0.752, wall - 0.12], [end, 0.75, wall - 0.095],
+    ], 0.015, mat.dark);
   }
   // The ignition coil between them, upright in a clamp on the firewall, with the thick wire to the
   // distributor cap's middle and the thin one that switches it to the distributor's side.
@@ -601,8 +622,15 @@ export function engineParts(
   for (const dz of [-0.03, 0.03]) {
     tube([[booster.x - 0.034, booster.h, wall - 0.2 + dz], [-0.52, 0.76, wall - 0.19 + dz], [-0.62, APRON.top + 0.025, valve.z + dz], [valve.x + 0.03, valve.h, valve.z + dz]], 0.0045, mat.steel);
   }
-  put(new THREE.CylinderGeometry(0.01, 0.01, 0.04, 8), mat.steel, -0.08, 0.755, REAR - 0.075);
-  tube([[-0.08, 0.762, REAR - 0.075], [-0.085, 0.785, REAR - 0.055], [-0.12, 0.8, REAR + 0.04], [-0.26, 0.83, -0.98], [-0.35, 0.815, wall - 0.15], [-0.36, 0.8, wall - 0.115]], 0.012, mat.dark);
+  const vacuum = REAR - 0.075;
+  rod([-0.08, 0.735, vacuum], [-0.086, 0.772, vacuum + 0.03], 0.009, 8, mat.steel);
+  cuff([-0.0824, 0.75, vacuum + 0.012], [-0.0875, 0.781, vacuum + 0.037], 0.014);
+  drum(0.009, 0.03, 8, mat.steel, -0.36, 0.8, wall - 0.13);
+  cuff([-0.36, 0.8, wall - 0.128], [-0.36, 0.8, wall - 0.157], 0.014);
+  tube([
+    [-0.087, 0.7775, vacuum + 0.034], [-0.091, 0.789, vacuum + 0.045], [-0.12, 0.802, REAR + 0.04], [-0.26, 0.83, -0.985],
+    [-0.335, 0.815, wall - 0.198], [-0.359, 0.802, wall - 0.17], [-0.36, 0.8, wall - 0.15],
+  ], 0.012, mat.dark);
 
   // Washer fluid reservoir lying on the right apron in front of the spring tower: a low, wide tank
   // with rounded edges, long along the car, a round cap with its neck near the front end, and two
@@ -641,9 +669,11 @@ export function engineParts(
   // the bottle's spout.
   // It keeps clear of the top tank (and its end post) until past the radiator's end, then drops.
   const tankEnd = R.width / 2;
+  cuff([nipple.x - 0.013, nipple.h, rz], [nipple.x - 0.037, nipple.h, rz], 0.0075);
+  cuff([spout.x, 0.712, spout.z], [spout.x, 0.736, spout.z], 0.0075);
   tube([
-    [nipple.x - 0.022, nipple.h, rz], [nipple.x - 0.06, R.top + 0.01, rz - 0.02], [-0.2, R.top + 0.009, rz - 0.025], [-(tankEnd - 0.03), R.top + 0.009, rz - 0.025],
-    [-(tankEnd + 0.025), R.top + 0.004, rz - 0.025], [-(tankEnd + 0.07), 0.77, rz - 0.02], [spout.x, 0.745, spout.z], [spout.x, 0.722, spout.z],
+    [nipple.x - 0.032, nipple.h, rz], [nipple.x - 0.047, nipple.h, rz - 0.002], [nipple.x - 0.075, R.top + 0.01, rz - 0.018], [-0.2, R.top + 0.009, rz - 0.025], [-(tankEnd - 0.03), R.top + 0.009, rz - 0.025],
+    [-(tankEnd + 0.025), R.top + 0.004, rz - 0.025], [-(tankEnd + 0.07), 0.78, rz - 0.02], [spout.x, 0.752, spout.z], [spout.x, 0.73, spout.z],
   ], 0.006, mat.dark);
   // Battery cables: the positive (red) back along the apron, over the exhaust behind the last
   // header pipe and down to the starter's solenoid, the negative to the block's front corner.
