@@ -5,7 +5,8 @@ import * as THREE from 'three';
  * power steering pump and the belts between them) is one piece of the car (`engine-moving`), turned
  * in the vertex shader about each part's own shaft, so the crush, dents and dust treat it as they do
  * the rest. The engine with all that on it rocks on its mounts, about the crankshaft, and what joins
- * it to the car (`engine-hoses`: hoses, cables, mounts) bends along in the same shader.
+ * it to the car (`engine-hoses`: hoses, cables, mounts) bends along in the same shader, as does the
+ * throttle's linkage on it, which follows the pedal.
  */
 
 /**
@@ -41,6 +42,12 @@ const ROCK = {
   idle: { shake: 0.004, from: 1000, to: 2200 },
 };
 
+/**
+ * The throttle's levers: how far they lean along the car (radians from upright, + backward) with the
+ * pedal up and all the way down, and how quickly they follow it (1/s). By eye.
+ */
+export const LEVERS = { shut: -0.56, open: 0.56, rate: 14 };
+
 /** Makes `geo` turn about the shaft at (x, y), `ratio` times as fast as the crankshaft. */
 export function turnAbout(geo: THREE.BufferGeometry, x: number, y: number, ratio: number): void {
   setTurn(geo, x, y, ratio, () => 0);
@@ -51,12 +58,23 @@ export function rockAbout(geo: THREE.BufferGeometry, x: number, y: number, share
   setTurn(geo, x, y, 0, share);
 }
 
+/**
+ * Makes `geo` (already turning or rocking, see above) follow the throttle's levers too: each vertex
+ * goes `share` (0..1) of the way a point on a lever goes that sits at `arm` (up, back) from its shaft
+ * with the pedal up.
+ */
+export function pullAlong(geo: THREE.BufferGeometry, arm: (vertex: number) => readonly [number, number], share: (vertex: number) => number): void {
+  const pull = geo.getAttribute('aPull');
+  for (let i = 0; i < pull.count; i++) pull.setXYZ(i, ...arm(i), share(i));
+}
+
 function setTurn(geo: THREE.BufferGeometry, x: number, y: number, ratio: number, share: (vertex: number) => number): void {
   const at = geo.getAttribute('position');
   const turn = new Float32Array(at.count * 4);
   for (let i = 0; i < at.count; i++) turn.set([at.getX(i) - x, at.getY(i) - y, ratio, share(i)], i * 4);
   geo.setAttribute('aTurn', new THREE.BufferAttribute(turn, 4));
   geo.setAttribute('aBelt', new THREE.BufferAttribute(new Float32Array(at.count * 2), 2));
+  geo.setAttribute('aPull', new THREE.BufferAttribute(new Float32Array(at.count * 3), 3));
 }
 
 /**
@@ -92,6 +110,7 @@ export function runningBelt(outer: THREE.Vector2[], inner: THREE.Vector2[], widt
   geo.computeVertexNormals();
   geo.setAttribute('aTurn', new THREE.BufferAttribute(new Float32Array((positions.length / 3) * 4), 4));
   geo.setAttribute('aBelt', new THREE.Float32BufferAttribute(belt, 2));
+  geo.setAttribute('aPull', new THREE.BufferAttribute(new Float32Array(positions.length), 3));
   return geo;
 }
 
@@ -106,6 +125,8 @@ export class EngineMotion {
   private lean = 0;
   private swing = 0;
   private readonly rocked = { value: 0 };
+  /** How far the throttle's levers have turned from the pedal up (radians). */
+  private readonly pulled = { value: 0 };
   /** Where its idle shake has come to. */
   private shake = 0;
   private readonly engine: { mesh: THREE.Mesh; rest: THREE.Vector3 }[];
@@ -126,13 +147,17 @@ export class EngineMotion {
       before.call(solid, shader, renderer);
       shader.uniforms.engineTurn = this.turned;
       shader.uniforms.engineRock = this.rocked;
+      shader.uniforms.enginePull = this.pulled;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aTurn;\nattribute vec2 aBelt;\nuniform float engineTurn;\nuniform float engineRock;\nvarying vec2 vBelt;')
+        .replace('#include <common>', '#include <common>\nattribute vec4 aTurn;\nattribute vec2 aBelt;\nattribute vec3 aPull;\nuniform float enginePull;\nuniform float engineTurn;\nuniform float engineRock;\nvarying vec2 vBelt;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+vec2 pulledBy = aPull.z * ( mat2( cos( enginePull ), sin( enginePull ), - sin( enginePull ), cos( enginePull ) ) * aPull.xy - aPull.xy );
+transformed.yz += pulledBy;
+vec2 turnFrom = aTurn.xy + vec2( 0.0, pulledBy.x );
 float turnAngle = engineTurn * aTurn.z + engineRock * aTurn.w;
-transformed.xy += mat2( cos( turnAngle ), sin( turnAngle ), - sin( turnAngle ), cos( turnAngle ) ) * aTurn.xy - aTurn.xy;
+transformed.xy += mat2( cos( turnAngle ), sin( turnAngle ), - sin( turnAngle ), cos( turnAngle ) ) * turnFrom - turnFrom;
 vBelt = vec2( aBelt.x - engineTurn * aBelt.y, aBelt.y );`,
         );
       shader.fragmentShader = shader.fragmentShader
@@ -147,15 +172,16 @@ if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = 
 
   /**
    * One frame (`dt` s of game time) at `rpm`, twisting on its mounts by `twist` (see Drivetrain.twist),
-   * under a shut hood or not. Seen from the front it turns clockwise, as V8s do.
+   * the throttle's pedal down by `pedal` (0..1), under a shut hood or not. Seen from the front it turns clockwise, as V8s do.
    */
-  update(dt: number, rpm: number, twist: number, hoodShut: boolean): void {
+  update(dt: number, rpm: number, twist: number, pedal: number, hoodShut: boolean): void {
     const T = TURNING;
     const real = rpm < T.stopped ? 0 : rpm / 60;
     const drawn = (T.most * real) / (T.most + real);
     this.turned.value = (this.turned.value + drawn * dt * 2 * Math.PI) % (T.wrap * 2 * Math.PI);
     this.blur.opacity = T.blur.most * THREE.MathUtils.clamp((rpm - T.blur.from) / (T.blur.to - T.blur.from), 0, 1);
     this.blur.visible = this.blur.opacity > 0;
+    this.pulled.value += (pedal * (LEVERS.open - LEVERS.shut) - this.pulled.value) * (1 - Math.exp(-LEVERS.rate * dt));
     this.rock(dt, rpm, twist, hoodShut);
   }
 

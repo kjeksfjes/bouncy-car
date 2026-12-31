@@ -1884,16 +1884,17 @@ export class Car {
     let spin = 0;
     for (const tyre of this.tyres) if (tyre.attached && tyre.grounded && tyre.driven) spin = Math.max(spin, tyre.spin);
     const held = this.engineHeld;
+    const throttle = held?.throttle ?? this.drivingPedal;
     this.drivetrain.update(dt, {
       speed: this.forwardSpeed,
       spin,
-      throttle: held?.throttle ?? this.drivingPedal,
+      throttle,
       grounded: this.groundedWheels > 0,
       neutral: held?.neutral || this.neutral,
       reverse: this.drivingPedal > this.lastInput.throttle || (held?.throttle != null && this.forwardSpeed < -0.5),
       alive: this.engineAlive,
     });
-    this.model.engineMotion.update(dt, held?.rpm ?? this.drivetrain.rpm, this.drivetrain.twist, this.piece('hood').state === 'closed');
+    this.model.engineMotion.update(dt, held?.rpm ?? this.drivetrain.rpm, this.drivetrain.twist, throttle, this.piece('hood').state === 'closed');
   }
 
   /** How far `eye` is from the edge of this car's nearest smoke puff (m), or null with none (see Smoke.nearest). */

@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOTTLES, fillBottle, type Bottle } from './bottleFluid';
 import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
-import { rockAbout, runningBelt, turnAbout } from './engineMotion';
+import { LEVERS, pullAlong, rockAbout, runningBelt, turnAbout } from './engineMotion';
 
 /**
  * The engine bay: a small-block V8 after the user's reference (an AI-generated low-poly render,
@@ -199,8 +199,8 @@ function byColour(parts: Part[]): THREE.BufferGeometry {
 /**
  * The engine itself (`engine`: a rigid lump the crush moves as a whole, see CarPiece.rigid), what
  * turns on it (`moving`, and `blur`, a disc over the fan's blades: see EngineMotion), what joins it
- * to the car and bends as it rocks about the crankshaft at `crank` (`hoses`: hoses, cables, its mounts
- * and the exhaust's joint), what's around it (`front`: radiator, battery, aprons and what's on the
+ * to the car and bends as it rocks about the crankshaft at `crank` (`hoses`: hoses, cables, its mounts,
+ * the exhaust's joint, and the throttle's linkage, which follows the pedal), what's around it (`front`: radiator, battery, aprons and what's on the
  * firewall, crumpling with the nose) and the two bottles with fluid in them (`bottles`, see BottleFluid).
  */
 export function engineParts(
@@ -274,6 +274,19 @@ export function engineParts(
     parts = engine;
     build();
     parts = fixed;
+  };
+  /**
+   * What `build` adds sits on the engine and goes along with the throttle's levers (see pullAlong):
+   * `share` (0..1, by how far back it is, z) of the way the point at `arm` goes, or without them it
+   * turns as a lever itself, on a shaft across the car at (`h`, `z`).
+   */
+  const pulled = (shaft: { h: number; z: number }, build: () => void, arm?: readonly [number, number], share: (z: number) => number = () => 1) => {
+    const first = hoses.length;
+    bending(() => 1, build);
+    for (const [geo] of hoses.slice(first)) {
+      const at = geo.getAttribute('position');
+      pullAlong(geo, (i) => arm ?? [at.getY(i) - gy - shaft.h, at.getZ(i) - shaft.z], (i) => THREE.MathUtils.clamp(share(at.getZ(i)), 0, 1));
+    }
   };
   /** A flat bar between two points across the car, `w` wide and `d` deep along Z. */
   const strip = (x0: number, h0: number, x1: number, h1: number, z: number, w: number, d: number, m: THREE.Material) =>
@@ -767,6 +780,72 @@ export function engineParts(
     [-0.087, 0.7775, vacuum + 0.034], [-0.091, 0.789, vacuum + 0.045], [-0.12, 0.802, REAR + 0.04], [-0.26, 0.83, -0.985],
     [-0.335, 0.815, wall - 0.198], [-0.359, 0.802, wall - 0.17], [-0.36, 0.8, wall - 0.15],
   ], 0.012, mat.dark));
+
+  // The throttle's linkage. The pedal's cable comes through the firewall to a bracket on the back of the
+  // left head and pulls a lever on it backward, in view behind the air cleaner. A rod passes that on to
+  // the lever on the carburettor's shaft, under the cleaner's pan (above the plug wires on the way), and
+  // a spring pulls it all back. Both levers hold the rod equally far out, so it slides without turning.
+  const lever = { x: -0.1805, h: 0.832, z: REAR + 0.005, top: 0.048, rod: 0.03, foot: -0.025 };
+  const valveLever = { x: -0.094, h: 0.796, z: cleanerZ };
+  const bracket = { x: -0.172, back: REAR + 0.068, cable: 0.88, spring: 0.807 };
+  /** How far up and back from its shaft a hole `out` along a lever sits, with the pedal up. */
+  const armTo = (out: number): [number, number] => [out * Math.cos(LEVERS.shut), out * Math.sin(LEVERS.shut)];
+  /** The rod, cable and spring hang on the levers' outer side, this far from their middle. */
+  const outside = 0.006;
+  onEngine(() => {
+    // One thick plate bent at a right angle: a foot bolted flat to the head, and the side that carries
+    // the lever, joined all the way up the foot and tapering below toward the cable. Above the foot its
+    // front edge clears the rod with the pedal all the way down.
+    const bend = REAR - 0.012;
+    put(box(0.034, 0.155, 0.008), mat.steel, bracket.x - 0.014, 0.7125, bend - 0.004);
+    const side = outline([[bend - 0.008, 0.635], [bend + 0.012, 0.635], [bracket.back + 0.0015, 0.785], [bracket.back + 0.0015, 0.89], [bend + 0.006, 0.89], [bend + 0.006, 0.802], [bend, 0.79], [bend - 0.008, 0.79]]);
+    put(slab(side, 0.006).rotateY(-Math.PI / 2), mat.steel, bracket.x, 0, 0);
+    for (const h of [0.655, 0.7]) drum(0.009, 0.008, 6, mat.alloy, bracket.x - 0.018, h, bend + 0.003);
+    for (const h of [bracket.cable, bracket.spring]) put(box(0.026, 0.018, 0.003), mat.steel, bracket.x - 0.011, h, bracket.back);
+    rod([lever.x - outside, bracket.cable, bracket.back - 0.008], [lever.x - outside, bracket.cable, bracket.back + 0.014], 0.0062, 8, mat.steel);
+    rod([bracket.x, lever.h, lever.z], [lever.x - 0.004, lever.h, lever.z], 0.0055, 8, mat.alloy);
+    rod([-0.055, valveLever.h, valveLever.z], [valveLever.x - 0.004, valveLever.h, valveLever.z], 0.004, 8, mat.steel);
+  });
+  // The levers are plated yellow, so they stand out from the steel round them.
+  for (const [at, foot, tip, holes] of [[lever, lever.foot, lever.top, [lever.foot, lever.rod, lever.top]], [valveLever, -0.004, lever.rod, [lever.rod]]] as const) {
+    pulled(at, () => {
+      const plate = box(0.003, tip - foot + 0.013, 0.013).translate(0, (tip + foot) / 2, 0).rotateX(LEVERS.shut);
+      put(plate, mat.brass, at.x, at.h, at.z);
+      for (const out of holes) {
+        const [up, back] = armTo(out);
+        rod([at.x + 0.003, at.h + up, at.z + back], [at.x - outside - 0.0035, at.h + up, at.z + back], 0.0028, 6, mat.steel);
+      }
+    });
+  }
+  const rodArm = armTo(lever.rod);
+  pulled(lever, () => rod(
+    [lever.x - outside, lever.h + rodArm[0], lever.z + rodArm[1]],
+    [valveLever.x - outside, valveLever.h + rodArm[0], valveLever.z + rodArm[1]], 0.0028, 6, mat.alloy,
+  ), rodArm);
+  // The cable's bare wire, from the lever into the sheath held by the bracket.
+  const cableArm = armTo(lever.top);
+  const cableFrom = lever.z + cableArm[1];
+  pulled(lever, () => rod([lever.x - outside, lever.h + cableArm[0], cableFrom], [lever.x - outside, bracket.cable, bracket.back], 0.0016, 5, mat.steel),
+    cableArm, (z) => (bracket.back - z) / (bracket.back - cableFrom));
+  const through = { x: -0.205, h: 0.882 };
+  bending(from(0), () => tube([
+    [lever.x - outside, bracket.cable, bracket.back + 0.008], [lever.x - outside, bracket.cable + 0.004, bracket.back + 0.04], [-0.195, 0.9, -0.95],
+    [through.x, through.h + 0.006, wall - 0.05], [through.x, through.h, wall - 0.004],
+  ], 0.0042, mat.dark, 0.025));
+  drum(0.012, 0.01, 10, mat.dark, through.x, through.h, wall - 0.004);
+  // The spring, wound close with the pedal up, a straight end hooked in at either side.
+  const springArm = armTo(lever.foot);
+  const [hooked, held] = [v(lever.x - outside, lever.h + springArm[0], lever.z + springArm[1]), v(lever.x - outside, bracket.spring, bracket.back)];
+  const coils = 9;
+  const winding = [hooked];
+  for (let i = 0; i <= coils * 8; i++) {
+    const a = (i / 8) * 2 * Math.PI;
+    winding.push(hooked.clone().lerp(held, 0.12 + (0.76 * i) / (coils * 8)).add(new THREE.Vector3(Math.cos(a), Math.sin(a), 0).multiplyScalar(0.005)));
+  }
+  winding.push(held);
+  pulled(lever, () => {
+    parts.push([new THREE.TubeGeometry(new THREE.CatmullRomCurve3(winding, false, 'centripetal'), coils * 9, 0.0011, 4), mat.alloy]);
+  }, springArm, (z) => (held.z - z) / (held.z - hooked.z));
 
   // Washer fluid reservoir lying on the right apron in front of the spring tower: a low, wide tank
   // with rounded edges, long along the car, a round cap with its neck near the front end, and two
