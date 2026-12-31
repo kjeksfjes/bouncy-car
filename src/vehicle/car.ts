@@ -11,7 +11,7 @@ import type { FluidKind, FluidStain } from '../world/fluids';
 import type { TerrainField } from '../world/terrainField';
 import type { CarConfig } from './carConfig';
 import { OWN_PLATE } from './licensePlate';
-import { buildCarModel, GLASS_OPACITY, GLASS_TINT, type CarModel, type CarPiece, type WheelVisual } from './carModel';
+import { BULGING, buildCarModel, GLASS_OPACITY, GLASS_TINT, type CarModel, type CarPiece, type WheelVisual } from './carModel';
 import { hullBoxes, rearViewHang } from './blueprint';
 import { Crush, type CrushEnd } from './crush';
 import { CarLights, lightWireWarmUp } from './lights';
@@ -19,6 +19,7 @@ import { BodyOutline } from './outline';
 import { applyDent, inwardDirection } from './damage';
 import { grindPaint, wearPaint } from './paintWear';
 import { Drivetrain } from './drivetrain';
+import { withFilm } from './paneShine';
 import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { bodyTop, sample } from './blueprint';
@@ -130,10 +131,11 @@ interface Wheel extends TyreState {
 }
 
 /** Things a car reports as they happen (e.g. for sound). Positions are world space. */
-/** A cracked pane's material, over its crack pattern. */
-function crackedGlass(map: THREE.Texture): THREE.MeshStandardMaterial {
+/** The material of a cracked `pane` (its piece's name), over its crack pattern. */
+function crackedGlass(map: THREE.Texture, pane?: string): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.1, metalness: 0.3, flatShading: true });
   withSnow(material);
+  if (pane && BULGING.has(pane)) withFilm(material, pane === 'windshield');
   return material;
 }
 
@@ -143,7 +145,8 @@ function crackedGlass(map: THREE.Texture): THREE.MeshStandardMaterial {
  */
 export function crashWarmUpObjects(): THREE.Object3D[] {
   const plane = new THREE.PlaneGeometry(0.01, 0.01);
-  return [new THREE.Mesh(plane, crackedGlass(new THREE.Texture())), lightWireWarmUp()];
+  const panes = [undefined, 'windshield', 'rear-glass'].map((pane) => new THREE.Mesh(plane, crackedGlass(new THREE.Texture(), pane)));
+  return [...panes, lightWireWarmUp()];
 }
 
 export interface CarEvents {
@@ -1512,7 +1515,7 @@ export class Car {
       THREE.MathUtils.clamp((p.dot(pane.u) - pane.min.x) / pane.size.x, 0.05, 0.95),
       THREE.MathUtils.clamp((p.dot(pane.v) - pane.min.y) / pane.size.y, 0.05, 0.95),
     );
-    pane.cracked = crackedGlass(crackTexture(uv, GLASS_TINT, GLASS_OPACITY));
+    pane.cracked = crackedGlass(crackTexture(uv, GLASS_TINT, GLASS_OPACITY), piece.name);
     piece.mesh.material = pane.cracked;
     this.events?.glass(this, piece.mesh.getWorldPosition(new THREE.Vector3()), false);
   }

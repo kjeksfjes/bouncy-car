@@ -9,6 +9,7 @@ import { BottleFluid } from './bottleFluid';
 import { EngineMotion } from './engineMotion';
 import { HoodHinges } from './hoodHinges';
 import { hoodCarried } from './hoodLinkage';
+import { bulge, withFilm } from './paneShine';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -382,6 +383,9 @@ interface CarMaterials {
   /** The edges rolled over into the gaps round the panels that open: the paint, darker the further in (see withGapShade). */
   gap: THREE.Material;
   glass: THREE.Material;
+  /** The windshield's and the rear window's own glass (see paneShine). */
+  windshield: THREE.Material;
+  rearGlass: THREE.Material;
   chrome: THREE.Material;
   steel: THREE.Material;
   dark: THREE.Material;
@@ -430,6 +434,8 @@ const RIGID = new Set(['engine', 'engine-moving']);
 
 /** Glass panes (from the blueprint's part names). */
 const GLASS = /glass|windshield/;
+/** Panes lit as one curved sheet, with a film of dirt (see paneShine). */
+export const BULGING: ReadonlySet<string> = new Set(['windshield', 'rear-glass']);
 
 /**
  * Projects a pane onto its own plane and stores the result as UVs, so a crack
@@ -577,6 +583,8 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
     m = {
       trim: std('#2a2b2f', { roughness: 0.75 }),
       glass: std(GLASS_TINT, { roughness: 0.05, metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
+      windshield: std(GLASS_TINT, { metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
+      rearGlass: std(GLASS_TINT, { metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
       chrome: std('#d9dde2', { roughness: 0.2, metalness: 0.9 }),
       steel: std('#4b5056', { roughness: 0.5, metalness: 0.6 }),
       dark: std('#1c1d20', { roughness: 0.7 }),
@@ -612,7 +620,9 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       brass: std('#b08a45', { roughness: 0.45, metalness: 0.4 }),
     };
     // Snow settles on the outside's other surfaces too (the paint has it built in).
-    for (const outside of [m.glass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
+    for (const outside of [m.glass, m.windshield, m.rearGlass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
+    withFilm(m.windshield as THREE.MeshStandardMaterial, true);
+    withFilm(m.rearGlass as THREE.MeshStandardMaterial, false);
     // The grille's dark bars show the dust's light film more strongly (see DUST_VEIL).
     m.steel.userData.dustVeil = 0.65;
     // Dust on the surround, as on the grille's bars: a light film shows faintly on dark.
@@ -883,6 +893,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     const center = at ?? geometry.boundingBox!.getCenter(new THREE.Vector3());
     if (!at) geometry.translate(-center.x, -center.y, -center.z);
     geometry.computeVertexNormals();
+    if (BULGING.has(name)) bulge(geometry);
     geometry.computeBoundingBox();
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.copy(center);
@@ -921,7 +932,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
       g.setAttribute('color', panelShade(bp, positions, m));
       addGapAttributes(g, positions, m === 'gap');
       geos.push(g);
-      materials.push(mat[m]);
+      materials.push(m === 'glass' && part === 'windshield' ? mat.windshield : m === 'glass' && part === 'rear-glass' ? mat.rearGlass : mat[m]);
     }
     const merged = mergeGeometries(geos, true);
     if (!merged) throw new Error(`Body part "${part}" failed to merge`);
