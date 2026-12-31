@@ -10,6 +10,7 @@ import { EngineMotion } from './engineMotion';
 import { HoodHinges } from './hoodHinges';
 import { hoodCarried } from './hoodLinkage';
 import { bulge, withFilm } from './paneShine';
+import { wiperParts, WIPERS } from './wipers';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -482,6 +483,7 @@ function planarProjection(geometry: THREE.BufferGeometry): GlassPane {
 /** Small trim that gets knocked clean off: fewer hit points, light debris. */
 const TRIM = new Set([
   'grille', 'plate-front', 'mirror-left', 'mirror-right', 'exhaust-tip-left', 'exhaust-tip-right', 'plate-rear', 'trunk-lock',
+  'wiper-left', 'wiper-right',
 ]);
 const DETACHABLE = new Set(['hood', 'trunk', 'door-left', 'door-right', 'bumper-front', 'bumper-rear', ...TRIM]);
 const PANEL_MASS = 20;
@@ -1519,6 +1521,12 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     [put(new THREE.CylinderGeometry(0.32, 0.32, 0.2, 14), 0.35, 0.5, 2.0), mat.tire],
     [put(new THREE.CylinderGeometry(0.19, 0.19, 0.21, 10), 0.35, 0.5, 2.0), mat.chrome],
   ]);
+
+  const windshield = panelsFor(bp).get('windshield')!.get('glass')!;
+  for (const [i, name] of ['wiper-left', 'wiper-right'].entries()) {
+    const { metal, rubber } = wiperParts(windshield, WIPERS[i]);
+    assemble(name, [[metal, mat.chrome], [rubber, mat.dark]]);
+  }
 
   // Twin exhaust (see the blueprint): a pipe with its muffler per side, and a chrome tip that
   // can be knocked off, baring the pipe's dark open end. The pipe is subdivided along its

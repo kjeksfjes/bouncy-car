@@ -1,10 +1,11 @@
 import * as THREE from 'three';
+import { SWEPT_GLSL } from './wipers';
 
 /**
  * How the windshield and rear glass catch the light. Their panes are built nearly flat, of two halves;
  * they're lit as one sheet bulging a little, so the sun shows as one patch sliding over it. The glass
  * has a film of dirt that hardly shows but round that patch, where it spreads the sun's light: blotches,
- * dried drops and, on the windshield, the arcs the wipers keep cleaner. Feel values.
+ * dried drops and, on the windshield, what the wipers keep cleaner (see wipers). Feel values.
  */
 const LOOK = {
   /** How far the pane's edges are lit as turned from its middle (rad): at its sides, and at its top and bottom. */
@@ -74,15 +75,7 @@ export function withFilm(material: THREE.MeshStandardMaterial, wiped: boolean): 
  * the glass. Fine marks fade out where they'd be smaller than a pixel.
  */
 const FILM_DECL = /* glsl */ `
-// Where a wiper sweeps, from its pivot: 1 within its arc, and how near the arc's outer edge.
-vec2 paneWiped( vec2 p, vec2 pivot ) {
-  vec2 d = p - pivot;
-  float r = length( d );
-  float a = atan( d.y, d.x );
-  float turn = smoothstep( 0.06, 0.1, a ) * ( 1.0 - smoothstep( 1.95, 2.0, a ) );
-  float within = smoothstep( 0.13, 0.15, r ) * ( 1.0 - smoothstep( 0.535, 0.545, r ) );
-  return vec2( within, exp( - pow( ( r - 0.545 ) / 0.008, 2.0 ) ) ) * turn;
-}
+${SWEPT_GLSL}
 float paneFilm( vec3 rest, bool wiped ) {
   vec2 p = vec2( rest.x, sign( rest.y ) * length( rest.yz ) );
   float pixel = max( length( dFdx( p ) ), length( dFdy( p ) ) );
@@ -91,16 +84,14 @@ float paneFilm( vec3 rest, bool wiped ) {
   float runs = wearNoise( vec3( p.x * 28.0 + 0.6 * wearNoise( vec3( p * 4.0, 3.3 ) ), p.y * 1.6, 9.2 ) );
   float film = 0.42 * blotch + 0.12 * runs * ( 1.0 - smoothstep( 0.008, 0.02, pixel ) );
   if ( wiped ) {
-    vec2 a = vec2( -0.6, -0.36 );
-    vec2 b = vec2( 0.02, -0.36 );
-    vec2 left = paneWiped( p, a );
-    vec2 right = paneWiped( p, b );
+    vec3 left = wiperSwept( p, 0 );
+    vec3 right = wiperSwept( p, 1 );
     // Fine streaks along the sweep, where the blade misses.
-    float r = left.x > right.x ? length( p - a ) : length( p - b );
-    float streak = wearNoise( vec3( r * 90.0, 0.7 * p ) ) * ( 1.0 - smoothstep( 0.003, 0.008, pixel ) );
+    float along = left.x > right.x ? left.y : right.y + 3.0;
+    float streak = wearNoise( vec3( along * 90.0, 0.7 * p ) ) * ( 1.0 - smoothstep( 0.003, 0.008, pixel ) );
     float swept = max( left.x, right.x );
     film = mix( film + 0.12, 0.1 + 0.12 * blotch + 0.045 * streak, swept );
-    film += 0.22 * max( left.y * ( 1.0 - right.x ), right.y * ( 1.0 - left.x ) );
+    film += 0.22 * max( left.z * ( 1.0 - right.x ), right.z * ( 1.0 - left.x ) );
   }
   // Dried drops: an uneven ring here and there, one to a cell.
   vec2 cell = p * 26.0;
