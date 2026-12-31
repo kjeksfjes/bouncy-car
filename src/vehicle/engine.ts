@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BOTTLES, fillBottle, type Bottle } from './bottleFluid';
 import { HOOD_LATCH, sideHalfWidth } from './blueprint';
 import type { CarConfig } from './carConfig';
-import { HINGE_PLATE } from './hoodHinges';
+import { HINGE_PLATE, standing } from './hoodHinges';
 import { LEVERS, pullAlong, rockAbout, runningBelt, turnAbout } from './engineMotion';
 
 /**
@@ -1021,13 +1021,20 @@ export function engineParts(
       const a = (i * 2 * Math.PI) / 3 + 0.5;
       put(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 6), mat.steel, tx + Math.cos(a) * 0.07, T.top + 0.005, T.z + Math.sin(a) * 0.07);
     }
-    // The hood hinge's plate (see hoodHinges): from its foot on the deck, under the fender bolts, up
-    // beside the fender and back to the corner; and the post its spring hooks on.
-    const hinge = outline([[-1, A.top], [wall - 0.005, A.top], [wall - 0.005, 0.965], [-0.85, 0.965], [-0.94, 0.905], [-1, 0.83]]);
-    put(slab(hinge, HINGE_PLATE.thickness).rotateY(-Math.PI / 2), mat.steel, side * HINGE_PLATE.x, 0, 0);
-    put(box(0.038, 0.004, 0.2), mat.steel, side * (HINGE_PLATE.x + 0.016), A.top + 0.002, -0.9);
-    const [postH, postZ] = HINGE_PLATE.post;
-    rod([side * HINGE_PLATE.x, postH, postZ], [side * (HINGE_PLATE.x - 0.06), postH, postZ], 0.0055, 8, mat.steel);
+    // The hood hinge's plate (see hoodHinges), on an upstand along the deck's outer edge: at either end
+    // it's bent out to it and along it, and bolted there.
+    const upstand = deckOuter(-1) - 0.008;
+    put(box(0.006, 0.15, 0.2), mat.bay, side * upstand, A.top + 0.065, -1.005);
+    const P = HINGE_PLATE;
+    put(indexed(standing(P.outline, P.sheet, 0)), mat.steel, side * P.x, 0, 0);
+    const tab = upstand - 0.003 - P.sheet / 2;
+    for (const [z, h, height, away] of [[-1.066, 0.8325, 0.059, -1], [-0.944, 0.855, 0.1, 1]]) {
+      put(box(tab - P.x, height, P.sheet), mat.steel, (side * (tab + P.x)) / 2, h, z);
+      put(box(P.sheet, height, 0.026), mat.steel, side * tab, h, z + away * 0.012);
+      for (const up of height > 0.08 ? [-0.03, 0.03] : [0]) {
+        put(new THREE.CylinderGeometry(0.008, 0.008, 0.007, 6).rotateZ(Math.PI / 2), mat.steel, side * (tab - 0.004), h + up, z + away * 0.014);
+      }
+    }
     for (let z = A.from + 0.08; z < apronTo - 0.05; z += 0.14) {
       put(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 6), mat.steel, side * (deckOuter(z) - 0.024), A.top + 0.004, z);
     }

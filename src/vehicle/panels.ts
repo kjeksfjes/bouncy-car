@@ -21,6 +21,7 @@ interface HingedPanel {
   anchor: THREE.Vector3;
   axis: THREE.Vector3;
   arm: THREE.Vector3;
+  carried: HingeSpec['carried'];
   /** How far it has swung open (rad) at the last two physics steps, and as drawn (see sync). */
   prevAngle: number;
   currAngle: number;
@@ -119,7 +120,7 @@ export class HingedPanels {
     swing.applyQuaternion(_q.set(r.x, r.y, r.z, r.w)).normalize().multiplyScalar(hinge.max > 0 ? 1 : -1);
     body.applyImpulse(swing.multiplyScalar(hinge.mass * 2), true);
 
-    this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), prevAngle: 0, currAngle: 0, drawnAngle: 0, hand: null });
+    this.panels.push({ piece, body, joint, anchor: hinge.anchor.clone(), axis: hinge.axis.clone(), arm: anchorOnPanel.clone().negate(), carried: hinge.carried, prevAngle: 0, currAngle: 0, drawnAngle: 0, hand: null });
     this.bodies.add(body.handle);
   }
 
@@ -231,7 +232,13 @@ export class HingedPanels {
       p.drawnAngle += (THREE.MathUtils.lerp(p.prevAngle, p.currAngle, alpha) - p.drawnAngle) * ease;
       const { position, quaternion } = p.piece.mesh;
       quaternion.setFromAxisAngle(p.axis, p.drawnAngle);
-      position.copy(p.arm).applyQuaternion(quaternion).add(p.anchor).applyQuaternion(root.quaternion).add(root.position);
+      position.copy(p.arm).applyQuaternion(quaternion).add(p.anchor);
+      if (p.carried) {
+        const [z, y] = p.carried(p.drawnAngle);
+        position.z += z;
+        position.y += y;
+      }
+      position.applyQuaternion(root.quaternion).add(root.position);
       quaternion.premultiply(root.quaternion);
     }
   }

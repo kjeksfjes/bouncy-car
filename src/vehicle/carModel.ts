@@ -8,6 +8,7 @@ import { engineParts } from './engine';
 import { BottleFluid } from './bottleFluid';
 import { EngineMotion } from './engineMotion';
 import { HoodHinges } from './hoodHinges';
+import { hoodCarried } from './hoodLinkage';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -311,6 +312,8 @@ export interface HingeSpec {
   mass: number;
   /** Hinge friction (motor damping factor). */
   damping: number;
+  /** The hood: how far [back, up] its hinges carry the hinge's line itself, swung open by `angle` (rad). Drawn only: the physics just swing it. */
+  carried?: (angle: number) => readonly [z: number, y: number];
   /** Bumpers: the hinge flips to the far end when the anchor end is the one that's hit. */
   mirrorable?: boolean;
 }
@@ -654,7 +657,10 @@ function hingesFor(cfg: CarConfig): Record<string, HingeSpec> {
   return {
     'door-right': { ...door, anchor: v(doorX, doorH, doorZ), min: ajar, max: 1.2 },
     'door-left': { ...door, anchor: v(-doorX, doorH, doorZ), min: -1.2, max: -ajar },
-    hood: { ...lid, anchor: v(0, sample(bp.deck, bp.hood[1]), bp.hood[1]), min: ajar, max: 1.25, mass: 25 },
+    hood: {
+      ...lid, anchor: v(0, sample(bp.deck, bp.hood[1]), bp.hood[1]), min: ajar, max: 1.25, mass: 25,
+      carried: (angle) => hoodCarried(angle, [bp.hood[1], sample(bp.deck, bp.hood[1])]),
+    },
     trunk: { ...lid, anchor: v(0, sample(bp.deck, bp.trunk[0]), bp.trunk[0]), min: -1.25, max: -ajar, mass: 20 },
     'bumper-front': { ...bumper, anchor: bumperAnchor(bp.bumpers.front, bp.front - bp.bumpers.front.gap) },
     'bumper-rear': { ...bumper, anchor: bumperAnchor(bp.bumpers.rear, bp.rear + bp.bumpers.rear.gap) },
@@ -1485,7 +1491,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   const rocking = pieces.filter((p) => p.rigid).map((p) => p.mesh);
   const engineMotion = new EngineMotion(turningMat, blurMat, rocking, bay.crank);
 
-  const hoodHinges = new HoodHinges(bp, hingesFor(cfg).hood.anchor, pieces.find((p) => p.name === 'engine-front')!, mat, root);
+  const hoodHinges = new HoodHinges(bp, pieces.find((p) => p.name === 'engine-front')!, mat, root);
 
   // Underbody (frame, floor ribs, drivetrain, fuel tank) and the suspension parts that follow
   // the wheels, from the underside drawing.
