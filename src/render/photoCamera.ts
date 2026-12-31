@@ -50,6 +50,12 @@ const PHOTO = {
   dollyFarthest: 60,
   /** How close the last point scrolled at must still lie to the mouse to be kept (−1..1 screen units: ≈5 px). */
   dollyStillUnder: 0.01,
+  /**
+   * Looking or following (see PhotoLock), scrolling beside the car goes for the whole car until the
+   * mouse moves or rests from scrolling this long (s): on the way in the car grows under the mouse,
+   * and a part of it would otherwise take over halfway.
+   */
+  dollyAnew: 0.5,
   /** Lens zoom: how fast the field of view changes per Shift scroll unit. */
   zoomPerScroll: 0.0015,
   /** Field-of-view limits (degrees, vertical). */
@@ -116,13 +122,15 @@ const still = (): Move => ({ yaw: 0, pitch: 0, across: 0, over: 0, right: 0, up:
  *   to the middle as it moves.
  * - `follow`: moves with the car, keeping its distance and direction to it (and so the frame).
  * - `fixed`: sits on the car as if bolted to it, turning, tipping and rolling with it.
- * To look or follow, a drag orbits the car and scrolling moves toward it; free or fixed, they go by
- * the point under the mouse. Whatever the mouse and keys change is kept to from then on.
+ * A drag orbits the point under the mouse, and scrolling moves toward it. To look or follow, that's a
+ * point on the car: the part under the mouse, which the camera keeps to from then on, or with the
+ * mouse beside the car its middle, the whole car again (as does choosing the mode anew). Whatever the
+ * mouse and keys change is kept to from then on.
  */
 export type PhotoLock = 'free' | 'look' | 'follow' | 'fixed';
 
-/** What's being photographed: the car's place and turn. */
-type Subject = Pick<THREE.Object3D, 'position' | 'quaternion'>;
+/** The car being photographed, with all its parts in it. */
+type Subject = THREE.Object3D;
 
 /**
  * Photo mode's free camera, paused or playing: it takes over from wherever the camera is, orbits
@@ -168,7 +176,13 @@ export class PhotoCamera {
   private readonly step = still();
   /** What the camera keeps to (see PhotoLock). */
   lock: PhotoLock = 'free';
-  /** Locked: where the car lies in the view (as a look's yaw and pitch, rad), and the camera's offset from it (m; fixed to it, in its own frame). */
+  /** Looking or following: the point on the car it keeps to (car-local; its middle for the whole car), and where that is now. */
+  private readonly part = new THREE.Vector3();
+  private readonly partAt = new THREE.Vector3();
+  /** Scrolling beside the car: where the mouse was, and how long since (s; see PHOTO.dollyAnew). */
+  private readonly besideAt = new THREE.Vector2(Infinity, Infinity);
+  private sinceScroll = Infinity;
+  /** Locked: where that point lies in the view (as a look's yaw and pitch, rad), and the camera's offset from it (m; fixed to the car, from its middle and in its own frame). */
   private aimYaw = 0;
   private aimPitch = 0;
   private readonly offset = new THREE.Vector3();
@@ -179,12 +193,12 @@ export class PhotoCamera {
   private readonly frame = new THREE.Quaternion();
 
   /**
-   * @param surfaceAt the first surface under a screen point, or null for open sky (see Stage.surfaceAt)
+   * @param surfaceAt what's under a screen point, and where (written into `out`), or null for open sky (see Stage.surfaceAt)
    */
   constructor(
     private readonly camera: THREE.PerspectiveCamera,
     private readonly pointer: PointerOrbit,
-    private readonly surfaceAt: (ndc: THREE.Vector2, out: THREE.Vector3) => THREE.Vector3 | null,
+    private readonly surfaceAt: (ndc: THREE.Vector2, out: THREE.Vector3) => THREE.Object3D | null,
     /** The ground's height at (x, z) to keep the camera above, or null to let it go under. */
     private readonly groundAt: ((x: number, z: number) => number) | null,
   ) {}
@@ -203,9 +217,11 @@ export class PhotoCamera {
     this.roll = 0;
   }
 
-  /** Keeps the camera to the car from here on as `lock` says, starting from the shot as it is. */
+  /** Keeps the camera to the whole car from here on as `lock` says, starting from the shot as it is. */
   setLock(lock: PhotoLock, subject: Subject): void {
     this.lock = lock;
+    this.part.set(0, 0, 0);
+    this.besideAt.set(Infinity, Infinity);
     if (lock === 'fixed') this.frame.copy(subject.quaternion);
     else this.frame.identity();
     // The same view, told in the new frame.
@@ -232,7 +248,6 @@ export class PhotoCamera {
    *   distance from it, and a grab of open sky takes its distance
    */
   update(dt: number, turn: number, tilt: number, shift: boolean, car: Subject): void {
-    const subject = car.position;
     const P = PHOTO;
     const cam = this.camera;
     const input = this.pointer.take(dt);
@@ -244,34 +259,41 @@ export class PhotoCamera {
       this.roll *= Math.exp(-dt / P.levelTime);
       if (Math.abs(this.roll) < 1e-4) this.roll = 0;
     }
+    // What it keeps to: the car, or a part of it carried along as the car turns.
+    const subject = this.partAt.copy(this.part).applyQuaternion(car.quaternion).add(car.position);
     // Lifted clear of the ground first, so the turn to the car makes up for it.
     if (this.lock === 'follow') {
       cam.position.copy(subject).add(this.offset);
       this.keepAboveGround();
     }
-    if (this.lock === 'look' && dt > 0 && subject.distanceTo(this.lastSubject) / dt > P.centreFrom) {
+    if (this.lock === 'look' && dt > 0 && car.position.distanceTo(this.lastSubject) / dt > P.centreFrom) {
       const share = 1 - Math.exp(-dt / P.centreTime);
       this.aimYaw -= this.aimYaw * share;
       this.aimPitch -= this.aimPitch * share;
     }
-    this.lastSubject.copy(subject);
+    this.lastSubject.copy(car.position);
     this.lastTurn.copy(car.quaternion);
     if (locked) this.aim(subject);
     // New grabs, of the scene as it stood when the mouse went down: how deep a pan grabbed, and the
     // point an orbit turns round (open sky: as far off as the car, along the mouse's ray).
     if (input.grab || input.dragGrab) cam.getWorldDirection(_forward);
-    const subjectDistance = cam.position.distanceTo(subject);
+    const subjectDistance = cam.position.distanceTo(car.position);
+    // The car has moved since it was last drawn: what the mouse points at goes by where it is now.
+    if (input.grab || input.dragGrab || input.scrollAt) car.updateMatrixWorld(true);
     // Under the ground, where turning is held off, every drag pans (see noTurning).
     const panGrab = input.grab ?? (this.noTurning ? input.dragGrab : null);
     if (panGrab) {
       const hit = this.surfaceAt(panGrab.ndc, _hit);
-      const depth = hit ? hit.sub(cam.position).dot(_forward) : subjectDistance;
+      const depth = hit ? _hit.sub(cam.position).dot(_forward) : subjectDistance;
       this.grabDepth = THREE.MathUtils.clamp(depth, P.grabNearest, Math.max(P.grabFarthest, subjectDistance));
       this.grabHeight = panGrab.height;
     }
-    // Locked, every orbit turns round the car, wherever it has got to.
-    if (locked) this.orbitAt.copy(subject);
-    else if (input.dragGrab) {
+    // Locked, every orbit turns round the car or the part it grabbed, wherever that has got to.
+    if (locked) {
+      const looks = input.lookX !== 0 || input.lookY !== 0;
+      if (input.dragGrab && !looks && !this.noTurning && !this.pick(input.dragGrab.ndc, car)) this.pointer.unmark();
+      this.orbitAt.copy(subject);
+    } else if (input.dragGrab) {
       if (!this.surfaceAt(input.dragGrab.ndc, this.orbitAt)) {
         _ray.setFromCamera(input.dragGrab.ndc, cam);
         _ray.ray.at(subjectDistance, this.orbitAt);
@@ -305,12 +327,22 @@ export class PhotoCamera {
 
     // Towards or away from the point under the mouse, taking a share of the way there that's left
     // once what's pending is made; and the lens zoom (Shift+scroll up narrows the view).
+    this.sinceScroll += dt;
     if (input.scrollAt) {
-      _hit.copy(this.dollyAt).project(cam);
-      const under = _hit.z < 1 && Math.hypot(_hit.x - input.scrollAt.x, _hit.y - input.scrollAt.y) < P.dollyStillUnder;
-      // Locked, scrolling moves toward the car.
+      // Locked to a part of the car, that's where it has got to; to the whole car, there's no point to keep.
       if (locked) this.dollyAt.copy(subject);
-      else if (!under) {
+      const point = !locked || this.part.lengthSq() > 0;
+      _hit.copy(this.dollyAt).project(cam);
+      const under = point && _hit.z < 1 && Math.hypot(_hit.x - input.scrollAt.x, _hit.y - input.scrollAt.y) < P.dollyStillUnder;
+      // Locked, scrolling moves toward the part under the mouse, or beside the car toward its middle.
+      if (locked) {
+        const beside = this.sinceScroll < P.dollyAnew && input.scrollAt.distanceTo(this.besideAt) < P.dollyStillUnder;
+        if (!beside && !under) {
+          if (this.pick(input.scrollAt, car)) this.besideAt.set(Infinity, Infinity);
+          else this.besideAt.copy(input.scrollAt);
+        }
+        this.dollyAt.copy(subject);
+      } else if (!under) {
         if (!this.surfaceAt(input.scrollAt, this.dollyAt)) {
           _ray.setFromCamera(input.scrollAt, cam);
           _ray.ray.at(subjectDistance, this.dollyAt);
@@ -320,6 +352,7 @@ export class PhotoCamera {
       const way = THREE.MathUtils.clamp(_offset.length() - m.forward, P.dollyNearest, P.dollyFarthest);
       m.forward += way * (1 - Math.exp(input.scroll * P.dollyPerScroll));
       this.dollyDir.copy(_offset).normalize();
+      this.sinceScroll = 0;
     }
     m.zoom += input.shiftScroll * P.zoomPerScroll;
 
@@ -346,7 +379,21 @@ export class PhotoCamera {
     if ((locked || fixed) && Object.values(d).some((v) => v !== 0)) this.keep(subject);
   }
 
-  /** Locked: takes the shot as it now is as the one to keep (where the car lies in it, and the offset). */
+  /**
+   * Looking or following: keeps to the part of the car under `ndc` from here on, or to the whole car
+   * where that's beside it (false), without changing the shot.
+   */
+  private pick(ndc: THREE.Vector2, car: Subject): boolean {
+    let on = this.surfaceAt(ndc, _hit);
+    while (on && on !== car) on = on.parent;
+    if (on) this.part.copy(_hit).sub(car.position).applyQuaternion(_turned.copy(car.quaternion).invert());
+    else this.part.set(0, 0, 0);
+    this.partAt.copy(this.part).applyQuaternion(car.quaternion).add(car.position);
+    this.keep(this.partAt);
+    return on !== null;
+  }
+
+  /** Locked: takes the shot as it now is as the one to keep (where `subject` lies in it, and the offset). */
   private keep(subject: THREE.Vector3): void {
     this.place();
     this.offset.subVectors(this.camera.position, subject).applyQuaternion(_turned.copy(this.frame).invert());

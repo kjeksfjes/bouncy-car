@@ -122,6 +122,11 @@ export class PointerOrbit {
     );
   }
 
+  /** The current drag orbits something else than the point it went down on: no mark there. */
+  unmark(): void {
+    this.showMarker(false);
+  }
+
   /** A small ring where the current drag went down. */
   private showMarker(on: boolean): void {
     if (on && !this.marker) {

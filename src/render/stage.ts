@@ -626,17 +626,18 @@ export class Stage {
   }
 
   /**
-   * The first visible surface under `ndc` (−1..1 screen coordinates), or null where there is only
-   * sky: written into `out`. One raycast through the whole scene: fine for a click, too slow for
+   * What's visible first under `ndc` (−1..1 screen coordinates), where being written into `out`, or
+   * null where there is only sky. One raycast through the whole scene: fine for a click, too slow for
    * every frame.
    */
-  surfaceAt(ndc: THREE.Vector2, out: THREE.Vector3): THREE.Vector3 | null {
+  surfaceAt(ndc: THREE.Vector2, out: THREE.Vector3): THREE.Object3D | null {
     this.raycaster.setFromCamera(ndc, this.camera);
     this.raycaster.far = this.camera.far;
     for (const hit of this.raycaster.intersectObject(this.scene, true)) {
       const o = hit.object;
       if (o === this.sky || !(o as THREE.Mesh).isMesh || !shown(o)) continue;
-      return out.copy(hit.point);
+      out.copy(hit.point);
+      return o;
     }
     return null;
   }

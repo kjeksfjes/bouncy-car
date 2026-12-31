@@ -831,7 +831,8 @@ export class Game {
     }
     // Photo mode: 1 to 4 set what the camera keeps to (see PhotoLock).
     const lock = this.input.consume('Digit1') ? 'free' : this.input.consume('Digit2') ? 'look' : this.input.consume('Digit3') ? 'follow' : this.photoMode && this.input.consume('Digit4') ? 'fixed' : null;
-    if (lock && this.photoMode && lock !== this.photo.lock) {
+    // (The same one again goes back to the whole car.)
+    if (lock && this.photoMode) {
       this.photo.setLock(lock, this.car.model.root);
       this.hud.setPhotoLock(lock);
       this.hud.toast(lock === 'free' ? 'FREE CAMERA' : lock === 'look' ? 'LOOKING AT THE CAR' : lock === 'follow' ? 'FOLLOWING THE CAR' : 'FIXED TO THE CAR');

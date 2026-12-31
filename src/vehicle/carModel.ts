@@ -1628,6 +1628,8 @@ function cabinLid(bp: CarBlueprint): THREE.Mesh {
   if (!geometry) throw new Error('Cabin lid failed to merge');
   const lid = new THREE.Mesh(geometry, LID_MATERIAL);
   lid.renderOrder = CABIN_LID_ORDER;
+  // Nor does the mouse find it (see Stage.surfaceAt).
+  lid.raycast = () => {};
   return lid;
 }
 
