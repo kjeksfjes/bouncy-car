@@ -137,6 +137,11 @@ export class HingedPanels {
     panel.hand = { path: lowered(panel.currAngle), t: 0, root };
   }
 
+  /** How far (rad) a panel is drawn swung open; 0 if it isn't hanging on its hinge. */
+  drawnAngle(piece: CarPiece): number {
+    return this.panels.find((p) => p.piece === piece)?.drawnAngle ?? 0;
+  }
+
   /** Whether a panel is on its way shut by hand. */
   closing(piece: CarPiece): boolean {
     return this.panelOf(piece).hand?.root != null;

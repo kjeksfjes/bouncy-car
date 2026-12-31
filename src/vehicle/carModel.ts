@@ -7,6 +7,7 @@ import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
 import { BottleFluid } from './bottleFluid';
 import { EngineMotion } from './engineMotion';
+import { HoodHinges } from './hoodHinges';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -360,6 +361,7 @@ export interface CarModel {
   linkage: Linkage;
   /** Turns the fan, pulleys and belts, and rocks the engine on its mounts. */
   engineMotion: EngineMotion;
+  hoodHinges: HoodHinges;
   /** Moves the fluid in the coolant bottle and the washer tank. */
   bottleFluid: BottleFluid;
 }
@@ -1483,6 +1485,8 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   const rocking = pieces.filter((p) => p.rigid).map((p) => p.mesh);
   const engineMotion = new EngineMotion(turningMat, blurMat, rocking, bay.crank);
 
+  const hoodHinges = new HoodHinges(bp, hingesFor(cfg).hood.anchor, pieces.find((p) => p.name === 'engine-front')!, mat, root);
+
   // Underbody (frame, floor ribs, drivetrain, fuel tank) and the suspension parts that follow
   // the wheels, from the underside drawing.
   assemble('underbody', underbodyParts(cfg, mat));
@@ -1591,6 +1595,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     lampGlows,
     linkage,
     engineMotion,
+    hoodHinges,
     bottleFluid,
   };
 }

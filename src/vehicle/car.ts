@@ -1361,6 +1361,7 @@ export class Car {
       this.lights.dent(local, dir, dent, radius, d.maxDent);
     }
     this.moveFreshenerHook();
+    this.model.hoodHinges.settle();
     // Lights leave from where the car really is (like breaking panels).
     this.snapRootToPhysics();
     const velocityAt = (world: THREE.Vector3) => this.pointVelocity(world);
@@ -1858,6 +1859,8 @@ export class Car {
     // A lost wheel's last spring length stands in for its hub, so the axle and arms stay put.
     this.model.linkage.update(this.wheels.map((w) => w.anchor.y - THREE.MathUtils.lerp(w.prevSuspLen, w.suspLen, alpha)));
     this.panels.sync(alpha, root, frameDt);
+    const hood = this.piece('hood');
+    this.model.hoodHinges.update(frameDt, hood.state, this.panels.drawnAngle(hood));
     const v = this.body.linvel();
     this.felt.update(frameDt, _carVelocity.set(v.x, v.y, v.z), root.quaternion);
     this.freshener?.update(frameDt, this.felt.pull);
