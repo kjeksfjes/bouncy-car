@@ -39,8 +39,6 @@ export interface EngineMaterials {
   dark: THREE.Material;
   /** The air cleaner's paper filter. */
   filterPaper: THREE.Material;
-  /** The battery's positive terminal and cable. */
-  taillight: THREE.Material;
   /** The bay's painted sheet metal: aprons, strut towers, radiator support. */
   bay: THREE.Material;
 }
@@ -107,6 +105,8 @@ const APRON = {
 };
 /** The two wires between the voltage regulator and the alternator: ignition and field. Only their colours are used (see byColour). */
 const WIRES = ['#2b4c96', '#2f7a40'].map((color) => new THREE.MeshStandardMaterial({ color }));
+/** The battery's positive cable and terminal (their colour only, as WIRES): a dull red, so it doesn't draw the eye. */
+const POSITIVE = new THREE.MeshStandardMaterial({ color: '#8c2420' });
 /** The heater fan's ground wire (its colour only, as WIRES). */
 const GROUND_WIRE = new THREE.MeshStandardMaterial({ color: '#7a4f2c' });
 /** Segments round a spring tower: its foot's arc starts and ends on the drum's edges. */
@@ -373,8 +373,8 @@ export function engineParts(
   put(new THREE.CylinderGeometry(0.062, 0.055, 0.028, 12), mat.alloy, 0, under - 0.012, cleanerZ);
   // An open one, as under a hood scoop: a wide steel pan that the scoop's collar closes on (see
   // SCOOP_SEAL), the pleated paper filter standing in it, and a lid on top.
-  const lathe = (profile: [number, number][], m: THREE.Material) =>
-    put(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), sides), m, 0, 0, cleanerZ);
+  const lathe = (profile: [number, number][], m: THREE.Material, around = sides) =>
+    put(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), around), m, 0, 0, cleanerZ);
   const sheet = 0.004;
   lathe([[0.05, under], [pan - 0.012, under], [pan, under + 0.01], [pan, rim], [pan - sheet, rim], [pan - sheet, under + 0.012], [pan - 0.014, under + sheet], [0.05, under + sheet]], mat.steel);
   const lidEdge = top - 0.016;
@@ -388,9 +388,17 @@ export function engineParts(
     at.setXYZ(i, at.getX(i) * r, at.getY(i), at.getZ(i) * r);
   }
   put(pleats, mat.filterPaper, 0, (lidEdge + under) / 2, cleanerZ);
-  lathe([[0.02, lidEdge], [lid, lidEdge], [lid, lidEdge + 0.005], [lid - 0.03, top - 0.003], [0.02, top]], mat.aluminium);
-  put(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 8), mat.steel, 0, top + 0.002, cleanerZ);
-  put(new THREE.BoxGeometry(0.045, 0.012, 0.006), mat.steel, 0, top + 0.01, cleanerZ);
+  // The lid is pressed: a rolled edge, a raised ring inside it and another round the middle, where a
+  // wing nut on the carburettor's stud holds it down.
+  const field = top - 0.005;
+  lathe([
+    [0.02, lidEdge], [lid, lidEdge], [lid + 0.001, lidEdge + 0.004], [lid - 0.004, lidEdge + 0.0075], [lid - 0.014, lidEdge + 0.008], [lid - 0.02, top - 0.001],
+    [lid - 0.027, top - 0.001], [lid - 0.032, field], [0.058, field], [0.053, top], [0.02, top],
+  ], mat.aluminium, 2 * sides);
+  put(new THREE.CylinderGeometry(0.024, 0.024, 0.004, 12), mat.steel, 0, top + 0.002, cleanerZ);
+  put(new THREE.CylinderGeometry(0.004, 0.004, 0.018, 6), mat.steel, 0, top + 0.009, cleanerZ);
+  put(new THREE.CylinderGeometry(0.006, 0.01, 0.01, 8), mat.alloy, 0, top + 0.009, cleanerZ);
+  for (const side of [-1, 1]) put(box(0.02, 0.011, 0.0035), mat.alloy, side * 0.015, top + 0.0135, cleanerZ, side * 0.45);
   // Water outlet at the front of the intake, with the neck the upper hose slips onto.
   const outlet = { h: 0.778, z: BLOCK.z - 0.196 };
   put(box(0.06, 0.055, 0.045), mat.aluminium, 0, outlet.h - 0.004, outlet.z);
@@ -871,13 +879,24 @@ export function engineParts(
     put(box(0.04, APRON.top - 0.01 - (trayTop - 0.012), 0.012), mat.steel, side * (APRON.edge + 0.04), (APRON.top - 0.01 + trayTop - 0.012) / 2, APRON.from - 0.012);
     put(box(0.04, 0.012, 0.05), mat.steel, side * (APRON.edge + 0.04), trayTop - 0.006, APRON.from - 0.03);
   }
-  // Battery: its case, the terminals (red positive), and the cell caps.
+  // Battery: its case under a lid with a rim, the terminals (the positive one red, nearest the rail its
+  // cable runs along), the six cells' caps, and the bar that holds it down, on a long bolt from the
+  // tray at either end.
   const battery = { h: 0.2, z: rz + 0.02 };
   const batteryTop = trayTop + battery.h;
-  put(box(0.22, battery.h, 0.17), mat.dark, bx, trayTop + battery.h / 2, battery.z);
-  put(box(0.035, 0.03, 0.035), mat.taillight, bx + 0.065, batteryTop + 0.014, rz - 0.02);
-  put(box(0.035, 0.03, 0.035), mat.steel, bx - 0.065, batteryTop + 0.014, rz - 0.02);
-  for (let i = 0; i < 3; i++) put(box(0.03, 0.012, 0.03), mat.steel, bx - 0.05 + i * 0.05, batteryTop + 0.005, rz + 0.06);
+  put(box(0.212, battery.h, 0.162), mat.dark, bx, trayTop + battery.h / 2, battery.z);
+  put(box(0.22, 0.022, 0.17), mat.engineBlock, bx, batteryTop - 0.018, battery.z);
+  const poles = { positive: bx - 0.07, negative: bx + 0.07, z: rz - 0.03 };
+  for (const x of [poles.positive, poles.negative]) put(new THREE.CylinderGeometry(0.009, 0.011, 0.02, 8), mat.alloy, x, batteryTop + 0.01, poles.z);
+  bending(() => 0, () => put(box(0.032, 0.014, 0.036), POSITIVE, poles.positive, batteryTop + 0.011, poles.z));
+  put(box(0.032, 0.014, 0.036), mat.dark, poles.negative, batteryTop + 0.011, poles.z);
+  for (let i = 0; i < 6; i++) put(new THREE.CylinderGeometry(0.0105, 0.0115, 0.01, 8), mat.plate, bx + (i - 2.5) * 0.032, batteryTop + 0.005, rz + 0.075);
+  const bar = { h: batteryTop + 0.004, z: rz + 0.034, half: 0.113 };
+  put(box(2 * bar.half + 0.012, 0.008, 0.02), mat.alloy, bx, bar.h, bar.z);
+  for (const side of [-1, 1]) {
+    rod([bx + side * bar.half, trayTop - 0.004, bar.z], [bx + side * bar.half, bar.h + 0.018, bar.z], 0.0032, 6, mat.steel);
+    put(new THREE.CylinderGeometry(0.0075, 0.0075, 0.006, 6), mat.steel, bx + side * bar.half, bar.h + 0.007, bar.z);
+  }
   // Coolant reservoir on the other side, a bottle with rounded edges, its cap, and the spout the
   // overflow hose slips onto beside it.
   bottle('coolant', 0.02, -bx, trayTop + BOTTLES.coolant.half.y, rz + 0.02);
@@ -894,15 +913,23 @@ export function engineParts(
     [nipple.x - 0.032, nipple.h, rz], [nipple.x - 0.047, nipple.h, rz - 0.002], [nipple.x - 0.075, R.top + 0.01, rz - 0.018], [-0.2, R.top + 0.009, rz - 0.025], [-(tankEnd - 0.03), R.top + 0.009, rz - 0.025],
     [-(tankEnd + 0.025), R.top + 0.004, rz - 0.025], [-(tankEnd + 0.07), 0.78, rz - 0.02], [spout.x, 0.752, spout.z], [spout.x, 0.73, spout.z],
   ], 0.006, mat.dark);
-  // Battery cables: the positive (red) back along the apron, over the exhaust behind the last
-  // header pipe and down to the starter's solenoid, the negative to the block's front corner.
+  // Battery cables: the positive (red) down beside the battery onto the frame rail and back along it
+  // under three clips, then over the exhaust behind the last header pipe and down to the starter's
+  // solenoid; the negative over the battery's back edge to the block's front corner.
+  const CABLE = 0.0075;
+  const laid = APRON.rail.top + CABLE + 0.001;
+  const lastClip: Point = [0.44, laid, -1.34];
+  bending(() => 0, () => tube([
+    [poles.positive, batteryTop + 0.012, poles.z], [poles.positive - 0.022, batteryTop + 0.016, poles.z], [0.436, batteryTop - 0.006, poles.z], [0.429, batteryTop - 0.05, poles.z + 0.002],
+    [0.428, 0.56, rz], [0.43, laid + 0.012, rz + 0.045], [0.436, laid, rz + 0.1], [0.44, laid, -1.75], [0.44, laid, -1.5], lastClip,
+  ], CABLE, POSITIVE, 0.025));
   bending(from(1), () => tube([
-    [bx + 0.065, batteryTop + 0.02, rz - 0.02], [bx + 0.065, batteryTop + 0.05, rz + 0.05], [0.565, 0.735, rz + 0.17], [0.5, 0.62, -1.72], [0.468, 0.565, -1.5],
-    [0.45, 0.56, -1.27], [0.4, 0.56, -1.185], [0.31, 0.54, -1.16], [0.245, 0.51, -1.175], [starter.x + 0.025, starter.h + 0.055, starter.z + 0.07],
-  ], 0.011, mat.taillight));
+    lastClip, [0.437, laid + 0.006, -1.28], [0.42, 0.54, -1.215], [0.385, 0.556, -1.175], [0.31, 0.54, -1.16], [0.245, 0.51, -1.175], [starter.x + 0.025, starter.h + 0.055, starter.z + 0.07],
+  ], CABLE, POSITIVE, 0.025));
+  for (const z of [-1.83, -1.58, lastClip[2]]) put(box(0.03, 2 * CABLE + 0.004, 0.016), mat.steel, 0.44, laid, z);
   bending(from(1), () => tube([
-    [bx - 0.065, batteryTop + 0.02, rz - 0.02], [bx - 0.07, batteryTop + 0.05, rz + 0.05], [0.43, 0.72, -1.88], [0.36, 0.59, -1.79], [0.27, 0.505, -1.745], [0.15, 0.475, FRONT + 0.01],
-  ], 0.011, mat.dark));
+    [poles.negative, batteryTop + 0.012, poles.z], [poles.negative + 0.006, batteryTop + 0.026, poles.z + 0.03], [bx + 0.055, batteryTop + 0.036, rz + 0.07], [bx - 0.03, batteryTop + 0.022, rz + 0.135], [0.43, 0.67, -1.85], [0.36, 0.58, -1.785], [0.27, 0.505, -1.745], [0.15, 0.475, FRONT + 0.01],
+  ], CABLE, mat.dark, 0.025));
 
   // Steering box on the left frame rail, and the two hoses to it from the power steering pump.
   put(chamfered(0.1, 0.11, 0.13, 0.015, 0.6), mat.engineBlock, -0.37, 0.475, -1.79);
@@ -942,11 +969,10 @@ export function engineParts(
   const apronZ = (A.from + apronTo) / 2;
   const along = Math.ceil(apronLength / 0.1);
   let outer = Infinity;
-  // Inside the fender (0.03 thick) with room to spare, at the deck's top and underside: over the
-  // arch the fender tucks in toward its lip.
-  for (let z = A.from; z <= apronTo; z += 0.05) {
-    for (const h of [A.top, A.top - A.thickness]) outer = Math.min(outer, sideHalfWidth(cfg.blueprint, z, h) - 0.045);
-  }
+  /** The deck's outer edge at `z`: along the fender's inside (0.03 thick) with a hair to spare, at its top and underside alike (over the arch the fender tucks in toward its lip). */
+  const deckOuter = (z: number) => Math.min(...[A.top, A.top - A.thickness].map((h) => sideHalfWidth(cfg.blueprint, z, h))) - 0.034;
+  // What lies along it keeps straight, inside its narrowest.
+  for (let z = A.from; z <= apronTo; z += 0.05) outer = Math.min(outer, deckOuter(z) - 0.011);
   const deckWidth = outer - A.edge;
   // The slope from the deck's inner edge down to the rail's outer top corner.
   const slopeFrom = new THREE.Vector2(A.edge, A.top - A.thickness / 2);
@@ -954,7 +980,17 @@ export function engineParts(
   const slope = slopeFrom.clone().sub(slopeTo);
   const slopeMid = slopeFrom.clone().add(slopeTo).multiplyScalar(0.5);
   for (const side of [-1, 1]) {
-    put(new THREE.BoxGeometry(deckWidth, A.thickness, apronLength, 3, 1, along), mat.bay, side * (A.edge + deckWidth / 2), A.top - A.thickness / 2, apronZ);
+    const deck = new THREE.BoxGeometry(deckWidth, A.thickness, apronLength, 3, 1, along).translate(side * (A.edge + deckWidth / 2), 0, apronZ);
+    const corners = deck.getAttribute('position');
+    for (let i = 0; i < corners.count; i++) {
+      const z = corners.getZ(i);
+      corners.setX(i, side * THREE.MathUtils.mapLinear(Math.abs(corners.getX(i)), A.edge, outer, A.edge, deckOuter(z)));
+    }
+    put(deck, mat.bay, 0, A.top - A.thickness / 2, 0);
+    // The corner between the firewall, which stops short of the fender (see INNER_WALL_SCALE in the
+    // blueprint), and the fender: a plate from in front of the one to inside the other's thickness.
+    const heights = [0.735, 0.8, 0.86, 0.91, 0.95, 0.98, 1.005];
+    put(slab(outline([[0.9, heights[0]], ...heights.map((h): [number, number] => [sideHalfWidth(cfg.blueprint, wall, h) - 0.018, h]), [0.9, heights[heights.length - 1]]].map(([x, h]): [number, number] => [side * x, h])), 0.01), mat.bay, 0, 0, wall - 0.004);
     put(new THREE.BoxGeometry(slope.length() + A.thickness, A.thickness, apronLength, 2, 1, along), mat.bay, side * slopeMid.x, slopeMid.y, apronZ, side * Math.atan2(slope.y, slope.x));
     const railLength = apronTo - A.rail.front;
     put(new THREE.BoxGeometry(2 * A.rail.half, 0.1, railLength, 1, 1, Math.ceil(railLength / 0.1)), mat.bay, side * A.rail.x, A.rail.top - 0.05, (A.rail.front + apronTo) / 2);
@@ -985,7 +1021,7 @@ export function engineParts(
       put(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 6), mat.steel, tx + Math.cos(a) * 0.07, T.top + 0.005, T.z + Math.sin(a) * 0.07);
     }
     for (let z = A.from + 0.08; z < apronTo - 0.05; z += 0.14) {
-      put(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 6), mat.steel, side * (outer - 0.02), A.top + 0.004, z);
+      put(new THREE.CylinderGeometry(0.011, 0.011, 0.008, 6), mat.steel, side * (deckOuter(z) - 0.024), A.top + 0.004, z);
     }
   }
   // The loom runs along the left deck's outer edge, outside the tower, from a grommet in the
@@ -1048,7 +1084,7 @@ export function engineParts(
     rod(onCase(-8, 0.066, altZ + 0.0005), onCase(-8, 0.071, altZ + 0.0005), 0.0085, 6, mat.steel);
   });
   bending(from(0), () => tube([
-    onCase(-8, 0.072, altZ + 0.0005), onCase(-2, 0.095, altZ - 0.004), [0.4, 0.685, altZ - 0.035], [0.5, 0.755, -1.915], [0.565, 0.765, -1.985], [bx + 0.03, batteryTop + 0.03, rz - 0.014], [bx + 0.055, batteryTop + 0.018, rz - 0.02],
+    onCase(-8, 0.072, altZ + 0.0005), onCase(-2, 0.095, altZ - 0.004), [0.4, 0.685, altZ - 0.035], [0.5, 0.755, -1.915], [0.5, 0.75, -1.985], [poles.positive + 0.004, batteryTop + 0.03, poles.z + 0.02], [poles.positive + 0.003, batteryTop + 0.016, poles.z + 0.006],
   ], 0.0045, mat.dark, 0.02));
   // Over the blades, facing both ways; it stands still, being the same all round.
   const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
