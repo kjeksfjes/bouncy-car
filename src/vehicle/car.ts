@@ -46,7 +46,11 @@ const BRAKE_LIGHT = {
   on: { colour: new THREE.Color('#ff140a'), intensity: 1, glow: 1 },
 };
 
-/** A set handbrake locks the front wheels too below this speed (m/s): slow enough that the car doesn't stop with a jerk. By feel. */
+/**
+ * Below this speed (m/s) the car counts as standing: with the handbrake on it's out of gear (see
+ * Car.neutral), and a set one locks the front wheels too. Slow enough that the car doesn't stop
+ * with a jerk. By feel.
+ */
 const PARKED_BELOW = 1;
 
 export interface CarInput {
@@ -56,7 +60,7 @@ export interface CarInput {
   steer: number;
   /** Locks the rear wheels (held to slide the tail round, or set: see Pedals). */
   handbrake: boolean;
-  /** The handbrake is set, not just held: off the throttle and all but stopped (see PARKED_BELOW), it locks all four wheels, so the car stays put on a slope. */
+  /** The handbrake is set, not just held: all but stopped (see PARKED_BELOW), it locks all four wheels, so the car stays put on a slope. */
   parked?: boolean;
   /** In the air: levels out (0..1) as the brake does there, but without braking on the ground (the controller's left stick held back). */
   level?: number;
@@ -151,7 +155,7 @@ export interface CarEvents {
   land(car: Car, at: THREE.Vector3, strength: number): void;
   /** Its body knocking against `other`'s, at `dv` m/s (from BUMP_DV: far gentler than what dents, see impact). */
   bump?(car: Car, other: Car, dv: number): void;
-  /** Its hood opened or shut by hand (dev: see toggleHood). */
+  /** Its hood opened or shut by hand (see toggleHood). */
   hood?(car: Car, move: HoodMove): void;
   /** An afterfire pop out of its exhaust tip on `side` (−1 left, 1 right), `strength` 0..1 (see Afterfire). */
   afterfire?(car: Car, side: number, strength: number): void;
@@ -291,7 +295,7 @@ const _b = new THREE.Vector3();
  * no longer crumples with the body.
  */
 const CRUSH_AFTER_HINGE = 15;
-/** Dev: how far (rad) the hood is propped open: high enough to look in, short of its hinge's limit. */
+/** How far (rad) the hood is propped open: high enough to look in, short of its hinge's limit. */
 const HOOD_PROPPED = 1.1;
 
 export class Car {
@@ -418,6 +422,11 @@ export class Car {
   readonly drivetrain = new Drivetrain();
   /** Dev: its engine held at chosen revs or throttle (see engineLab), or null to follow the car. */
   engineHeld: { rpm: number | null; throttle: number | null; neutral: boolean } | null = null;
+  /**
+   * Standing with the handbrake on, it's out of gear: the throttle revs the engine freely and doesn't
+   * push the car.
+   */
+  private neutral = false;
   /** Braking on the ground this step (the pedal against the way it rolls, or holding it still): the brake lights are on. */
   braking = false;
   /** Headlights on (L switches them); a new car starts with them on. */
@@ -622,6 +631,7 @@ export class Car {
     const target = input.steer * lock;
     this.steer += THREE.MathUtils.clamp(target - this.steer, -S.rate * dt, S.rate * dt);
 
+    this.neutral = input.handbrake && _lin.length() < PARKED_BELOW;
     // Throttle/brake intent. Pressing against the direction of travel brakes first.
     const E = cfg.engine;
     // How hard it brakes, 0..1: the pedal pressed against the way it's going.
@@ -630,11 +640,11 @@ export class Car {
     let back = 0;
     if (input.throttle > 0) {
       if (forwardSpeed < -1) braking = input.throttle;
-      else if (this.engineAlive) ahead = input.throttle;
+      else if (this.engineAlive && !this.neutral) ahead = input.throttle;
     }
     if (input.brake > 0) {
       if (forwardSpeed > 1 || input.holdStill) braking = input.brake;
-      else if (this.engineAlive) back = input.brake;
+      else if (this.engineAlive && !this.neutral) back = input.brake;
     }
     // The engine's push (N, + forward) at a wheel whose tread runs at `v` (m/s, + forward): the
     // faster, the less, so a spinning wheel runs out of push as it speeds up.
@@ -673,7 +683,7 @@ export class Car {
     let slipSum = 0;
     let loadSum = 0;
 
-    const parked = !!input.parked && input.throttle === 0 && _lin.length() < PARKED_BELOW;
+    const parked = !!input.parked && this.neutral;
     for (const wheel of this.wheels) {
       if (!wheel.attached) continue;
       _origin.copy(wheel.anchor).applyQuaternion(_q).add(_p);
@@ -763,6 +773,13 @@ export class Car {
         // once stopped, holds still up to that friction). The engine can't turn it.
         fLat = (-vLat * mEff) / dt;
         fLong = (-vLong * mEff) / dt;
+        if (this.neutral) {
+          // Standing, it also bears its share of the slope's pull, or the car would creep downhill
+          // (0.5: no more than on a 60° slope, so a wall doesn't divide by nothing).
+          const pull = load / Math.max(0.5, _n.y);
+          fLat += pull * _rg.y;
+          fLong += pull * _wf.y;
+        }
         maxF *= Ti.lockedSlide;
         wheel.spin = 0;
       } else {
@@ -1846,16 +1863,21 @@ export class Car {
     this.freshener?.update(frameDt, this.felt.pull);
     this.model.bottleFluid.update(frameDt, this.felt.pull);
     this.turnEngine(frameDt);
-    this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive);
+    this.afterfire.update(frameDt, Math.abs(this.forwardSpeed), this.lastInput.throttle, this.groundedWheels === 0, this.engineAlive, this.freeRpm);
     this.leak(frameDt);
     this.lights.update(frameDt);
     this.emitEngineSmoke(frameDt);
   }
 
-  /** The pedal that drives the car (0..1): the brake drives it backwards, unless it only holds the car. */
+  /** The engine's revs while it's out of gear (see neutral), else null. */
+  get freeRpm(): number | null {
+    return this.neutral ? this.drivetrain.rpm : null;
+  }
+
+  /** The pedal that revs the engine (0..1): the brake drives the car backwards, unless it only holds it or it's out of gear. */
   get drivingPedal(): number {
     const { throttle, brake, holdStill } = this.lastInput;
-    return Math.max(throttle, this.forwardSpeed < 1 && !holdStill ? brake : 0);
+    return Math.max(throttle, this.forwardSpeed < 1 && !holdStill && !this.neutral ? brake : 0);
   }
 
   private turnEngine(dt: number): void {
@@ -1867,7 +1889,7 @@ export class Car {
       spin,
       throttle: held?.throttle ?? this.drivingPedal,
       grounded: this.groundedWheels > 0,
-      neutral: held?.neutral ?? false,
+      neutral: held?.neutral || this.neutral,
       reverse: this.drivingPedal > this.lastInput.throttle || (held?.throttle != null && this.forwardSpeed < -0.5),
       alive: this.engineAlive,
     });
@@ -1911,20 +1933,24 @@ export class Car {
     return this.opened[kind];
   }
 
-  /** Dev: opens the hood and props it up, or shuts it again (also halfway); returns which ('gone' if there's none). */
-  toggleHood(): 'open' | 'shut' | 'gone' {
+  /** Whether its hood is shut, hanging open on its hinge, or gone. */
+  get hood(): CarPiece['state'] {
+    return this.piece('hood').state;
+  }
+
+  /** Opens the hood and props it up, or shuts it again (also halfway); does nothing if there's none. */
+  toggleHood(): void {
     const hood = this.piece('hood');
-    if (hood.state === 'gone') return 'gone';
+    if (hood.state === 'gone') return;
     if (hood.state === 'hinged' && !this.panels.closing(hood)) {
       this.panels.close(hood, this.model.root);
-      return 'shut';
+      return;
     }
     if (hood.state === 'closed') {
       this.unlatchHood(hood);
       this.events?.hood?.(this, 'unlatched');
     }
     this.panels.open(hood, HOOD_PROPPED);
-    return 'open';
   }
 
   /** Dev: takes the hood off and throws it to the car's right, clear of the engine. */

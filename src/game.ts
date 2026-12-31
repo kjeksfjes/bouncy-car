@@ -183,6 +183,8 @@ const NOSE_DROP = { height: 15, pitch: (80 * Math.PI) / 180 };
  * m/s carries it about 8 m up (v²/2g). A feel value.
  */
 const LAUNCH_UP = 12.5;
+/** The hood opens by hand only below this speed (m/s): all but stopped. It shuts at any speed. By feel. */
+const HOOD_OPENS_BELOW = 2;
 /** Avoid a spiral of death after a long stall (tab switch, breakpoint). */
 const MAX_STEPS_PER_FRAME = 5;
 /**
@@ -774,6 +776,9 @@ export class Game {
     // Dev: Shift+L smashes the car's lights (it also presses L, so it goes first).
     const smashLights = this.devMode && this.input.consume('shift:KeyL');
     const headlights = this.input.consume('KeyL') && !smashLights;
+    // Dev: Shift+9 takes the hood off (it also presses 9, so it goes first).
+    const hoodOff = this.devMode && this.input.consume('shift:Digit9');
+    const hood = this.input.consume('Digit9') && !hoodOff;
     // Typing the dev word turns dev mode on or off; its letters' own keys do nothing this time.
     if (this.input.typed(DEV_WORD)) {
       this.setDevMode(!this.devMode);
@@ -808,6 +813,11 @@ export class Game {
       else if (tip) this.car.blast();
       if (lift) this.car.launchUp(LAUNCH_UP);
       if (headlights) this.car.headlightsOn = !this.car.headlightsOn;
+      if (hood) this.toggleHood();
+      if (hoodOff) {
+        this.car.detachHood();
+        this.hud.toast('Hood: off (N: new car)');
+      }
       if (smashLights) {
         const did = this.car.smashLights();
         this.hud.toast(did ? `Lights: ${did.smashed} smashed, ${did.popped} popped out` : 'No lights left in their sockets');
@@ -955,15 +965,6 @@ export class Game {
       if (this.input.consume('Digit7')) this.hud.toast(this.car.toggleLeak('coolant') ? 'Coolant leak: on' : 'Coolant leak: off');
       if (this.input.consume('Digit8')) this.hud.toast(this.car.toggleLeak('oil') ? 'Oil leak: on' : 'Oil leak: off');
     }
-    // Dev: open or shut the hood (9), or take it off (Shift+9; N brings a new car).
-    if (this.devMode && this.input.consume('shift:Digit9')) {
-      this.input.consume('Digit9');
-      this.car.detachHood();
-      this.hud.toast('Hood: off (N: new car)');
-    }
-    if (this.devMode && this.input.consume('Digit9')) {
-      this.hud.toast({ open: 'Hood: open', shut: 'Hood: shut', gone: 'Hood: off (N: new car)' }[this.car.toggleHood()]);
-    }
     // Dev: show the physics colliders near the car (0).
     if (this.devMode && this.input.consume('Digit0')) {
       const colliders = this.colliderView.toggle();
@@ -1048,13 +1049,14 @@ export class Game {
     this.car.tractionControl = this.autopilot || this.settings.tractionControl;
     this.car.engineHeld = engineLab;
     this.car.abs = this.autopilot || this.settings.abs;
-    // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle.
-    if (this.traffic.holding && own.throttle > 0) {
+    // Lined up (dev, see lineUp): every car holds still on the line until the player's throttle. With
+    // the handbrake on, that only revs the engine (see Car.neutral).
+    if (this.traffic.holding && own.throttle > 0 && !own.handbrake) {
       this.traffic.go();
       this.race?.start();
     }
-    this.splits.update(gt, -this.car.position.z, own.throttle);
-    controls.set(this.car, this.traffic.holding ? { ...HOLD_STILL, steer: own.steer } : own);
+    this.splits.update(gt, -this.car.position.z, own.handbrake ? 0 : own.throttle);
+    controls.set(this.car, this.traffic.holding ? { ...own, brake: 1, holdStill: true } : own);
     for (const a of this.traffic.cars) {
       controls.set(a.car, this.traffic.holding ? HOLD_STILL : this.drive(a.driver, a.car, gt));
       // A car in its way: it leans on the horn.
@@ -2166,6 +2168,14 @@ export class Game {
     if (was !== null || time === null) return;
     const place = racers.filter((r) => (race.finishTime(r.name) ?? Infinity) < time).length + 1;
     this.hud.toast(`FINISHED ${ordinal(place)} · ${clock(time)}`);
+  }
+
+  /** Opens the hood by hand, with the car all but stopped (in dev mode at any speed), or shuts it. */
+  private toggleHood(): void {
+    const { hood } = this.car;
+    if (hood === 'gone') this.hud.toast('THE HOOD IS GONE');
+    else if (hood === 'closed' && !this.devMode && this.car.velocity.length() > HOOD_OPENS_BELOW) this.hud.toast('STOP TO OPEN THE HOOD');
+    else this.car.toggleHood();
   }
 
   /**

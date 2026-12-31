@@ -58,7 +58,7 @@ export interface DriveInput {
   throttle: number;
   /** Its wheels are on the ground. */
   grounded: boolean;
-  /** Out of gear: the throttle revs the engine freely (dev: see engineLab). */
+  /** Out of gear: the throttle revs the engine freely (see Car.neutral). */
   neutral: boolean;
   /** The pedal down drives it backwards. */
   reverse: boolean;
@@ -105,7 +105,7 @@ export class Drivetrain {
     this.since += dt;
     this.shifted = Math.min(1, this.shifted + dt / D.shift.time);
     if (backing) this.gear = this.from = 0;
-    else if (d.grounded && !d.neutral && this.since > D.shift.apart) this.changeGear(speed, d.throttle);
+    else if (d.grounded && this.since > D.shift.apart) this.changeGear(speed, d.throttle);
 
     // Rpm per m/s, gliding from gear to gear.
     const ratio = (gear: number) => SHIFT_RPM / (backing ? D.reverse : D.gears[gear]);
@@ -129,7 +129,7 @@ export class Drivetrain {
     this.revving = d.neutral ? (target - this.rpm) * rate : null;
     this.rpm += (target - this.rpm) * ease(rate);
 
-    const dip = 1 - (1 - D.shift.ease) * Math.sin(Math.PI * t);
+    const dip = d.neutral ? 1 : 1 - (1 - D.shift.ease) * Math.sin(Math.PI * t);
     const open = d.alive ? d.throttle * dip * (d.neutral ? D.freeLoad : d.grounded ? 1 : D.air.load) : 0;
     this.load += (open - this.load) * ease(open > this.load ? D.loadUp : D.loadDown);
     const driven = d.alive && d.grounded && !d.neutral && d.throttle < 0.05 ? Math.min(1, Math.max(0, (this.rpm - 1500) / 3000)) : 0;

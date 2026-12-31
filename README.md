@@ -42,8 +42,9 @@ crunches. There's no goal and no way to fail. You drive, you crash, you press N 
 | W / S or ↑ / ↓ | Throttle, brake and reverse |
 | A / D or ← / → | Steer (in the air: roll) |
 | S in the air | Level the car toward its flight path |
-| Space | Handbrake: tap to park, hold to lock the rear and slide |
+| Space | Handbrake: hold to lock the rear and slide; held at low speed it stays on. Standing with it on, W revs the engine |
 | L | Headlights |
+| 9 | Open or shut the hood (stop first to open it) |
 | R | Reset upright (keeps the damage) |
 | N | New car |
 | B / Shift+B | Bring the next biome ahead / jump straight to it |

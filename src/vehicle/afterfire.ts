@@ -4,7 +4,8 @@ import { SHIFT_RPM, gearRpm } from './engineRevs';
 /**
  * Afterfire: lifting off the throttle from high revs leaves unburnt fuel that goes off in the hot
  * exhaust, popping out of both tips at once with a short flame from each. The revs follow road speed
- * through the gears (see gearRpm; free-revving in the air), as the engine's sound does. Lifting (the
+ * through the gears (see gearRpm; free-revving in the air), as the engine's sound does, or out of
+ * gear the engine's own. Lifting (the
  * throttle under `lift`, after holding it open at least `held` s) from at least `minRpm` sets off a
  * burst `burst` of the time (min..max by how hot the exhaust is: fitful with it cool, nearly sure
  * after a long hard run): `pops` pops (min..max, the more the hotter), the first
@@ -160,13 +161,13 @@ export class Afterfire {
 
   /**
    * One frame (`dt` s of game time): follows the revs from the car's `speed` (m/s) and `throttle`
-   * (0..1), and pops if it's just been lifted from high revs; `airborne` revs freely, and a dead
-   * engine pops no more.
+   * (0..1), or out of gear the engine's own (`free` rpm, else null), and pops if it's just been
+   * lifted from high revs; `airborne` revs freely, and a dead engine pops no more.
    */
-  update(dt: number, speed: number, throttle: number, airborne: boolean, alive: boolean): void {
+  update(dt: number, speed: number, throttle: number, airborne: boolean, alive: boolean, free: number | null): void {
     const A = AFTERFIRE;
     const target = !alive ? 0 : airborne && throttle > 0 ? SHIFT_RPM : gearRpm(speed, throttle);
-    this.rpm += (target - this.rpm) * Math.min(1, dt * (target > this.rpm ? 6 : 3));
+    this.rpm = free ?? this.rpm + (target - this.rpm) * Math.min(1, dt * (target > this.rpm ? 6 : 3));
     // Hard driving heats the exhaust; anything else lets it cool.
     if (alive && throttle > A.heat.load && this.rpm > A.minRpm) this.heat = Math.min(1, this.heat + (dt * throttle) / A.heat.up);
     else this.heat = Math.max(0, this.heat - dt / A.heat.down);

@@ -112,9 +112,9 @@ export class PulseVoice implements EngineVoice {
     if (this.wasAlive && !car.engineAlive) this.stallUntil = now + STALL;
     this.wasAlive = car.engineAlive;
     const stalling = !car.engineAlive && now < this.stallUntil;
-    // Free-revving in the air, otherwise RPM follows road speed through the gears.
+    // Free-revving in the air, otherwise RPM follows road speed through the gears; out of gear, the engine's own.
     const target = !car.engineAlive ? 0 : airborne && throttle > 0 ? SHIFT_RPM : gearRpm(speed, throttle);
-    this.rpm += (target - this.rpm) * Math.min(1, dt * (stalling ? 1.5 : target > this.rpm ? 6 : 3));
+    this.rpm = car.freeRpm ?? this.rpm + (target - this.rpm) * Math.min(1, dt * (stalling ? 1.5 : target > this.rpm ? 6 : 3));
     const alive = car.engineAlive || stalling ? 1 : 0;
     const load = car.engineAlive ? throttle : 0;
     const revs = this.rpm / SHIFT_RPM;

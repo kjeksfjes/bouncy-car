@@ -123,13 +123,13 @@ export class HingedPanels {
     this.bodies.add(body.handle);
   }
 
-  /** Dev: lifts a hanging lid to `angle` (rad) by hand and keeps it there, as on a prop. */
+  /** Lifts a hanging lid to `angle` (rad) by hand and keeps it there, as on a prop. */
   open(piece: CarPiece, angle: number): void {
     const panel = this.panelOf(piece);
     panel.hand = { path: lifted(panel.currAngle, angle), t: 0, root: null };
   }
 
-  /** Dev: pulls a hanging lid shut by hand on the car (`root`), where it was when it came loose. */
+  /** Pulls a hanging lid shut by hand on the car (`root`), where it was when it came loose. */
   close(piece: CarPiece, root: THREE.Object3D): void {
     const panel = this.panelOf(piece);
     // All the way: hanging loose, its limit stops it ajar.
