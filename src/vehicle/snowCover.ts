@@ -704,14 +704,25 @@ varying float vSnow;
 float snowCoverAt( vec3 p, float amount ) {
   if ( amount < 0.003 ) return 0.0;
   vec3 q = p * ${f(L.patchScale)};
-  float patchy = 0.5 + 0.5 * ( 0.55 * wearNoise( q ) + 0.3 * wearNoise( q * 3.2 + 7.0 ) + 0.15 * wearNoise( q * 9.6 + 13.0 ) );
+  float ragged = wearNoise( q * 9.6 + 13.0 );
+  float patchy = 0.5 + 0.5 * ( 0.55 * wearNoise( q ) + 0.3 * wearNoise( q * 3.2 + 7.0 ) + 0.15 * ragged );
   float cover = smoothstep( patchy - ${f(L.edge)} * 0.5, patchy + ${f(L.edge)} * 0.5, amount * 1.4 );
   // Thin snow is specks of powder; they fill in as it thickens.
   float solid = smoothstep( ${f(L.solidFrom)}, ${f(L.solidTo)}, amount );
   vec3 sp = p * ${f(L.speckScale)};
-  float speck = smoothstep( 0.55 - 0.5 * solid, 0.75 - 0.5 * solid, 0.5 + 0.5 * wearNoise( sp + 37.0 ) );
+  float pixel = length( fwidth( sp ) );
+  float speck = 0.3 + 0.6 * solid;
   // Specks smaller than a pixel would shimmer: from afar, their average share instead.
-  speck = mix( speck, 0.3 + 0.6 * solid, smoothstep( 0.4, 1.0, length( fwidth( sp ) ) ) );
+  float near = 1.0 - smoothstep( 0.4, 1.0, pixel );
+  if ( near > 0.0 && cover > 0.0 && solid < 1.0 ) {
+    // Grains of all sizes: of one size only, they'd join up in worms and leave round holes.
+    // The coarsest are the patches' own raggedness, thick where they are.
+    float grains = -0.5 * ragged + 0.45 * wearNoise( sp * 1.25 + 11.0 );
+    float finest = 1.0 - smoothstep( 0.15, 0.45, pixel );
+    if ( finest > 0.0 ) grains += 0.4 * finest * wearNoise( sp * 3.3 + 53.0 );
+    float from = 0.5 - 0.62 * solid;
+    speck = mix( speck, smoothstep( from, from + 0.5, 0.5 + 0.5 * grains ), near );
+  }
   return cover * mix( speck, 1.0, solid );
 }
 // The crust's height at p (≈ −1..1): lumps with grain on them.
