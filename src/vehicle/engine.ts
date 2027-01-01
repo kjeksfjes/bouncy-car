@@ -1103,8 +1103,6 @@ export function engineParts(
   ], 0.0045, mat.dark, 0.02));
   // Over the blades, facing both ways; it stands still, being the same all round.
   const blur = new THREE.RingGeometry(0.045, FAN.reach, 24);
-  turnAbout(blur, 0, 0, 0);
-  blur.setAttribute('color', new THREE.BufferAttribute(new Float32Array(blur.getAttribute('position').count * 3).fill(1), 3));
   const filled = mergeGeometries(bottles);
   if (!filled) throw new Error('Bottles failed to merge');
   return {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CAR_MARK, FAN_BLUR_ORDER } from '../render/groundOrder';
 
 /**
  * How the engine moves. What turns on it (the crankshaft's pulleys, the fan, the alternator, the
@@ -115,8 +116,21 @@ export function runningBelt(outer: THREE.Vector2[], inner: THREE.Vector2[], widt
 }
 
 /**
+ * The fan's disc of blur, twice: over the car's own parts it's drawn before the car's lid, which would
+ * hide it (see carModel's lid), and elsewhere, over the ground, with the other see-through things.
+ */
+export function fanBlur(disc: THREE.BufferGeometry): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] {
+  const look = { color: '#5c5f63', flatShading: true, depthWrite: false, side: THREE.DoubleSide, stencilWrite: true, stencilRef: CAR_MARK };
+  // See-through by its blending alone, it's drawn among the solid things.
+  const overCar = new THREE.Mesh(disc, new THREE.MeshStandardMaterial({ ...look, blending: THREE.CustomBlending, stencilFunc: THREE.EqualStencilFunc }));
+  overCar.renderOrder = FAN_BLUR_ORDER;
+  const overGround = new THREE.Mesh(disc, new THREE.MeshStandardMaterial({ ...look, transparent: true, stencilFunc: THREE.NotEqualStencilFunc }));
+  return [overCar, overGround];
+}
+
+/**
  * One car's engine moving. Takes over its two materials: the turning parts' and hoses' own (`solid`)
- * and the fan's disc of blur. `engine` are the meshes that rock as a whole, about the crankshaft at
+ * and the fan's disc of blur (see fanBlur). `engine` are the meshes that rock as a whole, about the crankshaft at
  * `axis` (car-local).
  */
 export class EngineMotion {
@@ -133,7 +147,7 @@ export class EngineMotion {
 
   constructor(
     readonly solid: THREE.MeshStandardMaterial,
-    readonly blur: THREE.MeshStandardMaterial,
+    readonly blur: THREE.MeshStandardMaterial[],
     engine: THREE.Mesh[],
     private readonly axis: THREE.Vector2,
   ) {
@@ -179,8 +193,11 @@ if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = 
     const real = rpm < T.stopped ? 0 : rpm / 60;
     const drawn = (T.most * real) / (T.most + real);
     this.turned.value = (this.turned.value + drawn * dt * 2 * Math.PI) % (T.wrap * 2 * Math.PI);
-    this.blur.opacity = T.blur.most * THREE.MathUtils.clamp((rpm - T.blur.from) / (T.blur.to - T.blur.from), 0, 1);
-    this.blur.visible = this.blur.opacity > 0;
+    const opacity = T.blur.most * THREE.MathUtils.clamp((rpm - T.blur.from) / (T.blur.to - T.blur.from), 0, 1);
+    for (const blur of this.blur) {
+      blur.opacity = opacity;
+      blur.visible = opacity > 0;
+    }
     this.pulled.value += (pedal * (LEVERS.open - LEVERS.shut) - this.pulled.value) * (1 - Math.exp(-LEVERS.rate * dt));
     this.rock(dt, rpm, twist, hoodShut);
   }
@@ -211,6 +228,6 @@ if ( vBelt.y > 0.0 && fract( vBelt.x ) < ${f(PRINT.share)} ) diffuseColor.rgb = 
 
   dispose(): void {
     this.solid.dispose();
-    this.blur.dispose();
+    for (const blur of this.blur) blur.dispose();
   }
 }

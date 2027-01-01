@@ -6,7 +6,7 @@ import type { CarConfig } from './carConfig';
 import type { LightFixtureDef, LightKind } from './lights';
 import { engineParts } from './engine';
 import { BottleFluid } from './bottleFluid';
-import { EngineMotion } from './engineMotion';
+import { EngineMotion, fanBlur } from './engineMotion';
 import { HoodHinges } from './hoodHinges';
 import { hoodCarried } from './hoodLinkage';
 import { bulge, withFilm } from './paneShine';
@@ -19,7 +19,7 @@ import { TyreWell } from './tyreWell';
 import { withFixtureDust, withLampDust, withWheelDust } from './dustCover';
 import { Linkage, underbodyParts } from './underbody';
 import { softDotTexture } from '../render/smoke';
-import { CABIN_LID_ORDER, CAR_MARK } from '../render/groundOrder';
+import { CAR_LID_ORDER, CAR_MARK } from '../render/groundOrder';
 
 /**
  * The glow round a lit lamp (there's no bloom to give one): light falling on the body round the
@@ -1498,19 +1498,19 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   // Dark and steel, so the dust shows on it as on theirs (see sharedMaterials).
   turningMat.userData.dustVeil = 0.6;
   withSnow(turningMat, false);
-  const blurMat = std('#5c5f63', { transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const turningGeo = mergeGeometries([bay.moving, bay.blur], true);
-  if (!turningGeo) throw new Error('Turning engine parts failed to merge');
-  add('engine-moving', turningGeo.translate(-engineAt.x, -engineAt.y, -engineAt.z), [turningMat, blurMat], engineAt);
+  add('engine-moving', bay.moving.translate(-engineAt.x, -engineAt.y, -engineAt.z), turningMat, engineAt);
+  const turning = pieces[pieces.length - 1].mesh;
   // Its shadow would stand still.
-  pieces[pieces.length - 1].mesh.castShadow = false;
+  turning.castShadow = false;
+  const blur = fanBlur(bay.blur.translate(-engineAt.x, -engineAt.y, -engineAt.z));
+  turning.add(...blur);
   add('engine-hoses', bay.hoses, turningMat);
   const bottleMat = std('#ffffff', { roughness: 0.5 });
   withSnow(bottleMat, false);
   const bottleFluid = new BottleFluid(bottleMat);
   add('engine-bottles', bay.bottles, bottleMat);
   const rocking = pieces.filter((p) => p.rigid).map((p) => p.mesh);
-  const engineMotion = new EngineMotion(turningMat, blurMat, rocking, bay.crank);
+  const engineMotion = new EngineMotion(turningMat, blur.map((b) => b.material), rocking, bay.crank);
 
   const hoodHinges = new HoodHinges(bp, pieces.find((p) => p.name === 'engine-front')!, mat, root);
 
@@ -1611,7 +1611,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
   }
 
   markCar(root);
-  root.add(cabinLid(bp));
+  root.add(carLid(bp));
   return {
     root,
     number: mat.number,
@@ -1636,16 +1636,18 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
 }
 
 /**
- * The cabin's lid: an unseen box over the cabin and trunk, open below: its top just under the window
- * line, its sides just inside the doors' skins. It draws no colour, only depth, after the car but
- * before the ground (see CABIN_LID_ORDER): ground that comes up through the floor (a crest between
- * the wheels, deep snow or sand) lies behind it and doesn't show inside. It works only where a solid
- * part of the car is drawn (see markCar), so the ground seen out through a missing door's opening stays.
+ * The car's lid: an unseen box over the cabin and trunk, open below, its top just under the window
+ * line and its sides just inside the doors' skins, and a lower sheet over the engine bay, under the
+ * hood. It draws no colour, only depth, after the car but before the ground (see CAR_LID_ORDER):
+ * ground that comes up through the floor (a crest between the wheels, deep snow or sand) lies behind
+ * it and doesn't show inside. It works only where a solid part of the car is drawn (see markCar), so
+ * the ground seen out through a missing door's opening stays. See-through things in the bay drawn
+ * after the ground would vanish under it (see fanBlur).
  * Heights and z as in the blueprint: `below` the window line, `half` its width (the skins stand
- * 0.93 out at the bottom), `front` to `back` (short of the tail panel). Not over the engine bay: its
- * spinning belts are see-through, drawn after the ground, and the lid would hide them.
+ * 0.93 out at the bottom), `front` to `back` (short of the tail panel); `bay` is half the outline over
+ * the engine bay ([x, z], from the firewall along the fender to the nose's tip), just inside the body.
  */
-const CABIN_LID = { below: 0.04, half: 0.92, front: -0.74, back: 2.3 };
+const CAR_LID = { below: 0.04, half: 0.92, front: -0.74, back: 2.3, bay: [[0.9, -0.74], [0.9, -2.22], [0.8, -2.31], [0, -2.41]] } as const;
 const LID_MATERIAL = new THREE.MeshBasicMaterial({
   colorWrite: false,
   stencilWrite: true,
@@ -1653,11 +1655,15 @@ const LID_MATERIAL = new THREE.MeshBasicMaterial({
   stencilFunc: THREE.EqualStencilFunc,
 });
 
-function cabinLid(bp: CarBlueprint): THREE.Mesh {
-  const L = CABIN_LID;
+function carLid(bp: CarBlueprint): THREE.Mesh {
+  const L = CAR_LID;
   // The window line is lowest at the windshield's foot: the lid stays under it all along.
   const top = Math.min(sample(bp.deck, L.front), sample(bp.deck, L.back), sample(bp.deck, 0)) - L.below + bp.groundY;
-  const parts = [new THREE.PlaneGeometry(2 * L.half, L.back - L.front).rotateX(-Math.PI / 2).translate(0, top, (L.front + L.back) / 2)];
+  const parts: THREE.BufferGeometry[] = [new THREE.PlaneGeometry(2 * L.half, L.back - L.front).rotateX(-Math.PI / 2).translate(0, top, (L.front + L.back) / 2)];
+  const bay = [...L.bay, ...L.bay.slice(0, -1).reverse().map(([x, z]) => [-x, z])].map(([x, z]) => new THREE.Vector2(x, -z));
+  // The hood is lowest at the nose.
+  const nose = L.bay[L.bay.length - 1][1];
+  parts.push(new THREE.ShapeGeometry(new THREE.Shape(bay)).rotateX(-Math.PI / 2).translate(0, sample(bp.deck, nose) - L.below + bp.groundY, 0));
   // The sides only along the doors: further back they'd hide the ground in front of the rear wheels.
   const [from, to] = [L.front, bp.door[1]];
   const floor = sample(bp.rocker, 0) + bp.groundY;
@@ -1665,15 +1671,15 @@ function cabinLid(bp: CarBlueprint): THREE.Mesh {
     parts.push(new THREE.PlaneGeometry(to - from, top - floor).rotateY((side * Math.PI) / 2).translate(side * L.half, (top + floor) / 2, (from + to) / 2));
   }
   const geometry = mergeGeometries(parts);
-  if (!geometry) throw new Error('Cabin lid failed to merge');
+  if (!geometry) throw new Error('The car\'s lid failed to merge');
   const lid = new THREE.Mesh(geometry, LID_MATERIAL);
-  lid.renderOrder = CABIN_LID_ORDER;
+  lid.renderOrder = CAR_LID_ORDER;
   // Nor does the mouse find it (see Stage.surfaceAt).
   lid.raycast = () => {};
   return lid;
 }
 
-/** The car's solid parts leave CAR_MARK in the stencil where they're drawn, for its lid (see cabinLid). */
+/** The car's solid parts leave CAR_MARK in the stencil where they're drawn, for its lid (see carLid). */
 function markCar(root: THREE.Object3D): void {
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;

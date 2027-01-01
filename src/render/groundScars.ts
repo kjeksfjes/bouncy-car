@@ -404,7 +404,7 @@ export class GroundScars {
     // Scars lie all along the descent: one bounding sphere can't cover them usefully.
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
-    // With the ground, after a car's cabin lid (see GROUND_ORDER); tracks in sand under the stains.
+    // With the ground, after a car's lid (see GROUND_ORDER); tracks in sand under the stains.
     mesh.renderOrder = look.sand ? SAND_TRACKS_ORDER : GROUND_ORDER;
     scene.add(mesh);
   }
