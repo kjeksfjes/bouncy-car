@@ -56,6 +56,12 @@ export const SNOW_COVER = {
  */
 export const SNOW_FALL = { rate: 0.012, power: 1.5, ceiling: 0.85, facing: [0.2, 0.7], upright: [0.5, 0.9] } as const;
 
+/** How fast (cover per second) snow falling `snowfall` hard (0..1) lands on a face turned up. */
+export const fallRate = (snowfall: number) => SNOW_FALL.rate * snowfall ** SNOW_FALL.power;
+
+/** How much of the falling snow settles on a car, by how upright it is (`up`: its up's vertical share). */
+export const settles = (up: number) => THREE.MathUtils.smoothstep(up, SNOW_FALL.upright[0], SNOW_FALL.upright[1]);
+
 /**
  * Open sky over a face (see skyOf): the car's shape seen from above, in cells `cell` m across, each
  * holding the highest point of the car there; a vertex within `below` m of it is on top.
@@ -290,7 +296,7 @@ export class SnowCover {
 function fall(pieces: CarPiece[], root: THREE.Object3D, up: THREE.Vector3, way: THREE.Vector3, step: number, snowfall: number, melt: number, wind: number): boolean {
   const F = SNOW_FALL;
   const sky = skyOf(pieces, root);
-  const rate = F.rate * snowfall ** F.power * THREE.MathUtils.smoothstep(up.y, F.upright[0], F.upright[1]) * step;
+  const rate = fallRate(snowfall) * settles(up.y) * step;
   let left = false;
   for (const piece of pieces) {
     if (piece.rides || piece.state !== 'closed') continue;
@@ -299,12 +305,15 @@ function fall(pieces: CarPiece[], root: THREE.Object3D, up: THREE.Vector3, way: 
     const open = sky.get(geometry);
     if (!fallen || !open) continue;
     const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+    const isScreen = piece.name === 'windshield';
     for (let i = 0; i < fallen.count; i++) {
       const was = fallen.getX(i);
-      if (open[i] === 0 && was === 0) continue;
+      // The glass's inner face takes the same: it shows from inside.
+      const bare = isScreen ? 1 : open[i];
+      if (bare === 0 && was === 0) continue;
       _n.fromBufferAttribute(normals, i);
-      const upward = _n.dot(up);
-      const add = open[i] * rate * THREE.MathUtils.smoothstep(upward, F.facing[0], F.facing[1]) * Math.max(0, 1 - was / F.ceiling);
+      const upward = isScreen ? Math.abs(_n.dot(up)) : _n.dot(up);
+      const add = bare * rate * THREE.MathUtils.smoothstep(upward, F.facing[0], F.facing[1]) * Math.max(0, 1 - was / F.ceiling);
       const off = melt + (wind > 0 ? wind * Math.max(0, upward, _n.dot(way)) : 0);
       const now = THREE.MathUtils.clamp(was + add - off, 0, 1);
       fallen.setX(i, now);
@@ -385,6 +394,8 @@ function skyByName(pieces: CarPiece[], root: THREE.Object3D): Map<string, Uint8A
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
   for (const { piece, points } of shapes) {
+    // The wipers are too thin to keep the snow off what's under them.
+    if (piece.name.startsWith('wiper-')) continue;
     const index = piece.mesh.geometry.getIndex();
     const corners = index ? index.count : points.length / 3;
     for (let t = 0; t + 2 < corners; t += 3) {
@@ -710,10 +721,16 @@ float snowHeight( vec3 p ) {
 
 /** After the colour (in roughnessmap_fragment): how much snow covers here, its colour and matte finish. */
 export const SNOW_COLOR = /* glsl */ `
-float snowCover = snowCoverAt( vWearRest, vSnow );
+// How much lies here: less where the wipers have passed (see paneShine).
+#ifdef SNOW_LEFT
+float snowLying = SNOW_LEFT( vSnow );
+#else
+float snowLying = vSnow;
+#endif
+float snowCover = snowCoverAt( vWearRest, snowLying );
 float snowThick = 0.0;
 if ( snowCover > 0.0 ) {
-  snowThick = smoothstep( 0.0, 0.6, vSnow ) * snowCover;
+  snowThick = smoothstep( 0.0, 0.6, snowLying ) * snowCover;
   float tone = 1.0 + ${f(L.tone)} * ( 0.6 * wearNoise( vWearRest * ${f(L.grainScale)} + 5.0 ) + 0.4 * wearNoise( vWearRest * ${f(L.lumpScale)} + 9.0 ) );
   diffuseColor.rgb = mix( diffuseColor.rgb, snowColor * tone, snowCover );
   // On glass, the snow is opaque.

@@ -27,6 +27,8 @@ const JUICE = {
    * always does, however far the camera is (the map, photo or helicopter view).
    */
   effectRange: 120,
+  /** A car's wipers are drawn this close to the camera (m): beyond, their arms are thinner than a pixel. */
+  wipersSeen: 45,
   /**
    * A boulder under snow (where the ground round it is snow): a hit throws `buriedRockSnow` puffs
    * of its snow (more the harder) with the sparks, and a scrape `buriedRockScrape` per spark.
@@ -854,6 +856,7 @@ export class Juice implements CarEvents {
       this.tyreSpray(dt, car);
       this.sandPlume(dt, car);
       this.carSnow.update(dt, car, car.model.pieces, car.model.root, car.velocity, car.tyreGround.snow, this.field.biome.warmth(car.position.z), this.snowfall);
+      car.model.wipers.update(dt, this.snowfall, car.position.distanceTo(this.camera.position) > JUICE.wipersSeen);
       if (this.sandstorm > 0) this.carDust.plume(car, STORM_DUST * this.sandstorm * dt);
       this.carDust.update(dt, car, car.model.pieces, car.model.root, car.velocity, this.lampsOf(car));
       this.scrape(dt, car);

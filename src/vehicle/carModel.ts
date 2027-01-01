@@ -10,7 +10,7 @@ import { EngineMotion } from './engineMotion';
 import { HoodHinges } from './hoodHinges';
 import { hoodCarried } from './hoodLinkage';
 import { bulge, withFilm } from './paneShine';
-import { wiperParts, WIPERS } from './wipers';
+import { newWiped, Wipers } from './wipers';
 import { plateSolids, plateTexture } from './licensePlate';
 import { addGapAttributes, withGapShade } from './panelGaps';
 import { addWearAttributes, paintWithWear } from './paintWear';
@@ -367,6 +367,7 @@ export interface CarModel {
   /** Turns the fan, pulleys and belts, and rocks the engine on its mounts. */
   engineMotion: EngineMotion;
   hoodHinges: HoodHinges;
+  wipers: Wipers;
   /** Moves the fluid in the coolant bottle and the washer tank. */
   bottleFluid: BottleFluid;
 }
@@ -414,6 +415,8 @@ interface CarMaterials {
   brokenSignal: THREE.Material;
   /** Engine: cast-iron block and oil pan, painted valve covers, bare aluminium (intake, air cleaner, alternator), heat-bleached headers. */
   engineBlock: THREE.Material;
+  /** The wipers': satin black. */
+  wiper: THREE.Material;
   valveCover: THREE.Material;
   aluminium: THREE.Material;
   /** The air cleaner's paper filter. */
@@ -538,7 +541,7 @@ function panelShade(bp: CarBlueprint, positions: number[], m: PanelMaterial): TH
 const materialCache = new WeakMap<CarConfig, Omit<CarMaterials, PaintedMaterial>>();
 
 /** The materials whose colour is the car's paint. */
-type PaintedMaterial = 'paint' | 'lining' | 'throat' | 'bay' | 'gap' | 'number';
+type PaintedMaterial = 'paint' | 'lining' | 'throat' | 'bay' | 'gap' | 'number' | 'windshield';
 
 const std = (color: string, extra: THREE.MeshStandardMaterialParameters = {}) =>
   new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.55, metalness: 0.1, ...extra });
@@ -554,7 +557,7 @@ function shadeThroat(material: THREE.MeshStandardMaterial): void {
   };
 }
 
-function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterials {
+function materialsFor(cfg: CarConfig, paint: string, plate: string, wiped: THREE.Vector4[]): CarMaterials {
   // Panels are solid (see solidify), so ordinary front-face rendering is enough.
   const paintMaterial = std(paint, { roughness: 0.4, metalness: 0.25 });
   // Chips and scratches (see paintWear).
@@ -568,8 +571,13 @@ function materialsFor(cfg: CarConfig, paint: string, plate: string): CarMaterial
   withSnow(bay, false);
   const number = std('#ffffff', { map: plateTexture(plate), roughness: 0.6 });
   withSnow(number);
+  // Its own, for what its wipers do.
+  const windshield = std(GLASS_TINT, { metalness: 0.5, transparent: true, opacity: GLASS_OPACITY });
+  withSnow(windshield);
+  withFilm(windshield, wiped);
   return {
     ...sharedMaterials(cfg),
+    windshield,
     paint: paintMaterial,
     throat,
     lining: std(paint, { roughness: LINING.roughness, metalness: 0.1, vertexColors: true }),
@@ -585,7 +593,6 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
     m = {
       trim: std('#2a2b2f', { roughness: 0.75 }),
       glass: std(GLASS_TINT, { roughness: 0.05, metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
-      windshield: std(GLASS_TINT, { metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
       rearGlass: std(GLASS_TINT, { metalness: 0.5, transparent: true, opacity: GLASS_OPACITY }),
       chrome: std('#d9dde2', { roughness: 0.2, metalness: 0.9 }),
       steel: std('#4b5056', { roughness: 0.5, metalness: 0.6 }),
@@ -610,6 +617,7 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       brokenTail: std('#c4161f', { map: taillampTexture(), roughness: 0.6 }),
       brokenMarker: std('#b4571c', { roughness: 0.6 }),
       brokenSignal: std('#e07a1c', { map: headlampTexture(), roughness: 0.6 }),
+      wiper: std('#1d1e21', { roughness: 0.5, metalness: 0.3 }),
       engineBlock: std('#2c2d31', { roughness: 0.65, metalness: 0.35 }),
       valveCover: std('#df6328', { roughness: 0.45, metalness: 0.15 }),
       aluminium: std('#b7bdc4', { roughness: 0.45, metalness: 0.5 }),
@@ -622,9 +630,8 @@ function sharedMaterials(cfg: CarConfig): Omit<CarMaterials, PaintedMaterial> {
       brass: std('#b08a45', { roughness: 0.45, metalness: 0.4 }),
     };
     // Snow settles on the outside's other surfaces too (the paint has it built in).
-    for (const outside of [m.glass, m.windshield, m.rearGlass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
-    withFilm(m.windshield as THREE.MeshStandardMaterial, true);
-    withFilm(m.rearGlass as THREE.MeshStandardMaterial, false);
+    for (const outside of [m.glass, m.rearGlass, m.chrome, m.trim, m.dark, m.plate, m.steel]) withSnow(outside as THREE.MeshStandardMaterial);
+    withFilm(m.rearGlass as THREE.MeshStandardMaterial, null);
     // The grille's dark bars show the dust's light film more strongly (see DUST_VEIL).
     m.steel.userData.dustVeil = 0.65;
     // Dust on the surround, as on the grille's bars: a light film shows faintly on dark.
@@ -877,7 +884,8 @@ const SNOW_INSIDE = /^(interior|engine|spare)/;
  * @param number what its license plates say
  */
 export function buildCarModel(cfg: CarConfig, paint: string, number: string): CarModel {
-  const mat = materialsFor(cfg, paint, number);
+  const wiped = newWiped();
+  const mat = materialsFor(cfg, paint, number, wiped);
   const bp = cfg.blueprint;
   const gy = bp.groundY;
   const root = new THREE.Group();
@@ -1522,11 +1530,12 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     [put(new THREE.CylinderGeometry(0.19, 0.19, 0.21, 10), 0.35, 0.5, 2.0), mat.chrome],
   ]);
 
-  const windshield = panelsFor(bp).get('windshield')!.get('glass')!;
-  for (const [i, name] of ['wiper-left', 'wiper-right'].entries()) {
-    const { metal, rubber } = wiperParts(windshield, WIPERS[i]);
-    assemble(name, [[metal, mat.chrome], [rubber, mat.dark]]);
-  }
+  const addPiece = (...piece: [string, THREE.BufferGeometry, THREE.Material, THREE.Vector3]) => {
+    add(...piece);
+    return pieces[pieces.length - 1];
+  };
+  const behindGlass = pieces.filter((p) => p.name === 'interior' || p.name === 'shell');
+  const wipers = new Wipers(pieces.find((p) => p.name === 'windshield')!, panelsFor(bp).get('windshield')!.get('glass')!, behindGlass, addPiece, wiped, mat.wiper);
 
   // Twin exhaust (see the blueprint): a pipe with its muffler per side, and a chrome tip that
   // can be knocked off, baring the pipe's dark open end. The pipe is subdivided along its
@@ -1621,6 +1630,7 @@ export function buildCarModel(cfg: CarConfig, paint: string, number: string): Ca
     linkage,
     engineMotion,
     hoodHinges,
+    wipers,
     bottleFluid,
   };
 }

@@ -20,6 +20,7 @@ import { applyDent, inwardDirection } from './damage';
 import { grindPaint, wearPaint } from './paintWear';
 import { Drivetrain } from './drivetrain';
 import { withFilm } from './paneShine';
+import { newWiped } from './wipers';
 import { warmCover, withSnow } from './snowCover';
 import { HingedPanels, createPanelBody } from './panels';
 import { bodyTop, sample } from './blueprint';
@@ -131,11 +132,11 @@ interface Wheel extends TyreState {
 }
 
 /** Things a car reports as they happen (e.g. for sound). Positions are world space. */
-/** The material of a cracked `pane` (its piece's name), over its crack pattern. */
-function crackedGlass(map: THREE.Texture, pane?: string): THREE.MeshStandardMaterial {
+/** The material of a cracked `pane` (its piece's name), over its crack pattern; `wiped`: what the car's wipers have done (see newWiped). */
+function crackedGlass(map: THREE.Texture, wiped: THREE.Vector4[], pane?: string): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.1, metalness: 0.3, flatShading: true });
   withSnow(material);
-  if (pane && BULGING.has(pane)) withFilm(material, pane === 'windshield');
+  if (pane && BULGING.has(pane)) withFilm(material, pane === 'windshield' ? wiped : null);
   return material;
 }
 
@@ -145,7 +146,7 @@ function crackedGlass(map: THREE.Texture, pane?: string): THREE.MeshStandardMate
  */
 export function crashWarmUpObjects(): THREE.Object3D[] {
   const plane = new THREE.PlaneGeometry(0.01, 0.01);
-  const panes = [undefined, 'windshield', 'rear-glass'].map((pane) => new THREE.Mesh(plane, crackedGlass(new THREE.Texture(), pane)));
+  const panes = [undefined, 'windshield', 'rear-glass'].map((pane) => new THREE.Mesh(plane, crackedGlass(new THREE.Texture(), newWiped(), pane)));
   return [...panes, lightWireWarmUp()];
 }
 
@@ -1365,6 +1366,7 @@ export class Car {
     }
     this.moveFreshenerHook();
     this.model.hoodHinges.settle();
+    this.model.wipers.settle();
     // Lights leave from where the car really is (like breaking panels).
     this.snapRootToPhysics();
     const velocityAt = (world: THREE.Vector3) => this.pointVelocity(world);
@@ -1515,7 +1517,7 @@ export class Car {
       THREE.MathUtils.clamp((p.dot(pane.u) - pane.min.x) / pane.size.x, 0.05, 0.95),
       THREE.MathUtils.clamp((p.dot(pane.v) - pane.min.y) / pane.size.y, 0.05, 0.95),
     );
-    pane.cracked = crackedGlass(crackTexture(uv, GLASS_TINT, GLASS_OPACITY), piece.name);
+    pane.cracked = crackedGlass(crackTexture(uv, GLASS_TINT, GLASS_OPACITY), this.model.wipers.wiped, piece.name);
     piece.mesh.material = pane.cracked;
     this.events?.glass(this, piece.mesh.getWorldPosition(new THREE.Vector3()), false);
   }
