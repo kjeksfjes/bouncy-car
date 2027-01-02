@@ -4,7 +4,7 @@ import type { CarPiece } from './carModel';
 import { fallRate, settles } from './snowCover';
 
 /**
- * The windshield's two wipers, after shop photos of the 1970–74 Challenger and Barracuda's: an arm of a
+ * The windshield's two wipers, after shop photos of those of American coupes of 1970–74: an arm of a
  * folded cover and a flat bar, and a 16-inch blade; the driver's has a second bar that turns the blade
  * as it goes, so it ends up along the pillar. (On the real car they rest hidden under the hood's
  * rear edge; this hood ends at the glass, so they rest on its foot.) The marks they leave on the glass

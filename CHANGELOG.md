@@ -3,6 +3,34 @@
 Releases are named plainly after what they bring (the first three after
 game-development milestones).
 
+## v0.18.0 – "Roads, Clouds and a Real V8" (2027-01-02)
+
+Old roads wind down through the grassland and the desert, real clouds
+drift over the mountain, and there's a proper V8 to look at under a hood
+you can open.
+
+- **Roads:** now and then you come upon an old asphalt road through the
+  grassland, with bends, ups and downs and stone bridges over the deep
+  gullies. In the desert it goes on as packed sand.
+- **Clouds and weather:** the grey snow sky breaks up into clouds on the
+  way down, with sun between them and shade on the land. Every game gets
+  a new sky. Sandstorms stay in the desert.
+- **Under the hood:** press 9 to open the hood. The V8 is rebuilt in
+  detail: fan and belts turn, the engine rocks, the throttle linkage
+  follows the pedal and fluid sloshes in the bottles. Stand with the
+  handbrake on to rev it.
+- **The car:** license plates with a number for every car, signal lights
+  under the front bumper, an open hood scoop, gaps round the panels and
+  a trunk lid that folds over the back edge.
+- **Windshield:** curved, slightly dirty glass that catches the sun, and
+  wipers that clear the snow.
+- **Photo mode:** start it while driving with a Shift-drag or right-drag,
+  fix the camera to the car with 4, and zoom in on the part you point at.
+- **AI cars:** they keep to their route and go round hills by the valley.
+- **Fixes:** snow, sand and tyres no longer show inside the car, the
+  crash cam ignores slopes you only skim, and snow on the car looks more
+  like powder.
+
 ## v0.17.0 – "Crash Cam and Controllers" (2026-12-25)
 
 Big crashes play out in slow motion, a PlayStation controller works,

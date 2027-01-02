@@ -16,7 +16,9 @@ crunches. There's no goal and no way to fail. You drive, you crash, you press N 
 - **An endless mountain.** It's generated from a seed as you drive down it: valleys, ridges,
   gullies, rocky knolls, moguls and kicker ridges, with now and then a steep drop or a ski-jump
   hump. The snow gives way to a thaw and then to green grassland, through forests and open
-  meadows.
+  meadows, and the grey snow sky to drifting clouds and sun.
+- **Old roads.** Now and then one winds down through the grassland, over stone bridges, and on into
+  the desert as packed sand.
 - **An endless desert at the bottom.** The grass dries out into a steppe of dead trees, and then
   it's sand: tall dunes to fly off, long steep descents, cacti and dust devils. The sand grips
   less where it's loose, takes your tracks and covers the car in dust. Once a descent, a sandstorm

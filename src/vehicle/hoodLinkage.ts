@@ -1,5 +1,5 @@
 /**
- * How the hood's sprung hinges move, after those of the 1970–74 Challenger and Barracuda (shapes and
+ * How the hood's sprung hinges move, after those of American coupes of 1970–74 (shapes and
  * lengths measured off a shop's photo of new ones). On a plate by the fender turn two arms with
  * meshing teeth, so they go opposite ways: shutting the hood lays the long one down forward and the
  * short one down backward. The short arm carries the back of a strap bolted under the hood; a link from
