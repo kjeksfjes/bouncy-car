@@ -303,6 +303,8 @@ export class Stage {
    */
   private sunLight = 0;
   private flareStrength = 1;
+  /** The share of its light that's straight from it (see cloudShadow), before a sandstorm's sky hides any. */
+  private sunStraight = 1;
   private readonly fogSunGlow = new THREE.Color();
   private sunHidden = 0;
   /** The sky the ambient light is baked from, and the warmth it was last baked at. */
@@ -588,6 +590,8 @@ export class Stage {
         fog.far = toward(fog.far, D.far);
       }
     }
+    // As its glow goes: nothing mirrors it as a spot then.
+    this.sunStraight = (1 - k) * (1 - k) * (1 - c) * (1 - c);
     this.sunLight = this.sun.intensity;
     this.fogSunGlow.copy(fogSun.color.value);
     this.hideSun();
@@ -603,6 +607,7 @@ export class Stage {
     const h = this.sunHidden;
     this.sun.intensity = this.sunLight * (1 - STORM_SKY.sunLight * h);
     this.flare.setStrength(this.flareStrength * (1 - h));
+    cloudShadow.straight.value = this.sunStraight * (1 - h);
     fogSun.color.value.copy(this.fogSunGlow).multiplyScalar(1 - h);
   }
 
