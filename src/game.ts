@@ -209,7 +209,7 @@ const NO_HOOD = import.meta.env.DEV && new URLSearchParams(location.search).has(
 
 /**
  * The weather: it snows as hard as `strength` × the biome's snowfall where the camera is (full at
- * the top, easing off toward the thaw: see Biome.snowing). The wind drifts round at `wind` m/s; at
+ * the top, easing off to light flurries before the thaw: see Biome.snowing). The wind drifts round at `wind` m/s; at
  * the top a storm blows across the slope instead, at `storm.speed` m/s in gusts (± `storm.gust` of
  * it, three slow waves of `storm.periods` s), its heading wandering by ± `storm.veer` rad. The
  * storm holds for the first `storm.hold` m and has eased to the plain wind by `storm.calm` m.
@@ -1021,7 +1021,7 @@ export class Game {
       this.view.update(this.stage.camera, this.stage.viewDistance);
       this.stage.follow(this.car.position);
       // The clouds stand still, seen from where the camera is.
-      this.clouds.update(0, this.car.position, this.stage.camera.position, this.snowAmount());
+      this.clouds.update(0, this.car.position, this.stage.camera.position, this.overcastAmount());
       this.stage.setSunBehind(this.clouds.sunBehind, this.clouds.heavy);
       // The camera moves round the frozen smoke: the snow in front of it changes.
       this.snowfall.smokeAt(this.nearestSmoke());
@@ -1151,7 +1151,7 @@ export class Game {
     this.treeSway.update(gt, this.allCars, this.stage.camera.position);
     this.snowClock += gt;
     this.sandstorm.update(gt, -this.car.position.z, this.drynessAt);
-    this.clouds.update(gt, pos, this.stage.camera.position, this.snowAmount());
+    this.clouds.update(gt, pos, this.stage.camera.position, this.overcastAmount());
     this.stage.setSunBehind(this.clouds.sunBehind, this.clouds.heavy);
     const wind = this.windNow();
     this.snowfall.update(gt, this.stage.camera.position, this.snowAmount(), wind);
@@ -1343,6 +1343,12 @@ export class Game {
     return WEATHER.strength * this.field.biome.snowing(this.stage.camera.position.z);
   }
 
+  /** How overcast the snowfall makes it where the camera is (0..1): less than it snows in the last light flurries (see Biome.overcast). */
+  private overcastAmount(): number {
+    if (SNOW_FIXED !== null) return SNOW_FIXED;
+    return WEATHER.strength * this.field.biome.overcast(this.stage.camera.position.z);
+  }
+
   /**
    * Makes this frame's strike to the ground one far off (see FAR_STRIKE), lighting things up only
    * as a flash far off does. If it `meets` the car, upwind of it, so the storm's wind brings its
@@ -1450,13 +1456,12 @@ export class Game {
 
   /**
    * Eases the sky and fog toward the warmth and dryness of the biome the car is in (so Shift+B doesn't jump it),
-   * overcast (and the sound hushed) as hard as it snows.
+   * overcast with the snowfall (and the sound hushed by it).
    */
   private updateWarmth(dt: number): void {
-    // Snow falls from cloud: as hard as it snows, the sky is overcast, and sound muffled.
-    const snow = this.snowAmount();
-    this.stage.setOvercast(snow);
-    this.audio.setSnow(snow);
+    // Snow falls from cloud: the sky is overcast, and sound muffled as hard as it snows.
+    this.stage.setOvercast(this.overcastAmount());
+    this.audio.setSnow(this.snowAmount());
     const target = this.field.biome.warmth(this.car.position.z);
     this.warmth += (target - this.warmth) * (1 - Math.exp(-WARMTH_EASE * dt));
     if (Math.abs(target - this.warmth) < 0.002) this.warmth = target;

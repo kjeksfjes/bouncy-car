@@ -15,11 +15,13 @@ const BIOME = {
   thawStart: 3500,
   thawEnd: 5000,
   /**
-   * Snowfall: full from the top, easing off from `snowfallFrom` m downhill and gone `snowfallPast`
-   * m into the thaw.
+   * Snowfall: full from the top, easing off from `snowfallFrom` m downhill and its grey sky gone by
+   * `snowfallTo`, just before the thaw. Light flurries (`flurries.most` of full) go on under the
+   * breaking clouds, easing off from `flurries.from` and gone by `flurries.to`, where the thaw starts.
    */
-  snowfallFrom: 1500,
-  snowfallPast: 300,
+  snowfallFrom: 1200,
+  snowfallTo: 3300,
+  flurries: { most: 0.15, from: 3000, to: 3500 },
   /** Snow patches: noise scales (m) and how much they shift where the snow lingers. */
   patchScale: 46,
   patchDetailScale: 13,
@@ -170,11 +172,13 @@ export const DESERT_ZONE = { steppe: BIOME.steppeStart, desert: BIOME.desertStar
  * Where the clouds change (m downhill, from .. to: see CLOUDS): the closed sky breaks up as the snow
  * lets go, the heavy weather blows over, the thaw's big clouds shrink to fair-weather ones, and those
  * dissolve toward the desert, over most of the grassland and the steppe, so slowly it's hardly noticed.
+ * So the sun first comes out by about 3500 m on half the drives, by 4800 m on nine in ten (measured
+ * over 120 skies): the clouds are kilometres wide, and some skies keep the car under one for long.
  */
 export const BIOME_CLOUDS = {
-  closed: [BIOME.thawStart - 1000, BIOME.thawStart - 100] as const,
-  heavy: [BIOME.thawStart - 500, BIOME.thawStart + 1100] as const,
-  thaw: [BIOME.thawStart + 900, BIOME.thawEnd + 700] as const,
+  closed: [BIOME.thawStart - 1500, BIOME.thawStart - 600] as const,
+  heavy: [BIOME.thawStart - 1100, BIOME.thawStart + 200] as const,
+  thaw: [BIOME.thawStart - 100, BIOME.thawEnd - 300] as const,
   gone: [BIOME.thawEnd + 1000, BIOME.desertStart] as const,
 };
 
@@ -683,9 +687,15 @@ export class Biome {
     this.shifts.push({ from, length, amount });
   }
 
-  /** How hard it snows here (1 full .. 0 none; see BIOME.snowfallFrom). */
+  /** How overcast the snowfall makes it here (1 thick cloud .. 0 none; see BIOME.snowfallFrom). */
+  overcast(z: number): number {
+    return 1 - smoothstep(BIOME.snowfallFrom, BIOME.snowfallTo, this.distance(z));
+  }
+
+  /** How hard it snows here (1 full .. 0 none): as hard as it's overcast, and flurries past it (see BIOME.flurries). */
   snowing(z: number): number {
-    return 1 - smoothstep(BIOME.snowfallFrom, BIOME.thawStart + BIOME.snowfallPast, this.distance(z));
+    const { most, from, to } = BIOME.flurries;
+    return Math.max(this.overcast(z), most * (1 - smoothstep(from, to, this.distance(z))));
   }
 
   /** How warm the air is here (0 in the snow, 1 in the grassland), for the sky and fog. */
